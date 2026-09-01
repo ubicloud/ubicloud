@@ -965,6 +965,7 @@ end
 #  client_cert_key                 | text                     |
 #  parseable_password              | text                     |
 #  maintenance_window_days_bitmask | smallint                 | NOT NULL DEFAULT 0
+#  extension_config                | jsonb                    | NOT NULL DEFAULT '{}'::jsonb
 #  preferred_availability_zone_id  | text                     |
 #  required_availability_zone_id   | text                     |
 #  target_image_family             | text                     | NOT NULL DEFAULT 'ubuntu-2204'::text
