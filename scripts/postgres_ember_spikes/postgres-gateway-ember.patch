@@ -1,0 +1,907 @@
+diff --git a/control.go b/control.go
+index b9d497a..a3bda61 100644
+--- a/control.go
++++ b/control.go
+@@ -18,7 +18,7 @@ import (
+ 
+ // route is what the control plane knows about a cell endpoint.
+ type route struct {
+-	CellID    string `json:"cell_id"`
++	CellID    string `json:"ember_id"`
+ 	State     string `json:"state"`
+ 	TargetIP6 string `json:"target_ip6"`
+ 	Port      int    `json:"port"`
+@@ -47,7 +47,7 @@ func (r *route) running() bool { return r.State == "running" }
+ // activityReport is the per-cell usage the control plane needs for idle
+ // detection (design doc 7.4).
+ type activityReport struct {
+-	CellID         string    `json:"cell_id"`
++	CellID         string    `json:"ember_id"`
+ 	LastActivityAt time.Time `json:"last_activity_at"`
+ 	Connections    int       `json:"connections"`
+ 	Bytes          int64     `json:"bytes"`
+@@ -72,6 +72,9 @@ type controlPlane interface {
+ 	// reportActivity sends the window's activity and the hosts still in the
+ 	// route cache, and returns the ones the control plane says are stale.
+ 	reportActivity(ctx context.Context, reports []activityReport, cached []string) ([]string, error)
++	// connect creates a database for a host nobody has taken, or answers with
++	// the route to the one somebody took first.
++	connect(ctx context.Context, req connectRequest) (*connectResult, error)
+ }
+ 
+ // httpControlPlane talks to the control plane's internal endpoints.
+@@ -98,7 +101,7 @@ func newHTTPControlPlane(baseURL string, secret []byte, timeout time.Duration) *
+ func (c *httpControlPlane) lookup(ctx context.Context, host string) (*route, error) {
+ 	var r route
+ 	status, err := c.do(ctx, http.MethodGet,
+-		"/internal/cell/route?host="+url.QueryEscape(host), nil, &r)
++		"/internal/ember/route?host="+url.QueryEscape(host), nil, &r)
+ 	switch {
+ 	case err != nil:
+ 		return nil, err
+@@ -113,7 +116,7 @@ func (c *httpControlPlane) lookup(ctx context.Context, host string) (*route, err
+ func (c *httpControlPlane) resume(ctx context.Context, cellID string) (*route, error) {
+ 	var r route
+ 	status, err := c.do(ctx, http.MethodPost,
+-		"/internal/cell/"+url.PathEscape(cellID)+"/resume", nil, &r)
++		"/internal/ember/"+url.PathEscape(cellID)+"/resume", nil, &r)
+ 	switch {
+ 	case err != nil:
+ 		return nil, err
+@@ -147,6 +150,20 @@ func (c *httpControlPlane) reportActivity(ctx context.Context, reports []activit
+ 	return out.Invalidate, nil
+ }
+ 
++func (c *httpControlPlane) connect(ctx context.Context, req connectRequest) (*connectResult, error) {
++	var out connectResult
++	status, err := c.do(ctx, http.MethodPost, "/internal/ember/connect", req, &out)
++	switch {
++	case err != nil:
++		return nil, err
++	case status == http.StatusOK || status == http.StatusCreated:
++		return &out, nil
++	case out.Message != "":
++		return nil, &errCreateRefused{message: out.Message}
++	}
++	return nil, fmt.Errorf("connect for %q returned %d", req.Host, status)
++}
++
+ // activityRequest carries the window's reports and, with them, the hosts this
+ // gateway still has cached.
+ //
+@@ -186,6 +203,10 @@ func (c *httpControlPlane) do(ctx context.Context, method, path string, body, ou
+ 		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+ 			return res.StatusCode, fmt.Errorf("decoding response: %w", err)
+ 		}
++	} else if out != nil {
++		// Errors carry a message for the client; one that does not decode
++		// leaves out as it was and the status says enough.
++		_ = json.NewDecoder(res.Body).Decode(out)
+ 	} else {
+ 		_, _ = io.Copy(io.Discard, res.Body)
+ 	}
+diff --git a/create.go b/create.go
+new file mode 100644
+index 0000000..8d0cea4
+--- /dev/null
++++ b/create.go
+@@ -0,0 +1,351 @@
++package main
++
++import (
++	"bytes"
++	"context"
++	"crypto/hmac"
++	"crypto/md5"
++	"crypto/pbkdf2"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/binary"
++	"encoding/hex"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"strings"
++	"time"
++)
++
++// Creating a database on its first connection.
++//
++// A connection for a name nobody has taken asks the client for its password,
++// has the control plane create a database under that name with that
++// password, and then logs in to the new database on the client's behalf. The
++// client never sees the difference from connecting to one that already
++// existed, apart from a notice that says where to claim it.
++
++// connectRequest is what the control plane needs to create a database for
++// a connection.
++type connectRequest struct {
++	Host     string `json:"host"`
++	User     string `json:"user"`
++	Password string `json:"password"`
++	Database string `json:"database"`
++	ClientIP string `json:"client_ip"`
++}
++
++// connectResult is the route to the database, and the notice to show the
++// client if the connection created it.
++type connectResult struct {
++	route
++	Notice  string `json:"notice"`
++	Message string `json:"message"`
++}
++
++// errCreateRefused carries the control plane's reason for not creating a
++// database, which is meant for the person at the client.
++type errCreateRefused struct{ message string }
++
++func (e *errCreateRefused) Error() string { return e.message }
++
++// createOnConnect takes the client's password, creates the database, and
++// waits until it is running.
++func (g *gateway) createOnConnect(ctx context.Context, client net.Conn, host, label string, params startupParams) (*route, string, string, error) {
++	if err := writeAll(client, authenticationRequest(3, nil)); err != nil {
++		return nil, "", "", err
++	}
++	typ, body, err := readMessage(client)
++	if err != nil {
++		return nil, "", "", err
++	}
++	if typ != 'p' {
++		return nil, "", "", fmt.Errorf("expected a password message, got %q", typ)
++	}
++	password := strings.TrimSuffix(string(body), "\x00")
++
++	database := params["database"]
++	if database == "" {
++		database = params["user"]
++	}
++	clientIP, _, _ := net.SplitHostPort(client.RemoteAddr().String())
++	created, err := g.router.cp.connect(ctx, connectRequest{
++		Host: host, User: params["user"], Password: password, Database: database, ClientIP: clientIP,
++	})
++	if err != nil {
++		return nil, "", "", err
++	}
++
++	// A fresh database comes from the warm pool and is running within a
++	// second; one somebody else created a moment ago may be paused already.
++	g.router.invalidate(host)
++	r := &created.route
++	waitCtx, cancel := context.WithTimeout(ctx, g.cfg.resumeWait)
++	defer cancel()
++	for !r.running() {
++		if r.State == "paused" {
++			if r, err = g.route(ctx, host, label); err != nil {
++				return nil, "", "", err
++			}
++			break
++		}
++		select {
++		case <-waitCtx.Done():
++			return nil, "", "", &errCellStarting{cellID: label}
++		case <-time.After(200 * time.Millisecond):
++		}
++		if r, err = g.router.cp.lookup(waitCtx, host); err != nil {
++			return nil, "", "", err
++		}
++	}
++	g.router.store(host, r, nil)
++	return r, password, created.Notice, nil
++}
++
++// loginUpstream authenticates to the database with the password the client
++// gave, then passes the rest of the session start to the client, with the
++// notice just before the session is ready.
++func loginUpstream(client, upstream io.ReadWriter, user, password, notice string) error {
++	var scram *scramClient
++	for {
++		typ, body, err := readMessage(upstream)
++		if err != nil {
++			return err
++		}
++		if typ == 'E' {
++			_ = writeAll(client, encodeMessage(typ, explainLoginFailure(body)))
++			return errors.New("database refused the login")
++		}
++		if typ != 'R' || len(body) < 4 {
++			return fmt.Errorf("unexpected %q during authentication", typ)
++		}
++		code, data := binary.BigEndian.Uint32(body), body[4:]
++		var reply []byte
++		switch code {
++		case 0:
++			if err := writeAll(client, encodeMessage(typ, body)); err != nil {
++				return err
++			}
++			return relayUntilReady(client, upstream, notice)
++		case 3:
++			reply = encodeMessage('p', append([]byte(password), 0))
++		case 5:
++			if len(data) != 4 {
++				return errors.New("malformed md5 salt")
++			}
++			inner := md5.Sum([]byte(password + user))
++			outer := md5.Sum(append([]byte(hex.EncodeToString(inner[:])), data...))
++			reply = encodeMessage('p', []byte("md5"+hex.EncodeToString(outer[:])+"\x00"))
++		case 10:
++			if !strings.Contains(string(data), "SCRAM-SHA-256\x00") {
++				return errors.New("database offers no SASL mechanism the gateway speaks")
++			}
++			scram = newSCRAMClient(password)
++			first := scram.clientFirst()
++			msg := append([]byte("SCRAM-SHA-256\x00"), binary.BigEndian.AppendUint32(nil, uint32(len(first)))...)
++			reply = encodeMessage('p', append(msg, first...))
++		case 11:
++			if scram == nil {
++				return errors.New("SASL continue without a SASL exchange")
++			}
++			final, err := scram.clientFinal(string(data))
++			if err != nil {
++				return err
++			}
++			reply = encodeMessage('p', []byte(final))
++		case 12:
++			if scram == nil || !scram.verifyServerFinal(string(data)) {
++				return errors.New("database could not prove it knows the password")
++			}
++			continue
++		default:
++			return fmt.Errorf("database asked for authentication method %d", code)
++		}
++		if err := writeAll(upstream, reply); err != nil {
++			return err
++		}
++	}
++}
++
++// relayLogin passes the database's side of a login to the client until the
++// login succeeds, explaining a wrong password on the way. What the client
++// sends meanwhile, the SASL exchange among it, is not touched.
++func relayLogin(client io.Writer, upstream io.Reader) error {
++	for {
++		typ, body, err := readMessage(upstream)
++		if err != nil {
++			return err
++		}
++		if typ == 'E' {
++			body = explainLoginFailure(body)
++		}
++		if err := writeAll(client, encodeMessage(typ, body)); err != nil {
++			return err
++		}
++		switch {
++		case typ == 'E':
++			return errors.New("database refused the login")
++		case typ == 'R' && len(body) >= 4 && binary.BigEndian.Uint32(body) == 0:
++			return nil
++		}
++	}
++}
++
++// loginFailureHint is what a wrong password for a name most often means:
++// somebody else created a database under it first.
++const loginFailureHint = "If you did not create this database, the name is already taken. Pick another name."
++
++// explainLoginFailure adds the hint to PostgreSQL's invalid_password
++// error, and leaves every other error as it was.
++func explainLoginFailure(body []byte) []byte {
++	var fields [][]byte
++	code := ""
++	for _, field := range bytes.Split(body, []byte{0}) {
++		if len(field) == 0 {
++			continue
++		}
++		switch field[0] {
++		case 'C':
++			code = string(field[1:])
++		case 'H':
++			return body
++		}
++		fields = append(fields, field)
++	}
++	if code != "28P01" {
++		return body
++	}
++	fields = append(fields, append([]byte{'H'}, loginFailureHint...))
++	out := bytes.Join(fields, []byte{0})
++	return append(out, 0, 0)
++}
++
++// relayUntilReady forwards the parameter statuses and backend key, inserting
++// the notice before ReadyForQuery.
++func relayUntilReady(client io.Writer, upstream io.Reader, notice string) error {
++	for {
++		typ, body, err := readMessage(upstream)
++		if err != nil {
++			return err
++		}
++		if typ == 'Z' && notice != "" {
++			if err := writeAll(client, noticeResponse(notice)); err != nil {
++				return err
++			}
++		}
++		if err := writeAll(client, encodeMessage(typ, body)); err != nil {
++			return err
++		}
++		if typ == 'Z' || typ == 'E' {
++			return nil
++		}
++	}
++}
++
++// readMessage reads one typed protocol message.
++func readMessage(r io.Reader) (byte, []byte, error) {
++	var header [5]byte
++	if _, err := io.ReadFull(r, header[:]); err != nil {
++		return 0, nil, err
++	}
++	length := binary.BigEndian.Uint32(header[1:])
++	if length < 4 || length > 1<<20 {
++		return 0, nil, fmt.Errorf("message of length %d", length)
++	}
++	body := make([]byte, length-4)
++	if _, err := io.ReadFull(r, body); err != nil {
++		return 0, nil, err
++	}
++	return header[0], body, nil
++}
++
++func encodeMessage(typ byte, body []byte) []byte {
++	out := make([]byte, 5, 5+len(body))
++	out[0] = typ
++	binary.BigEndian.PutUint32(out[1:], uint32(4+len(body)))
++	return append(out, body...)
++}
++
++func authenticationRequest(code uint32, data []byte) []byte {
++	return encodeMessage('R', append(binary.BigEndian.AppendUint32(nil, code), data...))
++}
++
++func noticeResponse(message string) []byte {
++	var fields []byte
++	for _, f := range [][2]string{{"S", "NOTICE"}, {"V", "NOTICE"}, {"C", "00000"}, {"M", message}} {
++		fields = append(fields, f[0]...)
++		fields = append(fields, f[1]...)
++		fields = append(fields, 0)
++	}
++	return encodeMessage('N', append(fields, 0))
++}
++
++// scramClient is the client side of SCRAM-SHA-256 without channel binding,
++// which is all PostgreSQL needs over a hop that is not TLS.
++type scramClient struct {
++	password    string
++	nonce       string
++	firstBare   string
++	serverProof []byte
++}
++
++func newSCRAMClient(password string) *scramClient {
++	nonce := make([]byte, 18)
++	_, _ = rand.Read(nonce)
++	return &scramClient{password: password, nonce: base64.StdEncoding.EncodeToString(nonce)}
++}
++
++func (c *scramClient) clientFirst() string {
++	// PostgreSQL takes the user from the startup packet and ignores this one.
++	c.firstBare = "n=,r=" + c.nonce
++	return "n,," + c.firstBare
++}
++
++func (c *scramClient) clientFinal(serverFirst string) (string, error) {
++	attrs := map[string]string{}
++	for _, part := range strings.Split(serverFirst, ",") {
++		if k, v, ok := strings.Cut(part, "="); ok {
++			attrs[k] = v
++		}
++	}
++	salt, err := base64.StdEncoding.DecodeString(attrs["s"])
++	if err != nil {
++		return "", fmt.Errorf("SCRAM salt: %w", err)
++	}
++	var iterations int
++	if _, err := fmt.Sscan(attrs["i"], &iterations); err != nil || iterations < 1 {
++		return "", errors.New("SCRAM iteration count")
++	}
++	if !strings.HasPrefix(attrs["r"], c.nonce) {
++		return "", errors.New("SCRAM server nonce does not extend ours")
++	}
++
++	salted, err := pbkdf2.Key(sha256.New, c.password, salt, iterations, sha256.Size)
++	if err != nil {
++		return "", err
++	}
++	clientKey := hmacSHA256(salted, "Client Key")
++	storedKey := sha256.Sum256(clientKey)
++	withoutProof := "c=biws,r=" + attrs["r"]
++	authMessage := c.firstBare + "," + serverFirst + "," + withoutProof
++	signature := hmacSHA256(storedKey[:], authMessage)
++	proof := make([]byte, len(clientKey))
++	for i := range clientKey {
++		proof[i] = clientKey[i] ^ signature[i]
++	}
++	c.serverProof = hmacSHA256(hmacSHA256(salted, "Server Key"), authMessage)
++	return withoutProof + ",p=" + base64.StdEncoding.EncodeToString(proof), nil
++}
++
++func (c *scramClient) verifyServerFinal(serverFinal string) bool {
++	got, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(serverFinal, "v="))
++	return err == nil && c.serverProof != nil && hmac.Equal(got, c.serverProof)
++}
++
++func hmacSHA256(key []byte, message string) []byte {
++	mac := hmac.New(sha256.New, key)
++	mac.Write([]byte(message))
++	return mac.Sum(nil)
++}
+diff --git a/create_test.go b/create_test.go
+new file mode 100644
+index 0000000..15f3cc4
+--- /dev/null
++++ b/create_test.go
+@@ -0,0 +1,278 @@
++package main
++
++import (
++	"encoding/binary"
++	"io"
++	"net"
++	"strings"
++	"testing"
++	"time"
++)
++
++// passwordCell is a PostgreSQL that asks for a cleartext password, and then
++// starts the session if it is the right one.
++func passwordCell(t *testing.T, want string) *fakeCell {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = ln.Close() })
++	s := &fakeCell{ln: ln, startups: make(chan []byte, 8)}
++	go func() {
++		for {
++			conn, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			go func() {
++				defer func() { _ = conn.Close() }()
++				startup, err := readStartupRequest(conn)
++				if err != nil {
++					return
++				}
++				s.startups <- startup.encode()
++				_ = writeAll(conn, authenticationRequest(3, nil))
++				typ, body, err := readMessage(conn)
++				if err != nil || typ != 'p' {
++					return
++				}
++				if string(body) != want+"\x00" {
++					_ = writeAll(conn, errorResponse("28P01", "password authentication failed", ""))
++					return
++				}
++				_ = writeAll(conn, authenticationRequest(0, nil))
++				_ = writeAll(conn, encodeMessage('S', []byte("server_version\x0018\x00")))
++				_ = writeAll(conn, encodeMessage('Z', []byte("I")))
++				_, _ = io.Copy(conn, conn)
++			}()
++		}
++	}()
++	return s
++}
++
++func createRoute(cell *fakeCell, notice string) *connectResult {
++	return &connectResult{route: *cellRoute(cell, "running"), Notice: notice}
++}
++
++// connectAs plays libpq up to the password: TLS, startup, and the password
++// the gateway asks for.
++func connectAs(t *testing.T, addr, sni, user, database, password string, ca *testCA) net.Conn {
++	t.Helper()
++	conn, err := dialClient(t, addr, sni, ca)
++	if err != nil {
++		t.Fatalf("dial: %v", err)
++	}
++	if err := writeAll(conn, startupFor(user, database)); err != nil {
++		t.Fatal(err)
++	}
++	typ, body, err := readMessage(conn)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if typ != 'R' || binary.BigEndian.Uint32(body) != 3 {
++		t.Fatalf("expected a cleartext password request, got %q %v", typ, body)
++	}
++	if err := writeAll(conn, encodeMessage('p', []byte(password+"\x00"))); err != nil {
++		t.Fatal(err)
++	}
++	return conn
++}
++
++func TestUnknownNameCreatesDatabase(t *testing.T) {
++	ca := newTestCA(t)
++	cell := passwordCell(t, "secret")
++	cp := &fakeControlPlane{
++		lookupErr:     &errNoSuchCell{host: "fresh.sb.test"},
++		connectResult: createRoute(cell, "Created database fresh."),
++	}
++	addr := startGateway(t, cp, ca, nil)
++
++	conn := connectAs(t, addr, "fresh.sb.test", "postgres", "app", "secret", ca)
++	var tags []byte
++	var notice string
++	for {
++		typ, body, err := readMessage(conn)
++		if err != nil {
++			t.Fatalf("after %q: %v", tags, err)
++		}
++		tags = append(tags, typ)
++		if typ == 'N' {
++			notice = string(body)
++		}
++		if typ == 'Z' {
++			break
++		}
++	}
++	if string(tags) != "RSNZ" {
++		t.Errorf("messages = %q, want the notice just before ReadyForQuery", tags)
++	}
++	if !strings.Contains(notice, "MCreated database fresh.\x00") {
++		t.Errorf("notice = %q", notice)
++	}
++	want := connectRequest{Host: "fresh.sb.test", User: "postgres", Password: "secret", Database: "app", ClientIP: "127.0.0.1"}
++	if len(cp.connects) != 1 || cp.connects[0] != want {
++		t.Errorf("connects = %+v", cp.connects)
++	}
++
++	// And then it is an ordinary session.
++	if err := writeAll(conn, []byte("ping")); err != nil {
++		t.Fatal(err)
++	}
++	echo := make([]byte, 4)
++	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
++	if _, err := io.ReadFull(conn, echo); err != nil || string(echo) != "ping" {
++		t.Errorf("echo = %q, %v", echo, err)
++	}
++}
++
++func TestCreateWaitsForTheDatabaseToRun(t *testing.T) {
++	ca := newTestCA(t)
++	cell := passwordCell(t, "secret")
++	result := createRoute(cell, "")
++	result.State = "creating"
++	cp := &fakeControlPlane{
++		lookupErr:              &errNoSuchCell{host: "fresh.sb.test"},
++		lookupResultAfterFirst: cellRoute(cell, "running"),
++		connectResult:          result,
++	}
++	addr := startGateway(t, cp, ca, nil)
++	connectAs(t, addr, "fresh.sb.test", "postgres", "app", "secret", ca)
++	select {
++	case <-cell.startups:
++	case <-time.After(5 * time.Second):
++		t.Fatal("connection never reached the database")
++	}
++}
++
++func TestWrongPasswordForAnExistingNameIsTheDatabasesAnswer(t *testing.T) {
++	ca := newTestCA(t)
++	cell := passwordCell(t, "secret")
++	cp := &fakeControlPlane{
++		lookupErr:     &errNoSuchCell{host: "taken.sb.test"},
++		connectResult: createRoute(cell, ""),
++	}
++	addr := startGateway(t, cp, ca, nil)
++	conn := connectAs(t, addr, "taken.sb.test", "postgres", "app", "guess", ca)
++	fields := readErrorResponse(t, conn)
++	if fields['M'] != "password authentication failed" {
++		t.Errorf("message = %q", fields['M'])
++	}
++}
++
++func TestPausedDatabaseIsResumedByIdNotName(t *testing.T) {
++	ca := newTestCA(t)
++	cell := newFakeCell(t)
++	cp := &fakeControlPlane{
++		lookupResult: cellRoute(cell, "paused"),
++		resumeResult: cellRoute(cell, "running"),
++	}
++	addr := startGateway(t, cp, ca, nil)
++	conn, err := dialClient(t, addr, "mydb.sb.test", ca)
++	if err != nil {
++		t.Fatalf("dial: %v", err)
++	}
++	if err := writeAll(conn, startupFor("postgres", "app")); err != nil {
++		t.Fatal(err)
++	}
++	select {
++	case <-cell.startups:
++	case <-time.After(5 * time.Second):
++		t.Fatal("connection never reached the database")
++	}
++	if len(cp.resumedIDs) != 1 || cp.resumedIDs[0] != "sb1" {
++		t.Errorf("resumed %q, want the ember id", cp.resumedIDs)
++	}
++}
++
++func TestRefusedCreateTellsTheClientWhy(t *testing.T) {
++	ca := newTestCA(t)
++	cp := &fakeControlPlane{
++		lookupErr:  &errNoSuchCell{host: "fresh.sb.test"},
++		connectErr: &errCreateRefused{message: "Connect as user postgres to create a database"},
++	}
++	addr := startGateway(t, cp, ca, nil)
++	conn := connectAs(t, addr, "fresh.sb.test", "app", "app", "secret", ca)
++	fields := readErrorResponse(t, conn)
++	if fields['C'] != sqlStateConnectionFailure || fields['M'] != "Connect as user postgres to create a database" {
++		t.Errorf("fields = %q", fields)
++	}
++}
++
++// RFC 7677's example exchange.
++func TestSCRAMClientMatchesTheRFC(t *testing.T) {
++	c := &scramClient{password: "pencil", nonce: "rOprNGfwEbeRWgbNEkqO", firstBare: "n=user,r=rOprNGfwEbeRWgbNEkqO"}
++	final, err := c.clientFinal("r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if final != "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=" {
++		t.Errorf("client final = %q", final)
++	}
++	if !c.verifyServerFinal("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=") {
++		t.Error("server signature not accepted")
++	}
++	if c.verifyServerFinal("v=AAAA") {
++		t.Error("wrong server signature accepted")
++	}
++	if _, err := c.clientFinal("r=someoneelse,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"); err == nil {
++		t.Error("a nonce that does not extend ours was accepted")
++	}
++}
++
++func TestWrongPasswordForANameSaysItMayBeTaken(t *testing.T) {
++	ca := newTestCA(t)
++	cell := passwordCell(t, "secret")
++	cp := &fakeControlPlane{lookupResult: cellRoute(cell, "running")}
++	addr := startGateway(t, cp, ca, nil)
++
++	login := func(sni, password string) (byte, []byte) {
++		conn, err := dialClient(t, addr, sni, ca)
++		if err != nil {
++			t.Fatalf("dial: %v", err)
++		}
++		if err := writeAll(conn, startupFor("postgres", "app")); err != nil {
++			t.Fatal(err)
++		}
++		if typ, _, err := readMessage(conn); err != nil || typ != 'R' {
++			t.Fatalf("expected the database to ask for a password, got %q %v", typ, err)
++		}
++		if err := writeAll(conn, encodeMessage('p', []byte(password+"\x00"))); err != nil {
++			t.Fatal(err)
++		}
++		typ, body, err := readMessage(conn)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return typ, body
++	}
++
++	typ, body := login("mydb.sb.test", "guess")
++	if typ != 'E' || !strings.Contains(string(body), "H"+loginFailureHint+"\x00") {
++		t.Errorf("by name: got %q %q, want the hint", typ, body)
++	}
++	// By id there is no name to have been taken.
++	typ, body = login("sb1.sb.test", "guess")
++	if typ != 'E' || strings.Contains(string(body), loginFailureHint) {
++		t.Errorf("by id: got %q %q, want PostgreSQL's error as it was", typ, body)
++	}
++	// And a right password logs in, with the session after it untouched.
++	if typ, _ := login("mydb.sb.test", "secret"); typ != 'R' {
++		t.Errorf("right password: got %q, want AuthenticationOk", typ)
++	}
++}
++
++func TestOnlyAWrongPasswordGetsTheHint(t *testing.T) {
++	wrong := errorResponse("28P01", "password authentication failed", "")[5:]
++	if got := explainLoginFailure(wrong); !strings.Contains(string(got), "H"+loginFailureHint+"\x00") || !strings.HasSuffix(string(got), "\x00\x00") {
++		t.Errorf("wrong password: %q", got)
++	}
++	other := errorResponse("53300", "too many connections", "")[5:]
++	if got := explainLoginFailure(other); string(got) != string(other) {
++		t.Errorf("other error changed: %q", got)
++	}
++	hinted := errorResponse("28P01", "password authentication failed", "already explained")[5:]
++	if got := explainLoginFailure(hinted); string(got) != string(hinted) {
++		t.Errorf("an error with its own hint changed: %q", got)
++	}
++}
+diff --git a/gateway.go b/gateway.go
+index e828f06..f86d538 100644
+--- a/gateway.go
++++ b/gateway.go
+@@ -104,7 +104,20 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 	}
+ 
+ 	r, err := g.route(ctx, host, cellID)
++	// A name nobody has taken yet is a database to create; only a hostname
++	// can name one, the other routes carry an ember id.
++	var missing *errNoSuchCell
++	var password, notice string
++	creating := errors.As(err, &missing) && host != cellID
++	if creating {
++		r, password, notice, err = g.createOnConnect(ctx, client, host, cellID, params)
++	}
+ 	if err != nil {
++		var refused *errCreateRefused
++		if errors.As(err, &refused) {
++			_ = writeAll(client, errorResponse(sqlStateConnectionFailure, refused.message, ""))
++			return
++		}
+ 		g.writeRouteError(client, cellID, err)
+ 		return
+ 	}
+@@ -143,11 +156,21 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 		g.log.Warn("forwarding startup packet failed", "cell", r.CellID, "error", err)
+ 		return
+ 	}
++	if creating {
++		// The client already gave its password to the gateway, so the
++		// gateway is the one that logs in.
++		if err := loginUpstream(client, upstream, params["user"], password, notice); err != nil {
++			g.log.Warn("logging in to a created database failed", "cell", r.CellID, "error", err)
++			return
++		}
++	}
+ 
+ 	// From here the session belongs to the client and the cell; the only
+ 	// bound left is the idle detection the control plane does with activity.
++	// A database reached by name has its login watched on the way through,
++	// so a password that does not match can say why it might not.
+ 	_ = raw.SetDeadline(time.Time{})
+-	g.splice(r.CellID, client, upstream)
++	g.splice(r.CellID, client, upstream, !creating && r.CellID != cellID)
+ }
+ 
+ // negotiateTLS answers the PostgreSQL pre-TLS handshake and upgrades. Plain
+@@ -258,7 +281,8 @@ func (g *gateway) route(ctx context.Context, host, cellID string) (*route, error
+ 	}
+ 	resumeCtx, cancel := context.WithTimeout(ctx, g.cfg.resumeWait)
+ 	defer cancel()
+-	r, err = g.router.resume(resumeCtx, host, cellID)
++	// By the id the route names: the host's label may be a name instead.
++	r, err = g.router.resume(resumeCtx, host, r.CellID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -278,7 +302,7 @@ func (g *gateway) writeRouteError(client io.Writer, cellID string, err error) {
+ 			"cell "+cellID+" is starting up", "retry in a moment"))
+ 	case errors.As(err, &missing):
+ 		_ = writeAll(client, errorResponse(sqlStateConnectionFailure,
+-			"no such cell: "+cellID, ""))
++			"no such ember: "+cellID, ""))
+ 	default:
+ 		g.log.Warn("routing failed", "cell", cellID, "error", err)
+ 		_ = writeAll(client, errorResponse(sqlStateConnectionFailure,
+@@ -396,7 +420,7 @@ func sslRequestPacket() []byte {
+ 
+ // splice moves bytes both ways until either side finishes, counting them for
+ // idle detection.
+-func (g *gateway) splice(cellID string, client, upstream net.Conn) {
++func (g *gateway) splice(cellID string, client, upstream net.Conn, watchLogin bool) {
+ 	done := make(chan struct{}, 2)
+ 	go func() {
+ 		g.copyCounting(cellID, upstream, client)
+@@ -404,7 +428,9 @@ func (g *gateway) splice(cellID string, client, upstream net.Conn) {
+ 		done <- struct{}{}
+ 	}()
+ 	go func() {
+-		g.copyCounting(cellID, client, upstream)
++		if !watchLogin || relayLogin(client, upstream) == nil {
++			g.copyCounting(cellID, client, upstream)
++		}
+ 		closeWrite(client)
+ 		done <- struct{}{}
+ 	}()
+diff --git a/gateway_test.go b/gateway_test.go
+index 79a3058..c768140 100644
+--- a/gateway_test.go
++++ b/gateway_test.go
+@@ -126,21 +126,22 @@ func TestGSSEncRequestIsDeclinedThenTLSProceeds(t *testing.T) {
+ 
+ func TestUnknownCellIsReported(t *testing.T) {
+ 	ca := newTestCA(t)
+-	cp := &fakeControlPlane{lookupErr: &errNoSuchCell{host: "nope.sb.test"}}
++	cp := &fakeControlPlane{lookupErr: &errNoSuchCell{host: "nope"}}
+ 	addr := startGateway(t, cp, ca, nil)
+ 
+-	conn, err := dialClient(t, addr, "nope.sb.test", ca)
++	// By id, not by name: a name nobody has taken creates a database.
++	conn, err := dialClient(t, addr, "", ca)
+ 	if err != nil {
+ 		t.Fatalf("dial: %v", err)
+ 	}
+-	if err := writeAll(conn, startupFor("postgres", "app")); err != nil {
++	if err := writeAll(conn, startupFor("postgres@nope", "app")); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	fields := readErrorResponse(t, conn)
+ 	if fields['C'] != sqlStateConnectionFailure {
+ 		t.Errorf("SQLSTATE = %q", fields['C'])
+ 	}
+-	if fields['M'] != "no such cell: nope" {
++	if fields['M'] != "no such ember: nope" {
+ 		t.Errorf("message = %q", fields['M'])
+ 	}
+ }
+diff --git a/pgwire_test.go b/pgwire_test.go
+index 27244f0..e117048 100644
+--- a/pgwire_test.go
++++ b/pgwire_test.go
+@@ -139,7 +139,7 @@ func TestErrorResponseShape(t *testing.T) {
+ }
+ 
+ func TestErrorResponseOmitsEmptyHint(t *testing.T) {
+-	msg := errorResponse(sqlStateConnectionFailure, "no such cell", "")
++	msg := errorResponse(sqlStateConnectionFailure, "no such ember", "")
+ 	if bytes.Contains(msg, []byte{'H'}) {
+ 		t.Error("expected no hint field when the hint is empty")
+ 	}
+diff --git a/router_test.go b/router_test.go
+index 34c8475..1c12992 100644
+--- a/router_test.go
++++ b/router_test.go
+@@ -21,23 +21,31 @@ type fakeControlPlane struct {
+ 
+ 	lookupResult *route
+ 	// When set, the second and later lookups answer with this instead, which
+-	// is how a route that has gone stale inside the cache TTL is modelled.
++	// is how a route that has gone stale inside the cache TTL, or a name
++	// that has just been created, is modelled.
+ 	lookupResultAfterFirst *route
+ 	lookupErr              error
+ 	resumeResult           *route
+ 	resumeErr              error
+ 	resumeDelay            time.Duration
++	resumedIDs             []string
++	connects               []connectRequest
++	connectResult          *connectResult
++	connectErr             error
+ }
+ 
+ func (f *fakeControlPlane) lookup(_ context.Context, _ string) (*route, error) {
+ 	if f.lookups.Add(1) > 1 && f.lookupResultAfterFirst != nil {
+-		return f.lookupResultAfterFirst, f.lookupErr
++		return f.lookupResultAfterFirst, nil
+ 	}
+ 	return f.lookupResult, f.lookupErr
+ }
+ 
+-func (f *fakeControlPlane) resume(ctx context.Context, _ string) (*route, error) {
++func (f *fakeControlPlane) resume(ctx context.Context, cellID string) (*route, error) {
+ 	f.resumes.Add(1)
++	f.mu.Lock()
++	f.resumedIDs = append(f.resumedIDs, cellID)
++	f.mu.Unlock()
+ 	if f.resumeDelay > 0 {
+ 		select {
+ 		case <-time.After(f.resumeDelay):
+@@ -56,6 +64,13 @@ func (f *fakeControlPlane) reportActivity(_ context.Context, reports []activityR
+ 	return f.invalidate, nil
+ }
+ 
++func (f *fakeControlPlane) connect(_ context.Context, req connectRequest) (*connectResult, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.connects = append(f.connects, req)
++	return f.connectResult, f.connectErr
++}
++
+ func runningRoute() *route {
+ 	return &route{CellID: "sb1", State: "running", TargetIP6: "fd00::2", Port: 5432, CertCN: "sb1"}
+ }
