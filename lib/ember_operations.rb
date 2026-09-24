@@ -19,6 +19,10 @@ module EmberOperations
 
   class NoCapacity < StandardError; end
 
+  # What a failed host call raises, for code that may not name Sshable
+  # itself, such as the routes.
+  HOST_ERRORS = [Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS].freeze
+
   # How many hosts to try before giving up on a create.
   PLACEMENT_ATTEMPTS = 3
 
