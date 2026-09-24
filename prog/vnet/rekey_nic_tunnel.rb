@@ -51,7 +51,7 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
     src_tunnels = nic.src_ipsec_tunnels(eager: {dst_nic: :vm})
     dst_tunnels = nic.dst_ipsec_tunnels(eager: {src_nic: :vm})
     if src_tunnels.empty? && dst_tunnels.empty?
-      nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state deleteall", vm_name: nic.vm.inhost_name)
+      drop_states(nic.vm.inhost_name, keep: [])
       pop "drop_old_state is complete early"
     end
 
@@ -62,12 +62,6 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
       [tunnel.src_nic.rekey_payload["spi4"], tunnel.src_nic.rekey_payload["spi6"]]
     end.flatten
 
-    vm_name = src_tunnels.first.vm_name(nic)
-    state_data = nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state", vm_name:, log: :on_error)
-
-    # Extract SPIs along with src and dst from state data
-    states = state_data.scan(/^src (\S+) dst (\S+).*?proto esp spi (0x[0-9a-f]+)/m)
-
     # Peers outside this pass keep using the states they share with this NIC
     kept_addresses = []
     peers = src_tunnels.map(&:dst_nic) + dst_tunnels.map(&:src_nic)
@@ -77,15 +71,26 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
       kept_addresses << Xfrm.tunnel_address(peer.vm).addr
     end
 
-    # Identify which states to drop
-    states_to_drop = states.reject do |src, dst, spi|
-      new_spis.include?(spi) || kept_addresses.include?(NetAddr.parse_ip(src).addr) || kept_addresses.include?(NetAddr.parse_ip(dst).addr)
-    end
-    states_to_drop.each do |src, dst, spi|
+    drop_states(src_tunnels.first.vm_name(nic), keep: new_spis, kept_addresses:)
+    pop "drop_old_state is complete"
+  end
+
+  # Drop every ESP state in the namespace except the ones to keep and those
+  # shared with kept addresses. A Postgres gateway VM's namespace also holds
+  # the tunnels of the ember mesh, which rotate on their own schedule; their
+  # reqids come from a range reserved for them, so the states are told apart
+  # by reqid and left alone.
+  def drop_states(vm_name, keep:, kept_addresses: [])
+    state_data = nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state", vm_name:, log: :on_error)
+
+    # Extract SPIs along with src, dst and reqid from state data
+    states = state_data.scan(/^src (\S+) dst (\S+).*?proto esp spi (0x[0-9a-f]+) reqid (\d+)/m)
+
+    states.each do |src, dst, spi, reqid|
+      next if keep.include?(spi) || EmberTunnel::REQID_RANGE.cover?(Integer(reqid))
+      next if kept_addresses.include?(NetAddr.parse_ip(src).addr) || kept_addresses.include?(NetAddr.parse_ip(dst).addr)
       nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state delete src :src dst :dst proto esp spi :spi", vm_name:, src:, dst:, spi:)
     end
-
-    pop "drop_old_state is complete"
   end
 
   class Xfrm
