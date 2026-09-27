@@ -125,6 +125,8 @@ class UBID
   # TYPE_POSTGRES_WAL_LISTENER = "w1"
   # TYPE_POSTGRES_VPC_ENDPOINT = "ve"
   TYPE_VPC_PEERING = "px"
+  TYPE_EMBER = "cc"
+  TYPE_EMBER_TEMPLATE = "ct"
 
   # Common entropy-based type for everything else
   TYPE_ETC = "et"
