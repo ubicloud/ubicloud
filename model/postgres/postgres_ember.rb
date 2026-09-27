@@ -25,6 +25,13 @@ class PostgresEmber < Sequel::Model
   # Generic ember behaviour, answered on behalf of the row below. A
   # PostgresEmber is an Ember; making callers reach through would say otherwise
   # in every route, serializer and view on the Postgres surface.
+  # How many anonymous embers an address has that still exist, running or
+  # paused. One that has been claimed belongs to its new project and no
+  # longer counts.
+  def self.anonymous_count_for(ip)
+    where(creator_ip: ip.to_s, id: Ember.where(project_id: Config.ember_service_project_id).select(:id)).count
+  end
+
   def name = ember.name
   def location = ember.location
   def location_id = ember.location_id

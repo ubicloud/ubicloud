@@ -5,6 +5,27 @@ require_relative "spec_helper"
 RSpec.describe PostgresEmber do
   let(:ember) { create_postgres_ember }
 
+  describe ".anonymous_count_for" do
+    let(:service_project) { Project.create(name: "ember-service") }
+
+    before { allow(Config).to receive(:ember_service_project_id).and_return(service_project.id) }
+
+    it "counts an address's anonymous databases, running or paused" do
+      create_postgres_ember(project_id: service_project.id, name: "a", creator_ip: "203.0.113.9", state: "running")
+      create_postgres_ember(project_id: service_project.id, name: "b", creator_ip: "203.0.113.9", state: "paused")
+      create_postgres_ember(project_id: service_project.id, name: "c", creator_ip: "198.51.100.1")
+      expect(described_class.anonymous_count_for("203.0.113.9")).to eq(2)
+    end
+
+    it "stops counting one once it is claimed or deleted" do
+      claimed = create_postgres_ember(project_id: service_project.id, name: "a", creator_ip: "203.0.113.9")
+      deleted = create_postgres_ember(project_id: service_project.id, name: "b", creator_ip: "203.0.113.9")
+      claimed.ember.update(project_id: Project.create(name: "owner").id)
+      deleted.ember.destroy
+      expect(described_class.anonymous_count_for("203.0.113.9")).to eq(0)
+    end
+  end
+
   it "generates cc-prefixed ubids" do
     expect(ember.ubid).to start_with("cc")
   end
