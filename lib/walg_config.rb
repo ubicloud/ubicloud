@@ -5,6 +5,7 @@
 module WalgConfig
   UPLOAD_QUEUE = 2
   UPLOAD_CONCURRENCY = 4
+  DIRECT_IO_UPLOAD_CONCURRENCY = 2
   S3_MAX_PART_SIZE_UPPER_LIMIT = 64
   DIRECT_IO_BLOCKS_PER_DRIVE = 256
 
@@ -12,15 +13,15 @@ module WalgConfig
     budget_memory_mib = memory_mib * 5 / 100
 
     # WALG_UPLOAD_DISK_CONCURRENCY is CPU or Disk bound, hence different thresholds
-    disk_concurrency =
+    disk_concurrency, upload_concurrency =
       if direct_io
-        (dense_nvme || vcpu_count <= 2) ? vcpu_count : (vcpu_count / 2)
+        [((dense_nvme || vcpu_count <= 2) ? (vcpu_count / 2) : (vcpu_count / 4)).clamp(1, 128), DIRECT_IO_UPLOAD_CONCURRENCY]
       else
-        (vcpu_count / 2).clamp(1, 128)
+        [(vcpu_count / 2).clamp(1, 128), UPLOAD_CONCURRENCY]
       end
 
     # WALG_S3_MAX_PART_SIZE is memory bound. calculate based on memory budget and concurrency
-    peak_parts_in_memory = (disk_concurrency + UPLOAD_QUEUE) * (UPLOAD_CONCURRENCY + 1)
+    peak_parts_in_memory = (disk_concurrency + UPLOAD_QUEUE) * (upload_concurrency + 1)
     max_part_size_mib = (budget_memory_mib / peak_parts_in_memory).clamp(5, S3_MAX_PART_SIZE_UPPER_LIMIT)
 
     # Maximize restore throughput by setting concurrency to vCpu count, 10 is the wal-g default
@@ -30,7 +31,7 @@ module WalgConfig
     lines = [
       "WALG_COMPRESSION_METHOD=lz4",
       "WALG_UPLOAD_DISK_CONCURRENCY=#{disk_concurrency}",
-      "WALG_UPLOAD_CONCURRENCY=#{UPLOAD_CONCURRENCY}",
+      "WALG_UPLOAD_CONCURRENCY=#{upload_concurrency}",
       "WALG_UPLOAD_QUEUE=#{UPLOAD_QUEUE}",
       "WALG_S3_MAX_PART_SIZE=#{max_part_size_mib * 1024 * 1024}",
       "WALG_DOWNLOAD_CONCURRENCY=#{restore_download_concurrency}",
