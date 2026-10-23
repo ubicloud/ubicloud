@@ -114,7 +114,7 @@ PGDATA=/dat/17/data
       resource: instance_double(PostgresResource, target_vm_size: "i8ge.12xlarge"))
 
     config = postgres_timeline.generate_walg_config(17, server)
-    expect(config).to include("WALG_UPLOAD_DISK_CONCURRENCY=48")   # i8ge dense NVMe -> vCPU under O_DIRECT
+    expect(config).to include("WALG_UPLOAD_DISK_CONCURRENCY=24")   # i8ge dense NVMe -> 1/2 vCPU under O_DIRECT
     expect(config).to include("WALG_S3_MAX_PART_SIZE=#{64 * 1024 * 1024}")
     expect(config).to include("WALG_DOWNLOAD_CONCURRENCY=48")
     expect(config).to include("WALG_DIRECT_IO=true")

@@ -66,7 +66,7 @@ PGDATA=/dat/17/data
           resource: instance_double(PostgresResource, target_vm_size: "c4a-standard-lssd-8"))
 
         config = postgres_timeline.generate_walg_config(17, server)
-        expect(config).to include("WALG_UPLOAD_DISK_CONCURRENCY=4")   # floor(0.50*8)
+        expect(config).to include("WALG_UPLOAD_DISK_CONCURRENCY=2")   # floor(8/4)
         expect(config).to include("WALG_DIRECT_IO=true")
         expect(config).to include("WALG_DIRECT_IO_BLOCK_COUNT=512")   # 2 local SSDs * 256
       end
