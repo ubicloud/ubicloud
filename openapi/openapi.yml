@@ -1498,7 +1498,20 @@ paths:
                   description: Requested storage size in GiB
                   type: integer
                 version:
-                  description: PostgreSQL version
+                  description: Deprecated; send target_version.
+                  type: string
+                  enum:
+                    - '16'
+                    - '17'
+                    - '18'
+                    - '19'
+                  deprecated: true
+                  x-deprecated:
+                    since: 2026-11-02
+                    removed-in: 2
+                    renamed-to: target_version
+                target_version:
+                  description: Major PostgreSQL version of the new database
                   type: string
                   enum:
                     - '16'
@@ -2481,6 +2494,22 @@ paths:
       operationId: upgradePostgresDatabase
       summary: Start or retry a PostgreSQL major version upgrade
       description: Retries eligible failed upgrades at the existing target version and reruns their preflight checks.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_version:
+                  description: Major version to upgrade to, which must be the one after the current version. If the database already targets this version, the request does nothing, unless an upgrade to it failed and can be retried. Without target_version, the database is upgraded to the next version.
+                  type: string
+                  enum:
+                    - '16'
+                    - '17'
+                    - '18'
+                    - '19'
+              additionalProperties: false
       responses:
         '200':
           $ref: '#/components/responses/PostgresDatabaseUpgradeStatus'

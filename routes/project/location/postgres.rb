@@ -1035,15 +1035,30 @@ class Clover
           authorize("Postgres:edit", pg)
           handle_validation_failure("postgres/show") { @page = "upgrade" }
 
+          # A request for the version we already target must be answered
+          # before validation, else a client that resends a request whose
+          # response was lost would be refused, since by then the database
+          # is waiting for convergence. A retryable failed upgrade is
+          # retried instead.
           retrying = pg.upgrade_retryable?
+          target_version = typecast_params.nonempty_str("target_version") if api?
+          if target_version == pg.target_version && !retrying
+            no_audit_log
+            next Serializers::PostgresUpgrade.serialize(pg)
+          end
+
           Validation.validate_postgres_upgrade(pg) unless retrying
+          next_version = (pg.version.to_i + 1).to_s
+          if target_version && target_version != next_version
+            fail Validation::ValidationFailed.new({target_version: "Database can only be upgraded to the next version, #{next_version}"})
+          end
 
           read_replica_count = DB.transaction do
             if retrying
               pg.retry_upgrade
               count = pg.read_replicas_dataset.count
             else
-              pg.update(target_version: pg.version.to_i + 1)
+              pg.update(target_version: next_version)
               count = pg.read_replicas_dataset.update(target_version: pg.target_version)
             end
             audit_log(pg, "upgrade")

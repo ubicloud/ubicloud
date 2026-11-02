@@ -23,7 +23,7 @@ class UbiCli
     help_option_values("Version:", Option::POSTGRES_VERSION_OPTIONS)
 
     run do |opts, cmd|
-      params = underscore_keys(opts[:pg_create])
+      params = underscore_keys(opts[:pg_create]).transform_keys!(version: :target_version)
       params[:private_subnet_ipv4_range] = params.delete(:ipv4_range) if params[:ipv4_range]
       params.delete(:flavor)
       pg_tags_to_hash(params, cmd)
