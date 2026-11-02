@@ -35,6 +35,23 @@ class VmPath
     write(systemd_service, s)
   end
 
+  def runner_metrics_service
+    "/etc/systemd/system/#{@vm_name}-metrics.service"
+  end
+
+  def write_runner_metrics_service(s)
+    write(runner_metrics_service, s)
+  end
+
+  # In a root-owned directory, so the VM user can't replace it.
+  def runner_metrics_disk
+    "/var/lib/runner-metrics/#{@vm_name}.raw"
+  end
+
+  def runner_metrics_dir
+    "/run/runner-metrics/#{@vm_name}"
+  end
+
   def home(n)
     File.join("", "vm", @vm_name, n)
   end
