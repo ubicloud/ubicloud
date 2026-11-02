@@ -622,7 +622,7 @@ missing.
 | C1 | Text: `latest_restore_time`'s stray `"`; `PostgresFirewallRule.description`; `PrivateLocation.provider`; the postgres rule DELETE's tag | spec |
 | C2 | `deprecated` on inputs the routes ignore (firewall rule create `firewall_id` and `project_id`, load balancer PATCH `stack`), with `x-deprecated` removed in version 2, and on the response's `latest_restore_time`, which is the current time | spec |
 | C3 | The three `anyOf` update bodies (`SshPublicKeyUpdate`, `FirewallRuleUpdate`, `PostgresPatchConfig`) become inline objects with every property optional and `minProperties: 1`; openapi_parser enforces `minProperties`, so the accepted bodies are the same, and inline bodies are outside Spectral's `required` rules | spec |
-| C4 | `Retry-After` declared on `components/responses/Error`; a `fail_busy` helper raises a `CloverError` that sets it | additive |
+| C4 | `Retry-After` declared on `components/responses/Error`; `CloverError` takes `retry_after`, which the error handler sends as the header | additive |
 | C5 | Uniqueness failures carry `details` keyed by the column the client chose, `name` for a name, so the runtime can attach the error to the attribute and tell a repeated create (§7.5) | additive |
 | C6 | `r.rename` takes serializer options; vm, load balancer, postgres, cluster and nodepool renames and postgres promote return the detailed body the spec promises | additive |
 | C7 | `FirewallDetailed`'s second `allOf` member typed; the firewall serializer always emits `path` | validated |
