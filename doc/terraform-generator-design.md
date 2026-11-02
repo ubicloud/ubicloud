@@ -648,7 +648,7 @@ missing.
 | C27 | A postgres firewall rule's PATCH and DELETE also act on its 6432 twin | behaviour |
 | C28 | Typed `options` for both destinations, from the shapes the routes enforce; `writeOnly` and `format: password` on them and on the metric password; annotations | spec |
 | C29 | Metric destination create returns the destination, in every API version; the CLI reads the list with a GET | breaking |
-| C30 | Postgres refuses the legacy `burstable-*` sizes, which it now rewrites to `hobby-*` behind the client's back (whether version 1 may keep them as deprecated values is open, `doc/api-versions-design.md` §11) | breaking |
+| C30 | Postgres refuses the legacy `burstable-*` sizes, which it used to rewrite to `hobby-*` behind the client's back; the error names the hobby size to use (whether version 1 may keep them as deprecated values is open, `doc/api-versions-design.md` §11) | breaking |
 | C31 | Kubernetes `state` on cluster and nodepool (deprecating `display_state`, which stays in every version's responses); a cluster with a kubeconfig reads `running` unless deleting or upgrading; detailed-only fields in a typed member; `services_load_balancer_url` serialized | validated, behaviour |
 | C32 | GET on one nodepool | additive |
 | C33 | Optional `{version}` on both kubernetes upgrades, a no-op when already there; optional `version` on nodepool create | additive |
