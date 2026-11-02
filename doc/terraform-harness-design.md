@@ -693,5 +693,5 @@ three hand-written types.
 7. **A broken deadline shows as a hang** rather than a failure, since no example tests it; the
    workflow's timeout ends the run.
 8. **Not all shown yet.** These parts have not run: the hooks for load balancers and kubernetes,
-   destroying VMs and databases in their hooks, and the examples harness over a child type whose
-   example creates its parent. The commit that builds each part will show that it works.
+   and destroying VMs and databases in their hooks. The commit that builds each part will show that
+   it works.
