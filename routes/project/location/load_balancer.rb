@@ -91,8 +91,8 @@ class Clover
         Validation.validate_load_balancer_health_check_endpoint(health_check_endpoint)
         src_port, dst_port = typecast_params.pos_int!(%w[src_port dst_port].freeze)
         vm_ids = typecast_params.array(:ubid_uuid, "vms")
-        cert_enabled = typecast_params.bool!("cert_enabled")
-        cert_enablement_changed = lb.cert_enabled != cert_enabled
+        cert_enabled = typecast_params.bool("cert_enabled")
+        cert_enablement_changed = !cert_enabled.nil? && lb.cert_enabled != cert_enabled
 
         DB.transaction do
           lb.update(algorithm:, health_check_endpoint:)
