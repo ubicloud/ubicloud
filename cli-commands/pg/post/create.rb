@@ -25,6 +25,7 @@ class UbiCli
     run do |opts, cmd|
       params = underscore_keys(opts[:pg_create])
       params[:private_subnet_ipv4_range] = params.delete(:ipv4_range) if params[:ipv4_range]
+      params.delete(:flavor)
       pg_tags_to_hash(params, cmd)
       params_to_hash(params, :pg_config, "config", cmd)
       params_to_hash(params, :pgbouncer_config, "pgbouncer config", cmd)
