@@ -584,9 +584,9 @@ sent; the invariant says that the object read back holds it, which is what drift
 A config verb that answers with `PostgresConfig` keeps the norm and still needs C20 to keep the
 invariant.
 
-The norms `direction` and `echo` catch the mismatched pairs the API has today, such as
-`enable_ip4` against `ip4_enabled`, `cp_nodes` against `cp_node_count`, and the private location's
-two meanings of `name`. Derivation refuses each of them, where it would otherwise derive a
+The norms `direction` and `echo` catch the mismatched pairs the API has, such as `cp_nodes` against
+`cp_node_count` and the private location's two meanings of `name`, as they caught `enable_ip4`
+against `ip4_enabled` (C16). Derivation refuses each of them, where it would otherwise derive a
 write-only input and, beside it, an unrelated computed attribute. The norm `echo_agreement` lets a
 request be looser than its response, which is how the config maps keep accepting numbers while the
 attribute is a map of strings.
