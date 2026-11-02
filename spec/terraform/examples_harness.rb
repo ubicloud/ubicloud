@@ -9,6 +9,10 @@ require_relative "spec_helper"
 RSpec.describe "the generated examples" do
   examples = "#{TerraformHarness::ROOT}/terraform/provider/examples"
 
+  # Some verbs need a project feature flag: the API sets a database's
+  # backup schedule only for a project with postgres_backup_schedule.
+  flags = {"postgres" => %w[postgres_backup_schedule]}
+
   # The kinds of attribute for which second can derive a value from the spec.
   derived = %w[boolean i64 str string_of]
 
@@ -57,6 +61,8 @@ RSpec.describe "the generated examples" do
     name = "ubicloud_#{type["name"]}"
     describe name do
       let(:type) { type }
+
+      before { flags.fetch(type["name"], []).each { project.send(:"set_ff_#{it}", true) } }
 
       it "applies #{name} with its datasource, and the datasource reads what the resource holds" do
         tf.apply config + File.read("#{examples}/data-sources/#{name}/data-source.tf")
