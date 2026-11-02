@@ -333,15 +333,16 @@ be sent and the next plan to be empty, which shows that write-only inputs are ad
 value comes from the spec: the next value of an enum, the other boolean, the next integer within its
 bounds, a string whose trailing number is incremented or whose last character is changed while it
 still matches its pattern, a map of the spec's example with each value changed so, or the spec's
-example where the current value is null. A type whose verbs need a project feature flag runs its
-examples with the flag on. So far only postgres needs one: the API sets a database's backup
-schedule only for a project with `postgres_backup_schedule`. `spec/terraform/types.rb` reads the
-types in a separate process and prints what the loop needs. That covers every type's create, read,
-update, replace, import and delete against the API without a line written for the type, and is
-where a missing hook first shows. Every example that expects a failure fails if the harness stops
-raising terraform's errors. The one fault that could pass silently, an exception inside the API, is
-tested by an example in `ssh_public_key_harness.rb`, which stubs a serializer to raise and expects
-that exception.
+example where the current value is null. An object input without an example, such as a postgres log
+destination's `options`, takes its second value from a table keyed by attribute name instead. A type
+whose verbs need a project feature flag runs its examples with the flag on. So far only postgres
+needs one: the API sets a database's backup schedule only for a project with
+`postgres_backup_schedule`. `spec/terraform/types.rb` reads the types in a separate process and
+prints what the loop needs. That covers every type's create, read, update, replace, import and
+delete against the API without a line written for the type, and is where a missing hook first
+shows. Every example that expects a failure fails if the harness stops raising terraform's errors.
+The one fault that could pass silently, an exception inside the API, is tested by an example in
+`ssh_public_key_harness.rb`, which stubs a serializer to raise and expects that exception.
 
 ## 4. What a failure prints
 

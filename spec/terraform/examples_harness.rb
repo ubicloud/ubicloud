@@ -9,9 +9,15 @@ require_relative "spec_helper"
 RSpec.describe "the generated examples" do
   examples = "#{TerraformHarness::ROOT}/terraform/provider/examples"
 
+  # The spec gives no second value for an object input without an
+  # example, so supply one here, keyed by attribute name.
+  second_values = {"options" => {"headers" => {"x-example" => "1"}}}
+
   # Some verbs need a project feature flag: the API sets a database's
   # backup schedule only for a project with postgres_backup_schedule.
   flags = {"postgres" => %w[postgres_backup_schedule]}
+
+  define_method(:second_values) { second_values }
 
   # The kinds of attribute for which second can derive a value from the spec.
   derived = %w[boolean i64 str string_of]
@@ -33,6 +39,7 @@ RSpec.describe "the generated examples" do
   # spec's example with each value changed so, or, where current is null,
   # the spec's example.
   def second(name, current)
+    return second_values[name] if second_values.key?(name)
     attr, example = attrs[name], type["examples"][name]
     return example if current.nil? && !example.nil? && attr["kind"] != "map_of"
     checks = attr["checks"]
