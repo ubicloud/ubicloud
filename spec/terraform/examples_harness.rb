@@ -13,6 +13,10 @@ RSpec.describe "the generated examples" do
   # example, so supply one here, keyed by attribute name.
   second_values = {"options" => {"headers" => {"x-example" => "1"}}}
 
+  # Verbs that no change of a single attribute can run: the API upgrades a
+  # nodepool only to its cluster's version, as kubernetes_harness.rb tests.
+  alone = {"kubernetes_cluster_nodepool" => ["/upgrade"]}
+
   # Some verbs need a project feature flag: the API sets a database's
   # backup schedule only for a project with postgres_backup_schedule.
   flags = {"postgres" => %w[postgres_backup_schedule]}
@@ -84,6 +88,7 @@ RSpec.describe "the generated examples" do
       seen = []
       type["verbs"].each do |verb|
         owned, seen = verb["body"] - seen, seen | verb["body"]
+        next if alone.fetch(type["name"], []).include?(verb["path"])
         item = type["item"].delete_prefix("/project/{project_id}").delete_prefix("/location/{location}").delete_prefix("/")
         request = /\A#{verb["method"]} #{Regexp.escape(item + verb["path"]).gsub(/\\\{\w+\\\}/, "[^/]+")}\z/
 
