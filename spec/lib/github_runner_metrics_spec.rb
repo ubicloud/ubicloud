@@ -34,6 +34,12 @@ RSpec.describe GithubRunnerMetrics do
     expect(described_class::GUEST_WRITER.scan(/^      (\w+): \S/).flatten).to eq(described_class::Entry::KEYS)
   end
 
+  it "charts every metric the entry checks expect" do
+    queries = Metrics::GITHUB_RUNNER_METRICS.values.flat_map(&:series).map(&:query)
+
+    expect(queries.map { it[/runner_\w+/] }.sort).to eq(described_class::Entry::METRICS.sort)
+  end
+
   describe ".parse" do
     it "turns each entry into samples with its VM's labels, and acks each file once" do
       expect(parse(
