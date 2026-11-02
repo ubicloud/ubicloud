@@ -652,7 +652,7 @@ missing.
 | C31 | Kubernetes `state` on cluster and nodepool (deprecating `display_state`, which stays in every version's responses); a cluster with a kubeconfig reads `running` unless deleting or upgrading; detailed-only fields in a typed member; `services_load_balancer_url` serialized | validated, behaviour |
 | C32 | GET on one nodepool | additive |
 | C33 | Optional `{version}` on both kubernetes upgrades, a no-op when already there; optional `version` on nodepool create | additive |
-| C34 | Kubernetes busy refusals use `fail_busy`; "busy" and "nothing to do" get separate messages | additive |
+| C34 | Kubernetes busy refusals go through `fail_kubernetes_busy`, which sets `retry_after` except for an object being deleted; "busy" and "nothing to do" get separate messages | additive |
 | C35 | Cluster create accepts `cp_node_count` (deprecating `cp_nodes`, renamed to `cp_node_count`) and takes its name through a `kubernetes_cluster_new_name` parameter limited to 37 characters | additive |
 | C36 | A cluster may be created without a default nodepool, and its last nodepool may be deleted; `worker_size` and `worker_nodes` deprecated, removed in version 3 unless Daniel decides otherwise (`doc/api-versions-design.md` §11) | additive |
 | C37 | Annotations for kubernetes | spec |

@@ -46,12 +46,21 @@ class Clover
     raise CloverError.new(422, "UnprocessableContent", message)
   end
 
+  # Use this only for a refusal that will end once the cluster and its
+  # nodepools are idle again, since it tells the client to try again.
+  # A cluster or nodepool that is being deleted will never be idle
+  # again, so in that case the refusal is final.
+  def fail_kubernetes_busy(message)
+    retry_after = 10 unless @kc.destroying? || @kn&.destroying?
+    raise CloverError.new(422, "UnprocessableContent", message, retry_after:)
+  end
+
   def kubernetes_nodepool_post(name)
     authorize("KubernetesCluster:edit", @kc.id)
     check_cutoff
 
     unless @kc.idle?
-      fail_kubernetes_unprocessable("Cluster is not ready to add a nodepool")
+      fail_kubernetes_busy("Cluster is not ready to add a nodepool")
     end
 
     target_node_size = typecast_params.nonempty_str!("node_size")
