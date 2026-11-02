@@ -49,7 +49,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # or if the installation prefers specific server models.
     prefs = installation.allocator_preferences
     excludes_pool_location = prefs.values_at("location_filter", "location_preference").any? { it && !it.include?(Location::GITHUB_RUNNERS_ID) }
-    skip_pool = project.get_ff_skip_runner_pool || (alien_allowed? && github_runner.spill_over_set?) || excludes_pool_location || prefs["server_model_preference"]&.any?
+    metrics_enabled = project.get_ff_github_runner_metrics
+    skip_pool = project.get_ff_skip_runner_pool || (alien_allowed? && github_runner.spill_over_set?) || excludes_pool_location || prefs["server_model_preference"]&.any? || metrics_enabled
 
     vm_size = if installation.premium_runner_enabled? || installation.free_runner_upgrade?
       "premium-#{label_data["vcpus"]}"
@@ -110,6 +111,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     if location_id == Location::GITHUB_RUNNERS_ID && rand * 100 < Config.github_actions_ch_53_percent
       ch_version = "53.0"
     end
+    runner_metrics = metrics_enabled && location_id == Location::GITHUB_RUNNERS_ID
 
     if gcp
       ps = PrivateSubnet.with_pk!(Config.github_runner_gcp_private_subnet_id)
@@ -160,6 +162,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       waiting_strand_id: strand.id,
       allocated_waiting_strand_id: strand.id,
       ch_version:,
+      runner_metrics:,
     )
 
     vm_st.subject
@@ -712,6 +715,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       command << NetSsh.command(<<~COMMAND, private_ipv4:)
         echo :private_ipv4" ubicloudhostplaceholder.blob.core.windows.net" | sudo tee -a /etc/hosts > /dev/null
       COMMAND
+    end
+
+    if vm.location.metal? && project.get_ff_github_runner_metrics
+      command << GithubRunnerMetrics.install_command
     end
 
     if (cache_proxy_url = project.get_ff_cache_proxy_download_url&.dig(label_data["arch"]))
