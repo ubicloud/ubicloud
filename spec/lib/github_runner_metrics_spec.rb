@@ -1,6 +1,25 @@
 # frozen_string_literal: true
 
 RSpec.describe GithubRunnerMetrics do
+  def entry(**values)
+    metrics = described_class::Entry::METRICS.to_h { |metric| [metric, 0] }
+    {"seq" => 1, "time" => 1793628005}.merge(metrics, values.transform_keys(&:to_s))
+  end
+
+  def json(**)
+    JSON.generate(entry(**))
+  end
+
+  def samples(labels, **values)
+    e = entry(**values)
+    described_class::Entry::METRICS.map { |metric| "#{metric}{#{labels}} #{e[metric]} #{e["time"] * 1000}\n" }.join
+  end
+
+  def parse(*lines)
+    labels_by_vm_name = {"vmaaaaaa" => {"ubicloud_resource_id" => "gr1", "vm" => "vm1"}, "vmbbbbbb" => {"ubicloud_resource_id" => "gr2", "vm" => "vm2"}}
+    described_class.parse(lines.map { "#{it}\n" }.join, labels_by_vm_name).to_h
+  end
+
   it "installs the guest writer as a service" do
     expect(described_class.install_command).to eq(<<~COMMAND)
       echo #{Base64.strict_encode64(described_class::GUEST_WRITER).shellescape} | base64 -d | sudo tee /usr/local/bin/ubicloud-metrics-writer > /dev/null
@@ -9,5 +28,59 @@ RSpec.describe GithubRunnerMetrics do
       sudo systemctl daemon-reload
       sudo systemctl start ubicloud-metrics-writer.service
     COMMAND
+  end
+
+  it "writes the keys the entry checks expect, in order" do
+    expect(described_class::GUEST_WRITER.scan(/^      (\w+): \S/).flatten).to eq(described_class::Entry::KEYS)
+  end
+
+  describe ".parse" do
+    it "turns each entry into samples with its VM's labels, and acks each file once" do
+      expect(parse(
+        "vmaaaaaa 1.jsonl #{json(runner_queue_ldavg_1: 0.5)}",
+        "vmaaaaaa 1.jsonl #{json(seq: 2, time: 1793628020)}",
+        "vmaaaaaa 3.jsonl #{json(seq: 3, time: 1793628035)}",
+        "vmbbbbbb 7.jsonl #{json(runner_memory_memused: 8192)}",
+      )).to eq({
+        samples: samples('ubicloud_resource_id="gr1",vm="vm1"', runner_queue_ldavg_1: 0.5) +
+          samples('ubicloud_resource_id="gr1",vm="vm1"', time: 1793628020) +
+          samples('ubicloud_resource_id="gr1",vm="vm1"', time: 1793628035) +
+          samples('ubicloud_resource_id="gr2",vm="vm2"', runner_memory_memused: 8192),
+        acks: ["vmaaaaaa 1.jsonl", "vmaaaaaa 3.jsonl", "vmbbbbbb 7.jsonl"],
+        errors: {},
+        missing: [],
+      })
+    end
+
+    it "returns the VMs without a running agent" do
+      expect(parse("vmaaaaaa", "vmbbbbbb 7.jsonl #{json}")).to eq({
+        samples: samples('ubicloud_resource_id="gr2",vm="vm2"'),
+        acks: ["vmbbbbbb 7.jsonl"],
+        errors: {},
+        missing: ["vmaaaaaa"],
+      })
+    end
+
+    {
+      "invalid 1.jsonl can't be opened: Errno::ELOOP" => "1.jsonl can't be opened: Errno::ELOOP",
+      "1.jsonl " => "entry is not a JSON object",
+      "1.jsonl" => "a line has no entry",
+      "1.jsonl [1793628005]" => "entry does not have the expected keys",
+      "1.jsonl {\"\xff\":1}" => "entry is not valid UTF-8",
+      "1.jsonl {\"time\":1,\"x{} 1 1\\nrunner_cpu_load_user{ubicloud_resource_id=\\\"gr2\\\"}\":1}" => "entry does not have the expected keys",
+    }.each do |line, error|
+      it "drops everything from the VM whose output has #{line.inspect}, and only that" do
+        expect(parse("vmaaaaaa 0.jsonl #{json}", "vmaaaaaa #{line}", "vmbbbbbb 7.jsonl #{json}")).to eq({
+          samples: samples('ubicloud_resource_id="gr2",vm="vm2"'),
+          acks: ["vmbbbbbb 7.jsonl"],
+          errors: {"vmaaaaaa" => error},
+          missing: [],
+        })
+      end
+    end
+
+    it "reports output for an unknown VM" do
+      expect(parse("vmcccccc 1.jsonl #{json}")).to eq({samples: "", acks: [], errors: {"vmcccccc" => "output for an unknown VM"}, missing: []})
+    end
   end
 end

@@ -981,15 +981,16 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.destroy }.to nap(15)
     end
 
-    it "deletes and exits, resolving dns egress and kernel taint pages" do
+    it "deletes and exits, resolving dns egress, kernel taint and runner metrics pages" do
       vm_host.update(allocation_state: "draining")
       Prog::PageNexus.assemble("#{vm_host.ubid} IPv6 DNS egress failing", ["VmHostDnsEgressIpv6", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
       Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
-      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id)]
+      Prog::PageNexus.assemble("Invalid GitHub runner metrics on #{vm_host.ubid}", vm_host.github_runner_metrics_page_tag, vm_host.ubid, resource_id: vm_host.id)
+      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id), Page.from_tag_parts("GithubRunnerMetricsInvalid", vm_host.id)]
       expect(vm_host).to receive(:destroy)
       expect(sshable).to receive(:destroy)
       expect { nx.destroy }.to exit({"msg" => "vm host deleted"})
-      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true])
+      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true, true])
     end
   end
 

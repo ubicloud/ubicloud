@@ -434,6 +434,94 @@ class VmHost < Sequel::Model
     }
   end
 
+  def export_metrics(session:, tsdb_client:)
+    count = super
+
+    begin
+      export_github_runner_metrics(session)
+    rescue Sshable::SshTimeout, *Sshable::SSH_CONNECTION_ERRORS
+      raise
+    rescue => ex
+      # Raising would drop the session, and so delay the host's own metrics.
+      @github_runner_metrics_client = nil
+      Clog.emit("GitHub runner metrics export has failed.", {github_runner_metrics_export_failure: Util.exception_to_hash(ex, into: {ubid:})})
+    end
+
+    count
+  end
+
+  def export_github_runner_metrics(session)
+    return unless Config.github_runner_metrics_project_id && (tsdb_client = @github_runner_metrics_client ||= GithubRunner.victoria_metrics_client)
+
+    # feature_flags isn't indexed, so this checks the flag of the loaded projects.
+    runners = GithubRunner.where(vm_id: vms_dataset.select(:id)).eager(:project).all.select { it.project.get_ff_github_runner_metrics }
+    return if runners.empty?
+
+    ready_vm_names = []
+    labels_by_vm_name = runners.to_h do |runner|
+      vm_ubid = UBID.to_ubid(runner.vm_id)
+      vm_name = Vm.ubid_to_name(vm_ubid)
+      ready_vm_names << vm_name if runner.ready_at
+      [vm_name, {"ubicloud_resource_id" => runner.ubid, "vm" => vm_ubid, "vm_host" => ubid}]
+    end
+    # A VM with invalid output isn't read again, and keeps the page open until
+    # it is gone.
+    invalid = @github_runner_metrics_invalid ||= Set.new
+    invalid.keep_if { labels_by_vm_name.key?(it) }
+    vm_names = labels_by_vm_name.keys - invalid.to_a
+    return if vm_names.empty?
+
+    cmd_args = {session: session[:ssh_session], timeout: 30, log: false}
+    output = sshable.cmd("host/bin/runner-metrics-collect read :shelljoin_vm_names", shelljoin_vm_names: vm_names, **cmd_args)
+    result = GithubRunnerMetrics.parse(output, labels_by_vm_name)
+    log_missing_github_runner_metrics_agents(result.missing & ready_vm_names, labels_by_vm_name)
+    errors = result.errors
+    unless result.acks.empty?
+      tsdb_client.import_prometheus(VictoriaMetrics::Client::Scrape.new(time: Time.now, samples: result.samples))
+      ack_output = sshable.cmd("host/bin/runner-metrics-collect ack", stdin: result.acks.join("\n"), **cmd_args)
+      errors = errors.merge(GithubRunnerMetrics.parse(ack_output, labels_by_vm_name).errors)
+    end
+
+    # The agents write only validated entries, so anything else means a
+    # compromised agent or a broken host.
+    if !errors.empty?
+      invalid.merge(errors.keys)
+      Clog.emit("Invalid GitHub runner metrics", {invalid_github_runner_metrics: {ubid:, errors:}})
+      Prog::PageNexus.assemble("Invalid GitHub runner metrics on #{ubid}", github_runner_metrics_page_tag, ubid, resource_id: id)
+      @github_runner_metrics_valid = false
+    elsif invalid.empty? && !result.acks.empty?
+      resolve_github_runner_metrics_page
+    end
+  end
+
+  # An agent stops for good if its guest writes invalid data, but also with the
+  # VM, shortly before the runner is gone. So log, once, that it isn't running
+  # after it wasn't in 12 exports, about a minute. This state, the invalid VMs,
+  # the page's and the client are kept on the host, as a failing host export
+  # renews sessions.
+  def log_missing_github_runner_metrics_agents(vm_names, labels_by_vm_name)
+    counts = @github_runner_metrics_missing ||= {}
+    counts.keep_if { |vm_name, _| vm_names.include?(vm_name) }
+    vm_names.each do |vm_name|
+      counts[vm_name] = counts.fetch(vm_name, 0) + 1
+      next unless counts[vm_name] == 12
+
+      Clog.emit("GitHub runner metrics agent is not running", {github_runner_metrics_missing: labels_by_vm_name[vm_name]})
+    end
+  end
+
+  def github_runner_metrics_page_tag
+    ["GithubRunnerMetricsInvalid", id]
+  end
+
+  # Looks for the page once, and again after paging.
+  def resolve_github_runner_metrics_page
+    return if @github_runner_metrics_valid
+
+    Page.from_tag_parts(*github_runner_metrics_page_tag)&.incr_resolve
+    @github_runner_metrics_valid = true
+  end
+
   def disk_device_ids
     storage_devices.flat_map { |sd| sd.unix_device_list }
   end
