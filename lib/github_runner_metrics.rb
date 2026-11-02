@@ -1,10 +1,13 @@
 # frozen_string_literal: true
 
 require "base64"
+require_relative "../rhizome/common/lib/runner_metrics_entry"
 
 # sysstat in a runner VM writes a sample every 15 seconds into a ring of
 # fixed-size JSON lines on its unencrypted metrics disk.
 module GithubRunnerMetrics
+  Entry = RunnerMetricsEntry
+
   GUEST_WRITER = <<~'WRITER'
     #!/bin/bash
     set -euo pipefail
@@ -96,5 +99,55 @@ module GithubRunnerMetrics
       sudo systemctl daemon-reload
       sudo systemctl start ubicloud-metrics-writer.service
     COMMAND
+  end
+
+  # samples: Prometheus samples to import
+  # acks: "<vm> <file>" lines of the files they are from
+  # errors: what is wrong with the output of each VM that has none of the
+  # above, by VM name
+  # missing: names of VMs without a running agent
+  Output = Data.define(:samples, :acks, :errors, :missing)
+
+  # Parses runner-metrics-collect output. An agent may be compromised by the
+  # guest, so this checks entries like the agent does, and drops everything
+  # from a VM with an invalid one, or that the collector reports as invalid.
+  def self.parse(output, labels_by_vm_name)
+    result = Output.new(+"", [], {}, [])
+    output.b.each_line(chomp: true).map { it.split(" ", 3) }.group_by(&:first).each do |vm_name, lines|
+      unless (labels = labels_by_vm_name[vm_name])
+        result.errors[vm_name] = "output for an unknown VM"
+        next
+      end
+
+      if lines == [[vm_name]]
+        result.missing << vm_name
+        next
+      end
+
+      entries = lines.map do |_, file, text|
+        fail Entry::Invalid, text if file == "invalid"
+        fail Entry::Invalid, "a line has no entry" unless text
+
+        [file, Entry.parse(text, "entry")]
+      end
+      label_text = label_text(labels)
+      entries.each { |_, entry| add_samples(result.samples, entry, label_text) }
+      result.acks.concat(entries.map { |file, _| "#{vm_name} #{file}" }.uniq)
+    rescue Entry::Invalid => ex
+      result.errors[vm_name] = ex.message
+    end
+
+    result
+  end
+
+  def self.label_text(labels)
+    labels.map { |key, value| "#{key}=\"#{value}\"" }.join(",")
+  end
+
+  def self.add_samples(samples, entry, label_text)
+    time_ms = entry["time"] * 1000
+    entry.each do |key, value|
+      samples << "#{key}{#{label_text}} #{value} #{time_ms}\n" unless Entry::INTEGER_KEYS.include?(key)
+    end
   end
 end

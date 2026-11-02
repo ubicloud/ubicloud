@@ -16,6 +16,10 @@ class GithubRunner < Sequel::Model
 
   NOT_VM_ALLOCATED_RUNNER_LABELS = %w[start wait_concurrency_limit apply_custom_label_quota].freeze
 
+  def self.victoria_metrics_client
+    VictoriaMetricsResource.client_for_project(Config.github_runner_metrics_project_id)
+  end
+
   dataset_module do
     def total_active_runner_vcpus
       left_join(:strand, id: Sequel[:github_runner][:id])

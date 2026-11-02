@@ -907,6 +907,222 @@ RSpec.describe VmHost do
     end
   end
 
+  describe "#export_github_runner_metrics" do
+    let(:vm) { create_vm(vm_host_id: vm_host.id, boot_image: "github-ubuntu-2404") }
+    let(:runner) { GithubRunner.create(label: "ubicloud-standard-2", repository_name: "my-repo", vm_id: vm.id, location_id: vm.location_id, installation_id: GithubInstallation.create(name: "inst", installation_id: 1, type: "User", project_id: vm.project_id).id) }
+    let(:read_command) { "host/bin/runner-metrics-collect read #{vm.inhost_name}" }
+    let(:ssh_options) { {session: ssh_session, timeout: 30, log: false} }
+
+    before do
+      allow(Config).to receive_messages(github_runner_metrics_project_id: Project.generate_uuid, victoria_metrics_endpoint_override: "http://victoria-metrics.test")
+      runner.installation.project.set_ff_github_runner_metrics(true)
+    end
+
+    def expect_read(output, vm_name: vm.inhost_name)
+      expect(vm_host.sshable).to receive(:_cmd).with("host/bin/runner-metrics-collect read #{vm_name}", **ssh_options).and_return(output)
+    end
+
+    def expect_ack(output = "", vm_name: vm.inhost_name)
+      expect(vm_host.sshable).to receive(:_cmd).with("host/bin/runner-metrics-collect ack", stdin: "#{vm_name} 1.jsonl", **ssh_options).and_return(output)
+    end
+
+    def entry_line(vm_name = vm.inhost_name)
+      entry = {"seq" => 1, "time" => Time.now.to_i}.merge(GithubRunnerMetrics::Entry::METRICS.to_h { |metric| [metric, 0] })
+      "#{vm_name} 1.jsonl #{JSON.generate(entry)}\n"
+    end
+
+    def stub_import(status: 204)
+      now = Time.at(Time.now.to_i)
+      allow(Time).to receive(:now).and_return(now)
+      allow(Config).to receive(:victoria_metrics_endpoint_override).and_return("http://victoria-metrics.test")
+      stub_request(:post, "http://victoria-metrics.test/api/v1/import/prometheus?timestamp=#{now.to_i * 1000}").to_return(status:)
+    end
+
+    def expect_host_scrape
+      expect(ssh_session).to receive(:_exec!).with("ls /home/rhizome/host/metrics/done | sort | head -n 4")
+    end
+
+    it "imports the samples of the host's runners of projects with runner metrics and acknowledges their files" do
+      other_project_vm = create_vm(vm_host_id: vm_host.id)
+      GithubRunner.create(label: "ubicloud-standard-2", repository_name: "other-repo", vm_id: other_project_vm.id, location_id: other_project_vm.location_id, installation_id: GithubInstallation.create(name: "other", installation_id: 2, type: "User", project_id: other_project_vm.project_id).id)
+      other_host_vm = create_vm(vm_host_id: create_vm_host.id)
+      GithubRunner.create(label: "ubicloud-standard-2", repository_name: "my-repo", vm_id: other_host_vm.id, location_id: other_host_vm.location_id, installation_id: runner.installation_id)
+      now = Time.at(Time.now.to_i)
+      now_ms = now.to_i * 1000
+      expect(Time).to receive(:now).and_return(now).at_least(:once)
+      expect(Config).to receive(:victoria_metrics_endpoint_override).and_return("http://victoria-metrics.test").twice
+      expect_read(entry_line)
+      labels = "ubicloud_resource_id=\"#{runner.ubid}\",vm=\"#{vm.ubid}\",vm_host=\"#{vm_host.ubid}\""
+      samples = GithubRunnerMetrics::Entry::METRICS.map { |metric| "#{metric}{#{labels}} 0 #{now_ms}\n" }.join
+      import = stub_request(:post, "http://victoria-metrics.test/api/v1/import/prometheus?timestamp=#{now_ms}")
+        .with { Zlib.gunzip(it.body) == samples }
+        .to_return(status: 204)
+      expect_ack
+
+      vm_host.export_github_runner_metrics(session)
+      expect(import).to have_been_requested
+    end
+
+    it "reads nothing when there is no VictoriaMetrics to import the samples into" do
+      allow(Config).to receive(:victoria_metrics_endpoint_override).and_return(nil)
+
+      expect(vm_host.export_github_runner_metrics(session)).to be_nil
+    end
+
+    it "does nothing when there are no files" do
+      expect_read("")
+
+      vm_host.export_github_runner_metrics(session)
+    end
+
+    it "pages for a VM with invalid output, stops reading it, and resolves the page once it is gone and there are valid samples" do
+      expect_read("#{vm.inhost_name} 1.jsonl []\n")
+      expect(Clog).to receive(:emit).with("Invalid GitHub runner metrics", {invalid_github_runner_metrics: {ubid: vm_host.ubid, errors: {vm.inhost_name => "entry does not have the expected keys"}}}).and_call_original
+      vm_host.export_github_runner_metrics(session)
+      page = Page.from_tag_parts("GithubRunnerMetricsInvalid", vm_host.id)
+      expect(page.summary).to eq("Invalid GitHub runner metrics on #{vm_host.ubid}")
+
+      other_vm = create_vm(vm_host_id: vm_host.id)
+      GithubRunner.create(label: "ubicloud-standard-2", repository_name: "my-repo", vm_id: other_vm.id, location_id: other_vm.location_id, installation_id: runner.installation_id)
+      expect_read(entry_line(other_vm.inhost_name), vm_name: other_vm.inhost_name)
+      expect_ack(vm_name: other_vm.inhost_name)
+      stub_import
+      vm_host.export_github_runner_metrics(session)
+      expect(page.semaphores_dataset.map(:name)).to eq []
+
+      vm.update(vm_host_id: create_vm_host.id)
+      expect_read(entry_line(other_vm.inhost_name), vm_name: other_vm.inhost_name)
+      expect_ack(vm_name: other_vm.inhost_name)
+      vm_host.export_github_runner_metrics(session)
+      expect(page.semaphores_dataset.map(:name)).to eq ["resolve"]
+    end
+
+    it "does not read a host whose VMs all had invalid output" do
+      expect_read("#{vm.inhost_name} invalid unexpected file name\n")
+      vm_host.export_github_runner_metrics(session)
+
+      expect(vm_host.export_github_runner_metrics(session)).to be_nil
+    end
+
+    it "pages for a VM whose agent keeps a file from deletion" do
+      stub_import
+      expect_read(entry_line)
+      expect_ack("#{vm.inhost_name} invalid 1.jsonl can't be deleted: Errno::EPERM\n")
+      expect(Clog).to receive(:emit).with("Invalid GitHub runner metrics", {invalid_github_runner_metrics: {ubid: vm_host.ubid, errors: {vm.inhost_name => "1.jsonl can't be deleted: Errno::EPERM"}}}).and_call_original
+
+      vm_host.export_github_runner_metrics(session)
+      expect(Page.from_tag_parts("GithubRunnerMetricsInvalid", vm_host.id).summary).to eq("Invalid GitHub runner metrics on #{vm_host.ubid}")
+    end
+
+    it "pages for a VM with invalid output, and still imports the samples of others" do
+      other_vm = create_vm(vm_host_id: vm_host.id)
+      GithubRunner.create(label: "ubicloud-standard-2", repository_name: "my-repo", vm_id: other_vm.id, location_id: other_vm.location_id, installation_id: runner.installation_id)
+      read_both = satisfy { it.split(" ").sort == ["host/bin/runner-metrics-collect", "read", vm.inhost_name, other_vm.inhost_name].sort }
+      expect(vm_host.sshable).to receive(:_cmd).with(read_both, **ssh_options).and_return("#{other_vm.inhost_name} 1.jsonl []\n#{entry_line}")
+      import = stub_import
+      expect_ack
+
+      vm_host.export_github_runner_metrics(session)
+      expect(Page.from_tag_parts("GithubRunnerMetricsInvalid", vm_host.id).summary).to eq("Invalid GitHub runner metrics on #{vm_host.ubid}")
+      expect(import).to have_been_requested
+    end
+
+    it "looks for a page from before monitor started once, even across sessions" do
+      page = Prog::PageNexus.assemble("Invalid GitHub runner metrics on #{vm_host.ubid}", vm_host.github_runner_metrics_page_tag, vm_host.ubid, resource_id: vm_host.id).subject
+      stub_import
+      expect_read(entry_line)
+      expect_ack
+      vm_host.export_github_runner_metrics(session)
+      page.decr_resolve
+
+      new_session = {ssh_session:}
+      expect_read(entry_line)
+      expect_ack
+      vm_host.export_github_runner_metrics(new_session)
+      expect(page.semaphores_dataset.map(:name)).to eq []
+    end
+
+    def export_without_agent(times, output: "#{vm.inhost_name}\n")
+      times.times do
+        expect_read(output)
+        vm_host.export_github_runner_metrics({ssh_session:})
+      end
+    end
+
+    it "logs once that a ready runner's agent has not been running for 12 exports, even across sessions" do
+      runner.update(ready_at: Time.now)
+      labels = {"ubicloud_resource_id" => runner.ubid, "vm" => vm.ubid, "vm_host" => vm_host.ubid}
+      expect(Clog).to receive(:emit).with("GitHub runner metrics agent is not running", {github_runner_metrics_missing: labels}).and_call_original
+
+      export_without_agent(13)
+    end
+
+    it "counts the exports without a running agent again after it was running" do
+      runner.update(ready_at: Time.now)
+      expect(Clog).not_to receive(:emit).with("GitHub runner metrics agent is not running", anything)
+
+      export_without_agent(11)
+      export_without_agent(1, output: "")
+      export_without_agent(11)
+    end
+
+    it "does not expect a running agent before the runner is ready" do
+      expect(Clog).not_to receive(:emit).with("GitHub runner metrics agent is not running", anything)
+
+      export_without_agent(12)
+    end
+
+    it "does nothing when no runner's project enables runner metrics" do
+      runner.installation.project.set_ff_github_runner_metrics(false)
+
+      expect(vm_host.export_github_runner_metrics(session)).to be_nil
+    end
+
+    it "does nothing when no project is configured" do
+      expect(Config).to receive(:github_runner_metrics_project_id).and_return(nil)
+
+      expect(vm_host.export_github_runner_metrics(session)).to be_nil
+    end
+
+    it "collects runner metrics after exporting the host's metrics" do
+      expect_host_scrape.ordered.and_return("")
+      expect_read("").ordered
+
+      expect(vm_host.export_metrics(session:, tsdb_client: nil)).to be_nil
+    end
+
+    it "logs a runner metrics failure without failing the host's export, and looks up the client again" do
+      stub_import(status: 500)
+      # Each lookup of the client asks for the override twice.
+      expect(Config).to receive(:victoria_metrics_endpoint_override).and_return("http://victoria-metrics.test").exactly(4).times
+      expect(Clog).to receive(:emit).with("GitHub runner metrics export has failed.", {github_runner_metrics_export_failure: hash_including(ubid: vm_host.ubid, exception: hash_including(class: "VictoriaMetrics::ClientError"))}).and_call_original.twice
+
+      2.times do
+        expect_host_scrape.and_return("")
+        expect_read(entry_line)
+        expect(vm_host.export_metrics(session:, tsdb_client: nil)).to be_nil
+      end
+    end
+
+    it "fails for a broken connection before collecting runner metrics, to reconnect" do
+      expect_host_scrape.and_raise(IOError, "closed stream")
+
+      expect { vm_host.export_metrics(session:, tsdb_client: nil) }.to raise_error(IOError, "closed stream")
+    end
+
+    {
+      "the host does not answer" => Sshable::SshTimeout.new("read", "", "", nil, nil),
+      "the connection breaks" => IOError.new("closed stream"),
+    }.each do |problem, error|
+      it "fails when #{problem} while collecting runner metrics, to reconnect" do
+        expect_host_scrape.and_return("")
+        expect(vm_host.sshable).to receive(:_cmd).with(read_command, **ssh_options).and_raise(error)
+
+        expect { vm_host.export_metrics(session:, tsdb_client: nil) }.to raise_error(error)
+      end
+    end
+  end
+
   describe "#metrics_config" do
     it "returns the right metrics config" do
       expect(Config).to receive(:monitoring_service_project_id).and_return("d272dc1f-52ba-4e52-9bcc-f90dce42a226")
