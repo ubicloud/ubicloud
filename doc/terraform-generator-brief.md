@@ -206,6 +206,22 @@ sensitive?" He answered on 6 Nov 2026: "Sure". So a datasource looks
 its object up by id, or by name where the identity accepts one, and
 the inference API key's datasource keeps key sensitive.
 
+**One loop tests every type through its generated examples.** Each
+type's commit was to write a harness example by hand to read the
+type's new datasource. Of those, Daniel Farina said on 6 Nov 2026:
+"The idea is to make loops instead of committing the result of loops."
+The same commits were also to write an example per update verb and,
+for a named type, an import. Asked whether "the same loop could cover
+those generically too: change one attribute per verb and check the
+right request went out, re-import by the derived id and expect an
+empty plan. That would leave only misbehaviour examples written by
+hand", he answered: "Sure, let's follow the recommendation". So for
+every type the examples harness applies the resource and datasource
+examples together, runs each update verb alone, plans a change to each
+input that forces replacement, and imports the object, taking the
+values it changes from the spec. The examples written for a type test
+only its misbehaviours.
+
 **Provenance comments are pointers, not prose.** Daniel Farina, 5 Nov
 2026: "comments can be extremely short and cryptic for back-tracing",
 and "think: closer to debug symbols than for human legibility (so ruby
