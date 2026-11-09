@@ -27,6 +27,29 @@ $(".toggle-mobile-menu").on("click", function (event) {
   }
 });
 
+// Switch the theme in place, because the page may be a form error rendered at a
+// URL that only accepts POST, which the redirect back can't load.
+$(".theme-switcher form").on("submit", function (event) {
+  // Charts pick their theme on page load.
+  if (window.echarts) {
+    return;
+  }
+
+  event.preventDefault();
+  const form = this;
+  fetch(form.action, {method: "POST", body: new URLSearchParams(new FormData(form)), redirect: "manual"})
+    .then(response => {
+      if (response.type !== "opaqueredirect") {
+        throw new Error(`Response status: ${response.status}`);
+      }
+
+      document.documentElement.className = `theme-${form.action.split("/").pop()}`;
+      $(".theme-switcher button").attr("aria-checked", "false");
+      $(form).find("button").attr("aria-checked", "true");
+    })
+    .catch(() => form.submit());
+});
+
 $(".cache-group-row").on("click", function (event) {
   let repository = $(this).data("repository");
   $(this).toggleClass("active");

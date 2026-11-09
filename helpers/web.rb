@@ -253,6 +253,10 @@ class Clover < Roda
     "#{count} #{unit}#{"s" unless count == 1} ago"
   end
 
+  def current_theme
+    session["theme"] || "system"
+  end
+
   def money(amount)
     "$%0.02f" % amount
   end
