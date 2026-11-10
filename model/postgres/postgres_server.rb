@@ -723,8 +723,12 @@ class PostgresServer < Sequel::Model
     # being pushed to the old bucket.
     vm.sshable.cmd("sudo systemctl stop wal-g") if timeline.blob_storage
     previous_timeline = timeline
+    # Without a parent the database stays the same (upgrade, failover), so it
+    # keeps its setting. Otherwise it is a new database (restore, fork, promoted
+    # read replica) and takes the project default.
+    backup_from_standby = parent_id.nil? ? previous_timeline.backup_from_standby : !!resource.project.get_ff_postgres_backup_from_standby_default
     update(
-      timeline_id: Prog::Postgres::PostgresTimelineNexus.assemble(location_id: resource.location_id, parent_id:, backup_schedule: previous_timeline.backup_schedule).id,
+      timeline_id: Prog::Postgres::PostgresTimelineNexus.assemble(location_id: resource.location_id, parent_id:, backup_schedule: previous_timeline.backup_schedule, backup_from_standby:).id,
       timeline_access: "push",
       synchronization_status: "ready",
     )

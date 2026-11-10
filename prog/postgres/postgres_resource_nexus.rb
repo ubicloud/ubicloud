@@ -56,7 +56,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
       timeline_access = "fetch"
     elsif parent_id.nil?
       superuser_password = SecureRandom.urlsafe_base64(15)
-      timeline_id = Prog::Postgres::PostgresTimelineNexus.assemble(location_id: location.id).id
+      timeline_id = Prog::Postgres::PostgresTimelineNexus.assemble(location_id: location.id, backup_from_standby: !!project.get_ff_postgres_backup_from_standby_default).id
       timeline_access = "push"
     else
       unless (parent = PostgresResource[parent_id])

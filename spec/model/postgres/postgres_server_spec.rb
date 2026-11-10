@@ -1425,6 +1425,24 @@ RSpec.describe PostgresServer do
       end
     end
 
+    describe "backups from standby" do
+      it "keeps the setting of the same database without a parent" do
+        timeline.update(backup_from_standby: true)
+        postgres_server.switch_to_new_timeline(parent_id: nil)
+        expect(postgres_server.timeline.backup_from_standby).to be(true)
+      end
+
+      it "takes the project default for a new database with a parent" do
+        timeline.update(backup_from_standby: true)
+        postgres_server.switch_to_new_timeline
+        expect(postgres_server.timeline.backup_from_standby).to be(false)
+
+        postgres_server.resource.project.set_ff_postgres_backup_from_standby_default(true)
+        postgres_server.reload.switch_to_new_timeline
+        expect(postgres_server.timeline.backup_from_standby).to be(true)
+      end
+    end
+
     it "detaches the blob storage policy from the timeline it leaves behind" do
       previous_timeline = postgres_server.timeline
       expect(Prog::Postgres::PostgresTimelineNexus).to receive(:assemble).and_return(instance_double(PostgresTimeline, id: "98637404-a37b-4991-a70f-1b7e3ffcbf31"))
