@@ -7,6 +7,7 @@ class PostgresTimeline < Sequel::Model
   one_to_one :strand, key: :id, read_only: true
   many_to_one :parent, class: self
   one_to_one :leader, class: :PostgresServer, key: :timeline_id, conditions: {timeline_access: "push"}, is_used: true
+  many_to_one :backup_inprogress_server, class: :PostgresServer, read_only: true
   many_to_one :location, read_only: true
 
   plugin ResourceMethods, encrypted_columns: :secret_key
@@ -50,7 +51,38 @@ class PostgresTimeline < Sequel::Model
       return false
     end
 
-    leader.vm.sshable.d_check("take_postgres_backup") != "InProgress"
+    backup_server.vm.sshable.d_check("take_postgres_backup") != "InProgress"
+  end
+
+  def backup_server
+    server = backup_inprogress_server
+    (server.nil? || backup_server_gone?(server)) ? leader : server
+  end
+
+  # A server going away cannot report on its backup, and nothing else clears it
+  # until its row is gone, which for a standby can take until converge replaces
+  # it. Stop tracking it so the next backup starts elsewhere.
+  def backup_server_gone?(server)
+    server.destroy_set? || server.recycle_unavailable_server_set?
+  end
+
+  # nil while a failover or fence is under way, so the caller waits.
+  def backup_candidate_server
+    resource = leader.resource
+    return leader unless backup_from_standby
+    return if resource.ongoing_failover? || leader.fenced_or_locked_out?
+
+    resource.servers(eager: [:semaphores, :strand]).select {
+      it.standby? &&
+        it.timeline_id == id &&
+        it.synchronization_status == "ready" &&
+        it.strand.label == "wait" &&
+        !it.destroy_set? &&
+        !it.recycle_set? &&
+        !it.recycle_unavailable_server_set? &&
+        !it.recycle_by_user_request_set? &&
+        it.lsn_caught_up
+    }.min_by { [it.needs_recycling? ? 1 : 0, -it.created_at.to_f] } || leader
   end
 
   def backup_slot_open_at
