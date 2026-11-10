@@ -93,6 +93,15 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect(child.representative_server.timeline_access).to eq("fetch")
     end
 
+    it "enables backups from standby on the new timeline per the project default" do
+      pg = described_class.assemble(project_id: customer_project.id, location_id:, name: "pg-standby-off", target_vm_size: "standard-2", target_storage_size_gib: 128).subject
+      expect(pg.timeline.backup_from_standby).to be(false)
+
+      customer_project.set_ff_postgres_backup_from_standby_default(true)
+      pg = described_class.assemble(project_id: customer_project.id, location_id:, name: "pg-standby-on", target_vm_size: "standard-2", target_storage_size_gib: 128).subject
+      expect(pg.timeline.backup_from_standby).to be(true)
+    end
+
     it "defaults target_image_family to ubuntu-2604 for a top-level resource" do
       pg = described_class.assemble(project_id: customer_project.id, location_id:, name: "pg-fam-default", target_vm_size: "standard-2", target_storage_size_gib: 128).subject
       expect(pg.target_image_family).to eq("ubuntu-2604")

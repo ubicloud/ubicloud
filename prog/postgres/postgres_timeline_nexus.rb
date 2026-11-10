@@ -5,7 +5,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
 
   BACKUP_CPU_WEIGHT = 25
 
-  def self.assemble(location_id:, parent_id: nil, backup_schedule: nil)
+  def self.assemble(location_id:, parent_id: nil, backup_schedule: nil, backup_from_standby: false)
     if parent_id && (parent = PostgresTimeline[parent_id]).nil?
       fail "No existing parent"
     end
@@ -15,7 +15,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
     end
 
     DB.transaction do
-      postgres_timeline = PostgresTimeline.create(parent_id:, location_id: location.id, **(backup_schedule || parent&.backup_schedule || {}))
+      postgres_timeline = PostgresTimeline.create(parent_id:, location_id: location.id, backup_from_standby:, **(backup_schedule || parent&.backup_schedule || {}))
       if postgres_timeline.generate_blob_storage_credentials?
         postgres_timeline.update(access_key: SecureRandom.hex(16), secret_key: SecureRandom.hex(32))
       end
