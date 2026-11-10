@@ -117,6 +117,20 @@ class PostgresTimeline < Sequel::Model
     validates_includes(BACKUP_PERIOD_HOURS_OPTIONS, :backup_period_hours, allow_nil: true, message: "must be one of #{BACKUP_PERIOD_HOURS_OPTIONS.join(", ")}")
   end
 
+  # Best effort: must not block the failover or upgrade calling it. Only a
+  # standby backup can hold up the server being promoted or upgraded, so
+  # timelines backing up on the leader keep leaving theirs to fail.
+  def cancel_ongoing_backup
+    return unless (server = backup_inprogress_server)
+
+    update(backup_inprogress_server_id: nil)
+    return if !backup_from_standby || backup_server_gone?(server)
+
+    server.vm.sshable.cmd("sudo postgres/bin/cancel-ongoing-backup")
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Could not stop the postgres backup", Util.exception_to_hash(ex, into: {ubid:}))
+  end
+
   # wal-g segment names are `<timeline 8hex><log 8hex><seg 8hex>`; .history
   # & other objects don't match
   WAL_SEGMENT_RE = /\A[0-9A-F]{24}\z/

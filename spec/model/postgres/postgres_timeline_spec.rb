@@ -472,6 +472,63 @@ PGDATA=/dat/17/data
     end
   end
 
+  describe "#cancel_ongoing_backup" do
+    let(:project) { Project.create(name: "test-project") }
+    let(:resource) { create_postgres_resource(project:, location_id: Location::HETZNER_FSN1_ID) }
+    let(:standby) { create_postgres_server(resource:, timeline: postgres_timeline, is_representative: false) }
+
+    let(:cancel_cmd) { "sudo postgres/bin/cancel-ongoing-backup" }
+
+    def backup_sshable
+      postgres_timeline.backup_inprogress_server.vm.sshable
+    end
+
+    before do
+      postgres_timeline.update(backup_inprogress_server_id: standby.id, backup_from_standby: true)
+    end
+
+    it "stops tracking without SSH when the timeline does not back up on standbys" do
+      postgres_timeline.update(backup_from_standby: false)
+      expect(backup_sshable).not_to receive(:_cmd)
+
+      postgres_timeline.cancel_ongoing_backup
+      expect(postgres_timeline.reload.backup_inprogress_server_id).to be_nil
+    end
+
+    it "cancels and cleans the backup unit on the server that runs it and stops tracking it" do
+      expect(backup_sshable).to receive(:_cmd).with(cancel_cmd).and_return("")
+      expect(Clog).not_to receive(:emit)
+
+      postgres_timeline.cancel_ongoing_backup
+      expect(postgres_timeline.reload.backup_inprogress_server_id).to be_nil
+    end
+
+    it "logs and stops tracking the backup when the server cannot be reached" do
+      expect(backup_sshable).to receive(:_cmd).with(cancel_cmd).and_raise(Sshable::SshError.new("cancel", "", "unreachable", 255, nil))
+      expect(Clog).to receive(:emit).with("Could not stop the postgres backup", hash_including(ubid: postgres_timeline.ubid, exception: hash_including(class: "Sshable::SshError", stderr: "unreachable"))).and_call_original
+
+      postgres_timeline.cancel_ongoing_backup
+      expect(postgres_timeline.reload.backup_inprogress_server_id).to be_nil
+    end
+
+    it "stops tracking without SSH for a server being destroyed or recycled as unavailable" do
+      standby.incr_destroy
+      postgres_timeline.cancel_ongoing_backup
+      expect(postgres_timeline.reload.backup_inprogress_server_id).to be_nil
+
+      other = create_postgres_server(resource:, timeline: postgres_timeline, is_representative: false)
+      other.incr_recycle_unavailable_server
+      postgres_timeline.update(backup_inprogress_server_id: other.id)
+      postgres_timeline.cancel_ongoing_backup
+      expect(postgres_timeline.reload.backup_inprogress_server_id).to be_nil
+    end
+
+    it "does nothing without a backup server" do
+      postgres_timeline.update(backup_inprogress_server_id: nil)
+      expect(postgres_timeline.cancel_ongoing_backup).to be_nil
+    end
+  end
+
   it "#provider_dispatcher_group_name delegates to location" do
     expect(postgres_timeline.provider_dispatcher_group_name).to eq("metal")
   end
