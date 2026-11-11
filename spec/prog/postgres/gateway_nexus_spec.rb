@@ -75,10 +75,21 @@ RSpec.describe Prog::Postgres::GatewayNexus do
         expect(args[:src_port]).to eq(5432)
         expect(args[:dst_port]).to eq(5432)
         expect(args[:health_check_protocol]).to eq("tcp")
+        expect(args[:cert_enabled]).to be false
         instance_double(Strand, subject: lb)
       }
       expect { nx.create_load_balancer }.to hop("wait_replicas")
       expect(gateway.reload.load_balancer_id).to eq(lb.id)
+    end
+
+    it "takes the wildcard name and certificate when the suffix's zone is served here" do
+      subnet.strand.update(label: "wait")
+      zone = DnsZone.create(project_id: project.id, name: gateway.hostname_suffix)
+      expect { nx.create_load_balancer }.to hop("wait_replicas")
+      lb = gateway.reload.load_balancer
+      expect(lb.hostname).to eq("*.#{gateway.hostname_suffix}")
+      expect(lb.custom_hostname_dns_zone_id).to eq(zone.id)
+      expect(lb.cert_enabled).to be true
     end
   end
 

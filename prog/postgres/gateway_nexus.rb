@@ -44,6 +44,7 @@ class Prog::Postgres::GatewayNexus < Prog::Base
     subnet = postgres_gateway.private_subnet
     nap 5 unless subnet.strand.label == "wait"
 
+    zone = postgres_gateway.dns_zone
     DB.transaction do
       lb = Prog::Vnet::LoadBalancerNexus.assemble(
         subnet.id,
@@ -54,6 +55,9 @@ class Prog::Postgres::GatewayNexus < Prog::Base
         src_port: 5432, dst_port: 5432,
         health_check_endpoint: "/", health_check_protocol: "tcp",
         stack: LoadBalancer::Stack::DUAL,
+        # One record and one certificate for every ember: *.<suffix>.
+        custom_hostname_prefix: zone && "*", custom_hostname_dns_zone_id: zone&.id,
+        cert_enabled: !zone.nil?,
       ).subject
       postgres_gateway.update(load_balancer_id: lb.id)
     end

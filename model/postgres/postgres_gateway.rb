@@ -18,6 +18,13 @@ class PostgresGateway < Sequel::Model
   plugin ResourceMethods
   plugin SemaphoreMethods, :destroy, :reconfigure
 
+  # The zone for the hostname suffix, when the deployment serves it itself.
+  # With it the load balancer keeps the wildcard record and certificate;
+  # without it both are the operator's to provide.
+  def dns_zone
+    DnsZone[project_id: Config.ember_service_project_id, name: hostname_suffix]
+  end
+
   def hostname_for(ember)
     ember.hostname(hostname_suffix)
   end

@@ -97,6 +97,17 @@ RSpec.describe Prog::Vnet::LoadBalancerNexus do
       expect(DB[:certs_load_balancers].count).to eq 0
     end
 
+    it "names every host in a zone with a wildcard, and keeps presigned certificates for its own names" do
+      dz = DnsZone.create(project_id: ps.project_id, name: "db.example.com")
+      cert = Cert.create(hostname: "*.presigned.lb2.ubicloud.com")
+      DB[:presigned_load_balancer_cert].insert(load_balancer_id: LoadBalancer.generate_uuid, cert_id: cert.id)
+      lb = described_class.assemble(ps.id, name: "test-lb2", src_port: 5432, dst_port: 5432, custom_hostname_prefix: "*", custom_hostname_dns_zone_id: dz.id, hostname_version: 2, cert_enabled: true).subject
+      expect(lb.hostname).to eq "*.db.example.com"
+      expect(lb.cert_hostname).to eq "*.db.example.com"
+      expect(lb.certs).to be_empty
+      expect(DB[:presigned_load_balancer_cert].count).to eq 1
+    end
+
     it "creates a new load balancer with custom hostname" do
       dz = DnsZone.create(project_id: ps.project_id, name: "custom.ubicloud.com")
       lb = described_class.assemble(ps.id, name: "test-lb2", src_port: 80, dst_port: 8080, custom_hostname_prefix: "test-custom-hostname", custom_hostname_dns_zone_id: dz.id).subject

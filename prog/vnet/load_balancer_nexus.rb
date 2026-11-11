@@ -22,7 +22,9 @@ class Prog::Vnet::LoadBalancerNexus < Prog::Base
 
     Validation.validate_name(name)
     custom_hostname = if custom_hostname_prefix
-      Validation.validate_name(custom_hostname_prefix)
+      # "*" names every host in the zone, for a service that tells its
+      # tenants apart by SNI.
+      Validation.validate_name(custom_hostname_prefix) unless custom_hostname_prefix == "*"
       "#{custom_hostname_prefix}.#{DnsZone[custom_hostname_dns_zone_id].name}"
     end
 
@@ -30,7 +32,9 @@ class Prog::Vnet::LoadBalancerNexus < Prog::Base
     ports = Validation.validate_load_balancer_ports(ports)
 
     DB.transaction do
-      if cert_enabled && hostname_version == 2
+      # A presigned certificate is for the load balancer's own name, which a
+      # custom hostname replaces.
+      if cert_enabled && hostname_version == 2 && !custom_hostname
         load_balancer_id, cert_id = DB[:presigned_load_balancer_cert]
           .where(load_balancer_id: DB[:presigned_load_balancer_cert]
             .order(:created_at)
