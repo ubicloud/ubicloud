@@ -23,6 +23,13 @@ RSpec.describe Clover, "ember claim" do
     login(user.email)
   end
 
+  it "has no claim page where the deployment does not let anyone claim" do
+    allow(Config).to receive(:postgres_ember_claims).and_return(false)
+    ember
+    visit "/postgres-ember/claim?token=#{token}"
+    expect(page.status_code).to eq 404
+  end
+
   it "claims the ember into a project the account picked" do
     project
     ember

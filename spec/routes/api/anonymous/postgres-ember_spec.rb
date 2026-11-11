@@ -47,6 +47,18 @@ RSpec.describe Clover, "anonymous ember" do
       expect(body["claim_url"]).to include(body["token"])
     end
 
+    it "offers no claim, and no deadline for one, where the deployment does not let anyone claim" do
+      allow(Config).to receive(:postgres_ember_claims).and_return(false)
+      expect(PostgresEmberOperations).to receive(:create) { |**args|
+        expect(args[:expires_at]).to be_nil
+        ember
+      }
+      post "/postgres-ember"
+      body = JSON.parse(last_response.body)
+      expect(body["token"]).not_to be_nil
+      expect(body).not_to have_key("claim_url")
+    end
+
     it "stops an address that already has as many as it may" do
       allow(Config).to receive(:postgres_ember_anonymous_per_ip).and_return(1)
       ember.update(creator_ip: "127.0.0.1")

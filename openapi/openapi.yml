@@ -3705,6 +3705,7 @@ components:
               description: Shown once. Authenticates the other calls on the anonymous path and claims this ember into a project.
               type: string
             claim_url:
+              description: Where to claim this ember into a project. Absent where the deployment does not offer claiming.
               type: string
           additionalProperties: false
           required:
@@ -3714,7 +3715,6 @@ components:
             - password
             - connection_string
             - token
-            - claim_url
     MaintenanceWindowDay:
       type: string
       enum:

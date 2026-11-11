@@ -235,6 +235,7 @@ RSpec.describe Clover, "internal ember api" do
     end
 
     it "creates the database the first connection names, with that connection's password" do
+      allow(Config).to receive(:ember_dormant_ttl_seconds).and_return(nil)
       expect(PostgresEmberOperations).to receive(:create) { |**args|
         expect(args).to include(project_id: service_project.id, host_label: "mydb", password: "client-secret",
           database: "app", creator_ip: "203.0.113.9")
@@ -245,7 +246,23 @@ RSpec.describe Clover, "internal ember api" do
       body = connect
       expect(last_response.status).to eq(201)
       expect(body["ember_id"]).to eq(ember.ubid)
-      expect(body["notice"]).to match(%r{Created database mydb. Claim it into a project at .*/postgres-ember/claim\?token=})
+      expect(body["notice"]).to match(%r{\ACreated database mydb. It pauses after 5 minutes idle and is deleted after 3 days unless claimed. Claim it into a project at .*/postgres-ember/claim\?token=})
+    end
+
+    it "tells a lab's client how long the database lives, and offers no claim" do
+      allow(Config).to receive_messages(postgres_ember_claims: false, ember_dormant_ttl_seconds: 3600)
+      ember.update(idle_timeout_seconds: 90)
+      expect(PostgresEmberOperations).to receive(:create) { |**args|
+        expect(args[:expires_at]).to be_nil
+        PostgresEmber[ember.id].tap { it.update(host_label: "mydb") }
+      }
+      expect(connect["notice"]).to eq("Created database mydb. It pauses after 90 seconds idle and is deleted after 1 hour paused.")
+    end
+
+    it "says only when it pauses where nothing deletes it" do
+      allow(Config).to receive_messages(postgres_ember_claims: false, ember_dormant_ttl_seconds: nil)
+      expect(PostgresEmberOperations).to receive(:create) { PostgresEmber[ember.id].tap { it.update(host_label: "mydb") } }
+      expect(connect["notice"]).to eq("Created database mydb. It pauses after 5 minutes idle.")
     end
 
     it "answers with the route of a name already taken" do

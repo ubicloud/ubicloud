@@ -157,7 +157,7 @@ class Clover
         project_id: Config.ember_service_project_id, location:, creator_ip: ip, claim_token: token,
         pg_version: typecast_params.nonempty_str("pg_version") || "18",
         database: typecast_params.nonempty_str("database") || "postgres",
-        expires_at: Time.now + Config.postgres_ember_unclaimed_ttl_seconds,
+        expires_at: postgres_ember_unclaimed_expiry,
       )
     rescue EmberOperations::NoCapacity => e
       Clog.emit("anonymous ember create refused", {ip:, error: e.message})
@@ -165,10 +165,48 @@ class Clover
     end
 
     response.status = 201
-    anonymous_postgres_ember_response(ember).merge(
-      token:,
-      claim_url: "#{Config.base_url}/postgres-ember/claim?token=#{token}",
-    )
+    created = anonymous_postgres_ember_response(ember).merge(token:)
+    created[:claim_url] = postgres_ember_claim_url(token) if Config.postgres_ember_claims
+    created
+  end
+
+  # Unclaimed embers go once the window to claim them has passed. Where
+  # nothing can be claimed there is no such window, and an ember lives until
+  # it is deleted or left paused.
+  def postgres_ember_unclaimed_expiry
+    Time.now + Config.postgres_ember_unclaimed_ttl_seconds if Config.postgres_ember_claims
+  end
+
+  def postgres_ember_claim_url(token) = "#{Config.base_url}/postgres-ember/claim?token=#{token}"
+
+  # What a database created by connecting to it tells the client: how long it
+  # lives, and where to keep it, if the deployment lets anyone keep one.
+  def postgres_ember_created_notice(pg, label, token)
+    claims = Config.postgres_ember_claims
+    deleted = []
+    if (ttl = Config.ember_dormant_ttl_seconds)
+      deleted << "after #{postgres_ember_duration(ttl)} paused"
+    end
+    if claims
+      deleted << "after #{postgres_ember_duration(Config.postgres_ember_unclaimed_ttl_seconds)} unless claimed"
+    end
+    notice = "Created database #{label}. It pauses after #{postgres_ember_duration(pg.idle_timeout_seconds)} idle"
+    notice << " and is deleted #{deleted.join(", or ")}" unless deleted.empty?
+    notice << "."
+    notice << " Claim it into a project at #{postgres_ember_claim_url(token)}" if claims
+    notice
+  end
+
+  def postgres_ember_duration(seconds)
+    if seconds % 86400 == 0
+      "#{seconds / 86400} #{(seconds == 86400) ? "day" : "days"}"
+    elsif seconds % 3600 == 0
+      "#{seconds / 3600} #{(seconds == 3600) ? "hour" : "hours"}"
+    elsif seconds % 60 == 0
+      "#{seconds / 60} #{(seconds == 60) ? "minute" : "minutes"}"
+    else
+      "#{seconds} seconds"
+    end
   end
 
   # The token is shown once, at create, so everything after that is the
@@ -228,7 +266,7 @@ class Clover
         location: Location.for_project(Config.ember_service_project_id)[name: "hetzner-fsn1"],
         creator_ip: ip, claim_token: token, database:, host_label: label,
         password: typecast_params.nonempty_str!("password"),
-        expires_at: Time.now + Config.postgres_ember_unclaimed_ttl_seconds,
+        expires_at: postgres_ember_unclaimed_expiry,
       )
     rescue Sequel::UniqueConstraintViolation
       return postgres_ember_route_response(postgres_ember_from_hostname(label))
@@ -238,10 +276,7 @@ class Clover
     end
 
     response.status = 201
-    postgres_ember_route_response(pg.ember).merge(
-      "notice" => "Created database #{label}. Claim it into a project at " \
-        "#{Config.base_url}/postgres-ember/claim?token=#{token}",
-    )
+    postgres_ember_route_response(pg.ember).merge("notice" => postgres_ember_created_notice(pg, label, token))
   end
 
   def postgres_ember_route_response(ember)

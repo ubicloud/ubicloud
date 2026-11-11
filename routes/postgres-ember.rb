@@ -10,6 +10,8 @@
 class Clover
   hash_branch("postgres-ember") do |r|
     r.on web?, "claim" do
+      next unless Config.postgres_ember_claims
+
       r.get true do
         no_authorization_needed
         @claim_token = typecast_params.nonempty_str("token")

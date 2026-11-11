@@ -233,6 +233,11 @@ module Config
   # How many anonymous embers one address can have at a time, running or
   # paused. Deleting one makes room for another.
   override :postgres_ember_anonymous_per_ip, 5, int
+  # Whether an anonymous ember can be claimed into a project. A deployment
+  # with no console for anyone to sign in to, such as a lab, turns it off: its
+  # embers stay anonymous for their whole life, and with no claim to wait for,
+  # postgres_ember_unclaimed_ttl_seconds does not apply.
+  override :postgres_ember_claims, true, bool
   # JWT secret for the gateway's calls to the control plane's internal API.
   optional :postgres_gateway_token_secret, string
   # Embers are reached as <ember ubid>.<suffix>, through one wildcard record and
