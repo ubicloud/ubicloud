@@ -83,9 +83,14 @@ class Prog::Vnet::CertNexus < Prog::Base
       hop_wait
     end
 
-    account_key = OpenSSL::PKey::EC.generate("prime256v1")
+    # A restarted order keeps its account. Registering a new one each time
+    # runs into Let's Encrypt's limit on registrations per address.
+    account_key = cert.account_key ? Util.parse_key(cert.account_key) : OpenSSL::PKey::EC.generate("prime256v1")
     client = Acme::Client.new(private_key: account_key, directory: Config.acme_directory, **ACME_CLIENT_OPTIONS)
-    account = client.new_account(contact: "mailto:#{Config.acme_email}", terms_of_service_agreed: true, external_account_binding: {kid: Config.acme_eab_kid, hmac_key: Config.acme_eab_hmac_key})
+    # ZeroSSL insists on an external account binding; Let's Encrypt has none,
+    # and needs no contact address either.
+    binding = {kid: Config.acme_eab_kid, hmac_key: Config.acme_eab_hmac_key} if Config.acme_eab_kid
+    account = client.new_account(contact: Config.acme_email && "mailto:#{Config.acme_email}", terms_of_service_agreed: true, external_account_binding: binding)
     identifiers = cert.hostnames
     order = client.new_order(identifiers:)
     cert.update(kid: account.kid, account_key: account_key.to_der, order_url: order.url)

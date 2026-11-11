@@ -214,7 +214,8 @@ RSpec.describe Prog::Vnet::CertNexus do
       order = setup_order(new_order: true)
       expect(OpenSSL::PKey::EC).to receive(:generate).with("prime256v1").and_return(account_key)
       expect(Acme::Client).to receive(:new).with(private_key: account_key, directory: Config.acme_directory, **described_class::ACME_CLIENT_OPTIONS).and_return(client)
-      expect(client).to receive(:new_account).with(contact: "mailto:#{Config.acme_email}", terms_of_service_agreed: true, external_account_binding: {kid: Config.acme_eab_kid, hmac_key: Config.acme_eab_hmac_key}).and_return(instance_double(Acme::Client::Resources::Account, kid: "test-kid"))
+      allow(Config).to receive_messages(acme_email: "acme@example.com", acme_eab_kid: "kid", acme_eab_hmac_key: "hmac")
+      expect(client).to receive(:new_account).with(contact: "mailto:acme@example.com", terms_of_service_agreed: true, external_account_binding: {kid: "kid", hmac_key: "hmac"}).and_return(instance_double(Acme::Client::Resources::Account, kid: "test-kid"))
       expect(client).to receive(:new_order).with(identifiers:).and_return(order)
 
       refresh_frame(nx, new_values: {"last_restart_time" => 0})
@@ -226,6 +227,19 @@ RSpec.describe Prog::Vnet::CertNexus do
       expect(Time.new(nx.strand.stack[0]["deadline_at"])).to be_within(10).of(Time.now + 600)
     end
 
+    it "keeps the account it registered when the order restarts" do
+      cert.update(account_key: account_key.to_der)
+      order = setup_order(new_order: true)
+      expect(OpenSSL::PKey::EC).not_to receive(:generate)
+      expect(Acme::Client).to receive(:new) { |private_key:, **|
+        expect(private_key.to_der).to eq(account_key.to_der)
+        client
+      }
+      expect(client).to receive(:new_account).and_return(instance_double(Acme::Client::Resources::Account, kid: "test-kid"))
+      expect(client).to receive(:new_order).and_return(order)
+      expect { nx.start }.to hop("wait_dns_update")
+    end
+
     it "registers a deadline and starts the certificate creation process when adding private DNS name" do
       identifiers = [cert.hostname]
       use_add_private(identifiers:)
@@ -233,7 +247,8 @@ RSpec.describe Prog::Vnet::CertNexus do
       order = setup_order(new_order: true, add_private: true)
       expect(OpenSSL::PKey::EC).to receive(:generate).with("prime256v1").and_return(account_key)
       expect(Acme::Client).to receive(:new).with(private_key: account_key, directory: Config.acme_directory, **described_class::ACME_CLIENT_OPTIONS).and_return(client)
-      expect(client).to receive(:new_account).with(contact: "mailto:#{Config.acme_email}", terms_of_service_agreed: true, external_account_binding: {kid: Config.acme_eab_kid, hmac_key: Config.acme_eab_hmac_key}).and_return(instance_double(Acme::Client::Resources::Account, kid: "test-kid"))
+      # Let's Encrypt: no binding, and no contact address.
+      expect(client).to receive(:new_account).with(contact: nil, terms_of_service_agreed: true, external_account_binding: nil).and_return(instance_double(Acme::Client::Resources::Account, kid: "test-kid"))
       expect(client).to receive(:new_order).with(identifiers:).and_return(order)
 
       refresh_frame(nx, new_values: {"wait_deadline" => 100})
