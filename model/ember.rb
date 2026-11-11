@@ -38,6 +38,18 @@ class Ember < Sequel::Model
     !expires_at.nil? && Time.now > expires_at
   end
 
+  # When a paused ember will be destroyed if nobody comes back to it, in a
+  # deployment that destroys them.
+  def dormant_at
+    ttl = Config.ember_dormant_ttl_seconds
+    last_paused_at + ttl if !ttl.nil? && state == "paused" && !last_paused_at.nil?
+  end
+
+  def dormant?
+    at = dormant_at
+    !at.nil? && Time.now > at
+  end
+
   # An ember is idle when nothing has touched it for longer than its timeout.
   # Whatever serves the workload reports activity; until it has, creation
   # counts as activity.

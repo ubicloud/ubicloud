@@ -65,6 +65,20 @@ RSpec.describe Prog::Ember::Nexus do
       expect(ember.reload.destroy_set?(cached: false)).to be true
     end
 
+    it "destroys an ember left paused for too long" do
+      allow(Config).to receive(:ember_dormant_ttl_seconds).and_return(600)
+      ember.update(state: "paused", vm_host_id: nil, slot: nil, last_paused_at: Time.now - 601)
+      expect { nx.wait }.to nap(0)
+      expect(ember.reload.destroy_set?(cached: false)).to be true
+    end
+
+    it "leaves a protected ember alone even when dormant" do
+      allow(Config).to receive(:ember_dormant_ttl_seconds).and_return(600)
+      ember.update(state: "paused", vm_host_id: nil, slot: nil, last_paused_at: Time.now - 601, protected: true)
+      expect { nx.wait }.to nap(described_class::WAIT_SECONDS)
+      expect(ember.reload.destroy_set?(cached: false)).to be false
+    end
+
     it "leaves a protected ember alone even when expired" do
       ember.update(expires_at: Time.now - 1, protected: true, last_activity_at: Time.now)
       expect { nx.wait }.to nap(described_class::WAIT_SECONDS)

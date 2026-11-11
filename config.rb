@@ -221,6 +221,9 @@ module Config
   # Blanks older than this are recycled so none is ever running a retired
   # template.
   override :ember_blank_max_age_seconds, 21600, int
+  # Embers paused this long without being resumed are destroyed, data and all.
+  # Unset, they are kept until somebody destroys them.
+  optional :ember_dormant_ttl_seconds, int
 
   # Postgres Embers
   override :postgres_ember_default_cpu_percent_limit, 50, int

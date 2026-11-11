@@ -40,6 +40,38 @@ RSpec.describe Ember do
     end
   end
 
+  describe "#dormant?" do
+    before { allow(Config).to receive(:ember_dormant_ttl_seconds).and_return(600) }
+
+    it "is dormant once paused for longer than the deployment keeps embers" do
+      ember.update(state: "paused", last_paused_at: Time.now - 601)
+      expect(ember).to be_dormant
+    end
+
+    it "is not dormant while paused only briefly, or running" do
+      ember.update(state: "paused", last_paused_at: Time.now - 60)
+      expect(ember).not_to be_dormant
+      ember.update(state: "running", last_paused_at: Time.now - 6000)
+      expect(ember).not_to be_dormant
+    end
+
+    it "knows when a paused ember will be destroyed" do
+      paused_at = Time.now - 60
+      ember.update(state: "paused", last_paused_at: paused_at)
+      expect(ember.dormant_at).to be_within(1).of(paused_at + 600)
+      ember.update(state: "running")
+      expect(ember.dormant_at).to be_nil
+    end
+
+    it "is never dormant before its first pause, or when the deployment keeps embers" do
+      ember.update(state: "paused", last_paused_at: nil)
+      expect(ember).not_to be_dormant
+      allow(Config).to receive(:ember_dormant_ttl_seconds).and_return(nil)
+      ember.update(last_paused_at: Time.now - 6000)
+      expect(ember).not_to be_dormant
+    end
+  end
+
   describe "#expired?" do
     it "never expires without an expiry" do
       expect(ember).not_to be_expired

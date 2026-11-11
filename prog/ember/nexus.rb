@@ -54,6 +54,12 @@ class Prog::Ember::Nexus < Prog::Base
       nap 0
     end
 
+    if ember.dormant? && !ember.protected
+      Clog.emit("ember dormant", {ember: ember.ubid})
+      ember.incr_destroy
+      nap 0
+    end
+
     if ember.idle?
       hop_pause
     end
