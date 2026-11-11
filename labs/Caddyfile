@@ -1,0 +1,14 @@
+# labs.ubicloud.app, the index of active labs, served from the labs web VM.
+# Each lab is served from its own machine, with a Caddyfile of its own.
+
+import site-defaults.caddy
+
+labs.ubicloud.app {
+	import site_defaults
+	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'"
+
+	handle {
+		root * /srv/labs/labs.ubicloud.app
+		file_server
+	}
+}

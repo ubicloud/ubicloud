@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agentic Postgres: a Ubi Labs experiment</title>
+  <meta name="description" content="A Postgres database the moment you connect to it. No sign-up, no setup.">
+  <link rel="icon" href="/assets/favicon.ico">
+  <link rel="stylesheet" href="/assets/labs.css?v=16">
+  <script src="/page.js?v=16" defer></script>
+</head>
+<body class="compact">
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="https://labs.ubicloud.app">
+        <img src="/assets/logo.png" alt="Ubicloud" width="191" height="24">
+        <span class="labs-mark">Labs</span>
+      </a>
+      <nav class="site-nav">
+        <a href="#database">Your database</a>
+        <a href="#feedback">Feedback</a>
+        <a href="https://labs.ubicloud.app">All labs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <h1>A Postgres database <span class="highlight">the moment you connect</span>.</h1>
+        <p class="lede">For agents, tests and throwaway work: no signup, no API call, no cleanup.</p>
+        <p class="social" id="social" hidden><span class="pulse"></span><span id="social-text"></span></p>
+        <form id="create-form" class="create" autocomplete="off">
+          <label for="create-name">Pick a name</label>
+          <div class="name-field">
+            <input id="create-name" placeholder="my-app" spellcheck="false" autocapitalize="off"
+              pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?" title="Lowercase letters, digits and hyphens"
+              aria-describedby="name-hint">
+            <button type="button" id="generate" class="icon" title="Generate a random name" aria-label="Generate a random name">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/></svg>
+            </button>
+          </div>
+          <p class="hint" id="name-hint">Your first connection creates the database and sets its password, so the name is yours. A name someone else took will turn your password away.</p>
+        </form>
+
+        <div class="snippets">
+          <div class="tabs" role="tablist" aria-label="How to connect">
+            <button type="button" role="tab" id="tab-psql" data-tab="psql" aria-controls="snippet" aria-selected="true" tabindex="0">psql</button>
+            <button type="button" role="tab" id="tab-agents" data-tab="agents" aria-controls="snippet" aria-selected="false" tabindex="-1">Agents</button>
+            <button type="button" role="tab" id="tab-url" data-tab="url" aria-controls="snippet" aria-selected="false" tabindex="-1">Connection URL</button>
+            <button type="button" role="tab" id="tab-python" data-tab="python" aria-controls="snippet" aria-selected="false" tabindex="-1">Python</button>
+            <button type="button" role="tab" id="tab-node" data-tab="node" aria-controls="snippet" aria-selected="false" tabindex="-1">Node.js</button>
+            <button type="button" role="tab" id="tab-http" data-tab="http" aria-controls="snippet" aria-selected="false" tabindex="-1">HTTP API</button>
+          </div>
+          <div class="command">
+            <pre id="snippet" role="tabpanel" aria-labelledby="tab-psql" tabindex="0"></pre>
+            <button type="button" class="copy" id="copy">Copy</button>
+          </div>
+          <p class="snippet-note muted" id="snippet-note" hidden></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="database">
+      <div class="container">
+        <div class="dashboard-head">
+          <h2>Your database</h2>
+          <span class="live" id="live" hidden><span class="pulse"></span>Live</span>
+        </div>
+        <p class="visually-hidden" id="announcer" aria-live="polite"></p>
+        <div class="card dashboard" id="dashboard">
+          <p class="empty">Pick a name above, and your database shows up here.</p>
+        </div>
+        <p class="lifecycle">Databases wake on your next connection in a few seconds, with your data kept. They pause after a minute without connections, and are removed after 10 minutes paused. It's a lab, so keep nothing you need here.</p>
+      </div>
+    </section>
+
+    <section id="feedback">
+      <div class="container">
+        <h2>Tell us what you think</h2>
+        <form id="feedback-form" class="card feedback">
+          <div class="feedback-who">
+            <div>
+              <label for="feedback-name">Name</label>
+              <input id="feedback-name" name="name" maxlength="200" autocomplete="name">
+            </div>
+            <div>
+              <label for="feedback-email">Email</label>
+              <input id="feedback-email" name="email" type="email" maxlength="254" autocomplete="email">
+            </div>
+          </div>
+          <div>
+            <label for="feedback-message">Feedback</label>
+            <textarea id="feedback-message" name="message" rows="4" maxlength="5000" required
+              placeholder="What worked, what didn't, what you'd use it for"></textarea>
+          </div>
+          <div class="feedback-send">
+            <button type="submit" class="secondary">Send feedback</button>
+            <span id="feedback-status" class="muted" role="status"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <span>A <a href="https://labs.ubicloud.app">Ubi Labs</a> experiment by <a href="https://www.ubicloud.com">Ubicloud</a>.</span>
+      <span>
+        <a href="https://www.ubicloud.com/docs/about/terms-of-service">Terms</a> &middot;
+        <a href="https://www.ubicloud.com/docs/about/privacy-policy">Privacy</a>
+      </span>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Settings every labs site shares, imported by each machine's Caddyfile.
+
+(site_defaults) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	handle_path /assets/* {
+		root * /srv/labs/assets
+		file_server
+	}
+}

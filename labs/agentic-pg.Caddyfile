@@ -1,0 +1,37 @@
+# agentic-pg.labs.ubicloud.app, served from the lab's control plane VM: the
+# page, and of the control plane only the paths the lab publishes. The
+# control plane listens on 127.0.0.1:9292 on the same machine; its web console
+# is deliberately not routed.
+
+import site-defaults.caddy
+
+agentic-pg.labs.ubicloud.app {
+	import site_defaults
+	header Content-Security-Policy "default-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+
+	# The anonymous ember API, which includes the lookup the page calls. The
+	# control plane serves it on its api host, so the request is presented as
+	# one, with the client's address for the per-address limits. Rack prefers
+	# X-Forwarded-Host to Host, so that goes.
+	@anonymous path /postgres-ember /postgres-ember/*
+	handle @anonymous {
+		reverse_proxy 127.0.0.1:9292 {
+			header_up Host api.agentic-pg.labs.ubicloud.app
+			header_up -X-Forwarded-Host
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# The gateways' internal API. It answers only to a token signed with
+	# their shared secret.
+	handle /internal/* {
+		reverse_proxy 127.0.0.1:9292 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		root * /srv/labs/agentic-pg.labs.ubicloud.app
+		file_server
+	}
+}

@@ -1,0 +1,51 @@
+# Agentic Postgres
+
+> Temporary PostgreSQL 18 databases you get by connecting to them. No sign-up, no API key, nothing to create first. A Ubi Labs experiment by Ubicloud: built for quick experiments and agent runs, not for keeping data.
+
+## Get a database
+
+Pick a name nobody else is likely to use and a random password, and connect as the user `postgres` with TLS:
+
+    postgres://postgres:PASSWORD@NAME.agentic-pg.labs.ubicloud.app/postgres?sslmode=require
+
+- NAME: lowercase letters, digits and hyphens, up to 63, not starting or ending with a hyphen. Add something random, such as `task-3f9a2c1b`, so it does not collide with someone else's.
+- PASSWORD: anything; it becomes the `postgres` user's password. Use a random one, for example `openssl rand -hex 16`.
+- The path names the database: `/postgres` uses the default one, `/shop` creates a database called `shop` (lowercase letters, digits and underscores).
+
+The first connection to a new name creates the database with that password and logs you in, in about a second. Later connections with the same name and password reach the same database.
+
+A new database for every run, in a shell:
+
+    export DATABASE_URL="postgres://postgres:$(openssl rand -hex 16)@task-$(openssl rand -hex 4).agentic-pg.labs.ubicloud.app/postgres?sslmode=require"
+    psql "$DATABASE_URL" -c "select version()"
+
+Any client that speaks PostgreSQL over TLS and sends the hostname during the handshake (SNI) works: psql and libpq 14 or later, psycopg, node-postgres, pgx, the Ruby pg gem. `sslmode=require` or stronger is required; `verify-full` works, with a publicly trusted certificate.
+
+## Lifetime
+
+- A database pauses after 1 minute without connections. The next connection wakes it, in a few seconds, with its data kept.
+- A database left paused for 10 minutes is deleted, with its data. There are no backups.
+- Each IP address can have 5 databases at a time, running or paused. Another can be made once one of them is deleted.
+- Each database has 384 MiB of memory, half a CPU and 2 GiB of storage, and runs as the `postgres` superuser.
+
+## Errors you may see
+
+- `password authentication failed for user "postgres"` with the hint "the name is already taken": someone else created a database under that name. Pick another name.
+- `This address already has 5 databases`: wait for one to be deleted, or delete one you created over HTTP.
+- `Connect as user postgres to create a database`: use the user `postgres`.
+- `Names are lowercase letters, digits and hyphens`: change the name.
+
+## HTTP API
+
+All on https://agentic-pg.labs.ubicloud.app, with JSON bodies and answers. None needs an account.
+
+- `POST /postgres-ember` with `{"name": ..., "password": ...}`: create the database without connecting, the same one connecting would create. Both are optional; without a name it is reached by its id, without a password one is generated. A taken name answers 409. The answer holds `connection_string`, `password`, `id`, and `token`, which is shown only once.
+- `GET /postgres-ember/{id}` with `Authorization: Bearer {token}`: the database and its connection string.
+- `DELETE /postgres-ember/{id}` with `Authorization: Bearer {token}`: delete it now.
+- `POST /postgres-ember/lookup` with `{"name": ..., "password": ...}`: state, when it pauses or is deleted, and, while it runs, size, connections, commits, rows written and cache hit ratio. Looking does not wake a paused database.
+- `POST /postgres-ember/feedback` with `{"message": ..., "name": ..., "email": ...}` (name and email optional): tell the people building this what worked and what did not.
+
+## More
+
+- Page for humans: https://agentic-pg.labs.ubicloud.app
+- Other experiments: https://labs.ubicloud.app
