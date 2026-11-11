@@ -9,7 +9,7 @@ class DnsRecord < Sequel::Model
 
   def validate
     super
-    errors.add(:name, "not valid for zone") unless name.end_with?(".#{dns_zone.name}.")
+    errors.add(:name, "not valid for zone") unless name == "#{dns_zone.name}." || name.end_with?(".#{dns_zone.name}.")
   end
 end
 
