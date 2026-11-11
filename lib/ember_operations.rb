@@ -30,6 +30,9 @@ module EmberOperations
   # request, which must not sit on a host that has hung.
   HOST_TIMEOUT = 15
 
+  # Statistics are shown to someone waiting on a page.
+  STATS_TIMEOUT = 5
+
   # Pausing is not on the connection path, and it has to stop the guest,
   # detach the volume and shut a VM down. Timing it out at the create path's
   # budget leaves the host having done the work and the control plane
@@ -84,6 +87,19 @@ module EmberOperations
     mark(ember, "resuming")
     start_on_a_host(ember, template)
     ember
+  end
+
+  # What the workload in a running ember says about itself, or nil when it is
+  # not running or its host cannot say right now. Never resumes an ember:
+  # looking at one is not a reason to start it.
+  def stats(ember)
+    return nil unless ember.running? && (host = ember.vm_host)
+
+    host.ember.cmd_json("sudo host/bin/ember stats :ember", ember: ember.ubid,
+      stdin: {"workload" => ember.workload}, timeout: STATS_TIMEOUT)["stats"]
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
+    Clog.emit("ember stats failed", {ember: ember.ubid, error: e.message})
+    nil
   end
 
   # Stop an ember, keeping its volume.

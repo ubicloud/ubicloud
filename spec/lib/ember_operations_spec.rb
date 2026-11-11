@@ -280,6 +280,35 @@ RSpec.describe EmberOperations do
     end
   end
 
+  describe ".stats" do
+    attr_reader :ember
+
+    before do
+      make_host_ready
+      on_ember_command { started }
+      @ember = create_ember_op
+    end
+
+    it "asks the host what the workload says" do
+      on_ember_command { |cmd, kw|
+        expect([cmd, JSON.parse(kw[:stdin])["workload"], kw[:timeout]]).to eq(["stats", ember.workload, described_class::STATS_TIMEOUT])
+        {"stats" => {"connections" => 2}}
+      }
+      expect(described_class.stats(ember)).to eq({"connections" => 2})
+    end
+
+    it "has none for a paused ember, and does not resume it to find out" do
+      ember.update(state: "paused", vm_host_id: nil)
+      on_ember_command { raise "no host call expected" }
+      expect(described_class.stats(ember)).to be_nil
+    end
+
+    it "has none when the host cannot say" do
+      on_ember_command { raise ember_command_crash }
+      expect(described_class.stats(ember)).to be_nil
+    end
+  end
+
   it "commits the state change before calling the host" do
     # The measured failure mode is holding a pooled connection for the whole
     # host call: with the default web pool of four, a 500 ms create caps the

@@ -209,6 +209,33 @@ class Clover
     end
   end
 
+  # Whoever knows a database's name and the password it was created with can
+  # see how it is doing. A wrong name and a wrong password get the same
+  # answer, so the lookup does not tell anyone which names are taken.
+  def anonymous_postgres_ember_lookup
+    no_audit_log
+    ember = postgres_ember_from_hostname(typecast_params.nonempty_str!("name").strip.downcase)
+    pg = ember && PostgresEmber[ember.id]
+    password = typecast_params.nonempty_str!("password")
+    unless pg && pg.project_id == Config.ember_service_project_id &&
+        Rack::Utils.secure_compare(pg.superuser_password, password)
+      fail CloverError.new(404, "ResourceNotFound", "No database with that name and password")
+    end
+
+    Serializers::PostgresEmber.serialize(pg).merge(
+      host: pg.hostname(Config.postgres_gateway_hostname_suffix),
+      cpu_percent_limit: ember.cpu_percent_limit,
+      storage_size_gib: pg.detachable_volume.size_gib,
+      # To the millisecond, so a page can say how long starting took.
+      created_at: ember.created_at.iso8601(3),
+      last_started_at: ember.last_started_at&.iso8601(3),
+      last_paused_at: ember.last_paused_at&.iso8601,
+      pauses_at: ((ember.last_activity_at + ember.idle_timeout_seconds).iso8601 if ember.running?),
+      deleted_at: [ember.dormant_at, ember.expires_at].compact.min&.iso8601,
+      stats: EmberOperations.stats(ember),
+    ).compact
+  end
+
   # The token is shown once, at create, so everything after that is the
   # ordinary representation plus the credentials the caller came for.
   def anonymous_postgres_ember_response(ember)

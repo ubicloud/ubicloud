@@ -17,6 +17,8 @@ RSpec.describe EmberManager do
       def wait_ready(timeout:) = nil
 
       def configure(config) = nil
+
+      def stats = nil
     end
   }
 
@@ -325,6 +327,23 @@ RSpec.describe EmberManager do
       manager.create(**create_args)
       allow(vm).to receive(:running?).and_return(false)
       expect(manager.describe("ember1")["state"]).to eq("absent")
+    end
+  end
+
+  describe "#stats" do
+    it "asks the guest of a running ember" do
+      manager.create(**create_args)
+      expect(guest).to receive(:stats).and_return({"connections" => 2})
+      expect(manager.stats("ember1", workload: "fake")).to eq({"stats" => {"connections" => 2}})
+    end
+
+    it "has none for an ember that is not running here, or a workload that keeps none" do
+      expect(manager.stats("nope", workload: "fake")).to eq({"stats" => nil})
+      manager.create(**create_args)
+      allow(manager).to receive(:guest_for).and_return(nil)
+      expect(manager.stats("ember1", workload: "fake")).to eq({"stats" => nil})
+      allow(vm).to receive(:running?).and_return(false)
+      expect(manager.stats("ember1", workload: "fake")).to eq({"stats" => nil})
     end
   end
 

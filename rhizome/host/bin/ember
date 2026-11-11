@@ -44,6 +44,7 @@ begin
   when "destroy"
     manager.destroy(ARGV.fetch(0), generation: params["generation"], delete_volume: params.fetch("delete_volume", false))
   when "describe" then manager.describe(ARGV.fetch(0))
+  when "stats" then manager.stats(ARGV.fetch(0), workload: params.fetch("workload"))
   when "list" then manager.list
   when "build-template"
     manager.build_template(ARGV.fetch(0), root_image: params.fetch("root_image"), memory_mib: params.fetch("memory_mib"),

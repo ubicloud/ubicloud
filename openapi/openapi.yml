@@ -35,6 +35,37 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - Ember
+  /postgres-ember/lookup:
+    post:
+      operationId: lookupAnonymousEmber
+      summary: Look up a Postgres Ember by its name and password
+      description: Needs no authentication. Knowing the database's name and the superuser password it was created with is what lets a caller see it. A wrong name and a wrong password get the same answer.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  description: The name the database was created by connecting to, or its id.
+                  type: string
+                password:
+                  type: string
+              additionalProperties: false
+              required:
+                - name
+                - password
+      responses:
+        '200':
+          description: The database, how long it has left, and what PostgreSQL says about it while it runs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostgresEmberDetails'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Ember
   /postgres-ember/{postgres_ember_id}:
     parameters:
       - $ref: '#/components/parameters/postgres_ember_id'
@@ -3664,6 +3695,59 @@ components:
         - name
         - location
         - state
+    PostgresEmberDetails:
+      allOf:
+        - $ref: '#/components/schemas/PostgresEmber'
+        - type: object
+          properties:
+            host:
+              type: string
+            cpu_percent_limit:
+              type: integer
+            storage_size_gib:
+              type: integer
+            last_started_at:
+              type: string
+            last_paused_at:
+              type: string
+            pauses_at:
+              description: When it pauses if nothing connects. Only while it runs.
+              type: string
+            deleted_at:
+              description: When it is deleted if nobody comes back to it.
+              type: string
+            stats:
+              description: What PostgreSQL reports, while the database runs.
+              type: object
+              properties:
+                database_size_bytes:
+                  type: integer
+                databases:
+                  type: integer
+                connections:
+                  type: integer
+                active_connections:
+                  type: integer
+                commits:
+                  type: integer
+                rollbacks:
+                  type: integer
+                rows_inserted:
+                  type: integer
+                rows_updated:
+                  type: integer
+                rows_deleted:
+                  type: integer
+                deadlocks:
+                  type: integer
+                cache_hit_ratio:
+                  type: number
+                  nullable: true
+                wal_bytes:
+                  type: integer
+          additionalProperties: false
+          required:
+            - host
     PostgresEmberWithCredentials:
       allOf:
         - $ref: '#/components/schemas/PostgresEmber'

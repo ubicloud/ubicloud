@@ -89,8 +89,13 @@ class PostgresEmber < Sequel::Model
     hosts.where(Sequel[:vm_host][:id] => PostgresGatewayHost.ready.select(:id))
   end
 
+  # On its first start an ember is a restored snapshot whose statistics are
+  # those of building the image; they are reset so that what it reports is
+  # its own.
   def guest_config
-    {"superuser_password" => superuser_password, "database" => database_name}
+    config = {"superuser_password" => superuser_password, "database" => database_name}
+    config["reset_statistics"] = true if last_started_at.nil?
+    config
   end
 
   def claimed? = !claimed_at.nil?

@@ -30,6 +30,46 @@ RSpec.describe Clover, "anonymous ember" do
     expect(last_response.status).to eq(404)
   end
 
+  describe "lookup" do
+    before { ember.update(host_label: "mydb") }
+
+    def lookup(name, password)
+      post "/postgres-ember/lookup", {name:, password:}.to_json
+      JSON.parse(last_response.body)
+    end
+
+    it "shows a database to whoever has its name and password" do
+      allow(Config).to receive(:ember_dormant_ttl_seconds).and_return(600)
+      ember.ember.update(state: "paused", last_paused_at: Time.now - 60, expires_at: Time.now + 86400)
+      body = lookup(" MyDB ", ember.superuser_password)
+      expect(last_response.status).to eq(200)
+      expect(body).to include("id" => ember.ubid, "state" => "paused", "host" => "mydb.#{Config.postgres_gateway_hostname_suffix}")
+      expect(Time.parse(body["deleted_at"])).to be_within(2).of(Time.now + 540)
+      expect(body).not_to have_key("pauses_at")
+      expect(body).not_to have_key("stats")
+      expect(body).not_to have_key("password")
+    end
+
+    it "says when a running database pauses, and what PostgreSQL reports" do
+      ember.ember.update(state: "running", last_activity_at: Time.now, idle_timeout_seconds: 60,
+        created_at: Time.utc(2026, 11, 12, 9, 0, 0, 125_000), last_started_at: Time.utc(2026, 11, 12, 9, 0, 0, 437_000))
+      expect(EmberOperations).to receive(:stats).and_return({"connections" => 1, "database_size_bytes" => 7_654_321})
+      body = lookup("mydb", ember.superuser_password)
+      expect(Time.parse(body["pauses_at"])).to be_within(2).of(Time.now + 60)
+      expect(Time.parse(body["last_started_at"]) - Time.parse(body["created_at"])).to be_within(0.0001).of(0.312)
+      expect(body["stats"]).to eq({"connections" => 1, "database_size_bytes" => 7_654_321})
+    end
+
+    it "answers a wrong password, an unknown name and a claimed database alike" do
+      lookup("mydb", "wrong")
+      expect(last_response.status).to eq(404)
+      expect(lookup("nobody", ember.superuser_password)["error"]["message"]).to eq("No database with that name and password")
+      ember.ember.update(project_id: Project.create(name: "owner").id)
+      lookup("mydb", ember.superuser_password)
+      expect(last_response.status).to eq(404)
+    end
+  end
+
   describe "create" do
     it "returns the ember, the token and a claim url" do
       expect(PostgresEmberOperations).to receive(:create) { |**args|

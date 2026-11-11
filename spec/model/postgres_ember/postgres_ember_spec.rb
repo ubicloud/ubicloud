@@ -45,8 +45,10 @@ RSpec.describe PostgresEmber do
     expect(ember.display_state).to eq("running")
   end
 
-  it "asks its Postgres row what the guest needs" do
-    expect(ember.ember.guest_config).to eq({"superuser_password" => "ember-secret", "database" => "postgres"})
+  it "asks its Postgres row what the guest needs, with statistics started over on its first start" do
+    expect(ember.ember.guest_config).to eq({"superuser_password" => "ember-secret", "database" => "postgres", "reset_statistics" => true})
+    ember.ember.update(last_started_at: Time.now)
+    expect(described_class[ember.id].guest_config).to eq({"superuser_password" => "ember-secret", "database" => "postgres"})
   end
 
   describe "addressing" do

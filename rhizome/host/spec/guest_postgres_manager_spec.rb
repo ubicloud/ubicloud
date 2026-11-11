@@ -106,6 +106,12 @@ RSpec.describe GuestPostgresManager do
       )
     end
 
+    it "starts the statistics over when asked" do
+      expect(sql_for({"reset_statistics" => true})).to eq(
+        "SELECT pg_stat_reset(), pg_stat_reset_shared('wal'), pg_stat_reset_shared('bgwriter');\n",
+      )
+    end
+
     it "leaves the postgres database alone" do
       expect(pg).not_to receive(:run_sql)
       pg.configure({"database" => "postgres"})
@@ -122,6 +128,16 @@ RSpec.describe GuestPostgresManager do
 
     it "refuses a NUL, which no literal can carry" do
       expect { pg.configure({"superuser_password" => "a\0b"}) }.to raise_error(GuestPostgresManager::Error, /NUL/)
+    end
+  end
+
+  describe "#stats" do
+    it "reads them from PostgreSQL inside the slot's namespace" do
+      expect(pg).to receive(:r).with("ip", "netns", "exec", "emslot0002", "env", "PGCONNECT_TIMEOUT=5",
+        "psql", "-X", "-q", "-w", "-A", "-t",
+        "-h", "fd00:b1c:5b0c::2", "-p", "5432", "-U", "postgres", "-d", "postgres",
+        "-c", described_class::STATS_QUERY).and_return(%({"connections" : 1, "database_size_bytes" : 7654321}\n))
+      expect(pg.stats).to eq({"connections" => 1, "database_size_bytes" => 7654321})
     end
   end
 

@@ -205,6 +205,15 @@ class EmberManager
     {"state" => vm.running? ? "running" : "absent", "slot" => index, "ip6" => slot.public_ip6}
   end
 
+  def stats(ember_id, workload:)
+    index = slot_index_for(ember_id)
+    slot = index && Slot.new(index, ip6_block: @ip6_block)
+    return {"stats" => nil} unless slot && EmberVm.new(slot, ch_version: @ch_version).running?
+
+    guest = guest_for(workload, slot)
+    {"stats" => guest.respond_to?(:stats) ? guest.stats : nil}
+  end
+
   def list
     {"slots" => @slots.sort.map do |index, entry|
       {"slot" => index, "kind" => entry[:kind], "id" => entry[:ember_id], "volume_id" => entry[:volume_id]}
