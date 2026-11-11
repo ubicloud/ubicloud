@@ -40,6 +40,17 @@ RSpec.describe Clover, "internal ember api" do
   describe "route lookup" do
     before { login_gateway }
 
+    it "resolves an ember by the name it was created by connecting to" do
+      PostgresEmber[ember.id].update(host_label: "mydb")
+      get "/internal/ember/route?host=mydb.pgc.ubicloud.app"
+      expect(JSON.parse(last_response.body)["ember_id"]).to eq(ember.ubid)
+    end
+
+    it "does not know a name nobody has connected to" do
+      get "/internal/ember/route?host=nobody.pgc.ubicloud.app"
+      expect(last_response.status).to eq(404)
+    end
+
     it "resolves an ember from the first label of the SNI name" do
       get "/internal/ember/route?host=#{ember.ubid}.pgc.ubicloud.app"
       expect(last_response.status).to eq(200)
@@ -204,6 +215,81 @@ RSpec.describe Clover, "internal ember api" do
     it "rejects a body that is not an array" do
       post "/internal/gateway/activity", {ember_id: ember.ubid}.to_json
       expect(last_response.status).to eq(400)
+    end
+  end
+
+  describe "create on connect" do
+    let(:service_project) { Project.create(name: "ember-service") }
+    let(:params) {
+      {host: "mydb.pgc.ubicloud.app", user: "postgres", password: "client-secret", database: "app", client_ip: "203.0.113.9"}
+    }
+
+    before do
+      login_gateway
+      allow(Config).to receive(:ember_service_project_id).and_return(service_project.id)
+    end
+
+    def connect(**overrides)
+      post "/internal/ember/connect", params.merge(overrides).to_json, {"CONTENT_TYPE" => "application/json"}
+      JSON.parse(last_response.body)
+    end
+
+    it "creates the database the first connection names, with that connection's password" do
+      expect(PostgresEmberOperations).to receive(:create) { |**args|
+        expect(args).to include(project_id: service_project.id, host_label: "mydb", password: "client-secret",
+          database: "app", creator_ip: "203.0.113.9")
+        expect(args[:claim_token]).not_to be_nil
+        expect(args[:expires_at]).to be > Time.now
+        PostgresEmber[ember.id]
+      }
+      body = connect
+      expect(last_response.status).to eq(201)
+      expect(body["ember_id"]).to eq(ember.ubid)
+      expect(body["notice"]).to match(%r{Created database mydb. Claim it into a project at .*/postgres-ember/claim\?token=})
+    end
+
+    it "answers with the route of a name already taken" do
+      PostgresEmber[ember.id].update(host_label: "mydb")
+      expect(PostgresEmberOperations).not_to receive(:create)
+      expect(connect["ember_id"]).to eq(ember.ubid)
+      expect(last_response.status).to eq(200)
+    end
+
+    it "gives the loser of a race the winner's route" do
+      expect(PostgresEmberOperations).to receive(:create) {
+        PostgresEmber[ember.id].update(host_label: "mydb")
+        raise Sequel::UniqueConstraintViolation, "taken"
+      }
+      expect(connect["ember_id"]).to eq(ember.ubid)
+    end
+
+    it "refuses a user it could not create" do
+      expect(connect(user: "alice")["message"]).to eq("Connect as user postgres to create a database")
+      expect(last_response.status).to eq(400)
+    end
+
+    it "refuses a name it could not create, or one shaped like an ember id" do
+      expect(connect(host: "Not_A_Name.pgc.ubicloud.app")["message"]).to include("lowercase letters, digits and hyphens")
+      expect(last_response.status).to eq(400)
+      expect(connect(host: "#{Ember.generate_ubid}.pgc.ubicloud.app")["message"]).to eq("Names shaped like an ember id are reserved")
+    end
+
+    it "refuses a database name PostgreSQL would need quoting for" do
+      expect(connect(database: "My-App")["message"]).to include("Database names")
+    end
+
+    it "counts the client's databases, not the gateway's" do
+      allow(Config).to receive(:postgres_ember_anonymous_per_ip).and_return(1)
+      create_postgres_ember(project_id: service_project.id, creator_ip: "203.0.113.9")
+      expect(PostgresEmberOperations).not_to receive(:create)
+      expect(connect["message"]).to eq("This address already has 1 databases. Another can be made once one of them is deleted.")
+      expect(last_response.status).to eq(429)
+    end
+
+    it "says when there is no capacity" do
+      expect(PostgresEmberOperations).to receive(:create).and_raise(EmberOperations::NoCapacity.new("no template"))
+      connect
+      expect(last_response.status).to eq(503)
     end
   end
 end

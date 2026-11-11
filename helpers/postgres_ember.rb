@@ -177,14 +177,71 @@ class Clover
     Serializers::PostgresEmber.serialize(ember, include_credentials: true)
   end
 
-  # The ember id is the first label of the SNI name, the only way a client
-  # names an ember to the gateway.
+  # The first label of the SNI name, the only way a client names an ember to
+  # the gateway: its id, or the name it was created by connecting to.
   def postgres_ember_from_hostname(host)
     label = host.split(".").first
     return nil if label.nil? || label.empty?
     id = UBID.to_uuid(label)
-    return nil unless id && UBID.uuid_class_match?(id, PostgresEmber)
-    PostgresEmber[id]&.ember
+    pg = if id && UBID.uuid_class_match?(id, PostgresEmber)
+      PostgresEmber[id]
+    else
+      PostgresEmber.first(host_label: label)
+    end
+    pg&.ember
+  end
+
+  # The first connection to a name nobody has taken creates the database it
+  # names, the way an anonymous POST /postgres-ember does: in the service
+  # project, counted against the client's address, claimable, and gone if
+  # nobody claims it. Its superuser password is the one that connection gave,
+  # which the gateway asked for in the clear, inside TLS, for this connection
+  # only. A name already taken answers with its route, so a race between two
+  # first connections leaves one database and a failed login for the loser.
+  def postgres_ember_create_on_connect
+    label = typecast_params.nonempty_str!("host").split(".").first.to_s
+    if (existing = postgres_ember_from_hostname(label))
+      return postgres_ember_route_response(existing)
+    end
+
+    unless typecast_params.nonempty_str("user") == "postgres"
+      fail CloverError.new(400, "InvalidRequest", "Connect as user postgres to create a database")
+    end
+    unless label.match?(Validation::ALLOWED_NAME_PATTERN)
+      fail CloverError.new(400, "InvalidRequest", "Names are lowercase letters, digits and hyphens, up to 63 of them")
+    end
+    if label.match?(/\A#{UBID::TYPE_EMBER}[0-9a-z]{24}\z/o)
+      fail CloverError.new(400, "InvalidRequest", "Names shaped like an ember id are reserved")
+    end
+    database = typecast_params.nonempty_str("database") || "postgres"
+    unless database.match?(/\A[a-z_][a-z0-9_]{0,62}\z/)
+      fail CloverError.new(400, "InvalidRequest", "Database names are lowercase letters, digits and underscores")
+    end
+
+    ip = typecast_params.nonempty_str!("client_ip")
+    postgres_ember_check_anonymous_limit(ip, "databases")
+
+    token = SecureRandom.urlsafe_base64(32)
+    begin
+      pg = PostgresEmberOperations.create(
+        project_id: Config.ember_service_project_id,
+        location: Location.for_project(Config.ember_service_project_id)[name: "hetzner-fsn1"],
+        creator_ip: ip, claim_token: token, database:, host_label: label,
+        password: typecast_params.nonempty_str!("password"),
+        expires_at: Time.now + Config.postgres_ember_unclaimed_ttl_seconds,
+      )
+    rescue Sequel::UniqueConstraintViolation
+      return postgres_ember_route_response(postgres_ember_from_hostname(label))
+    rescue EmberOperations::NoCapacity => e
+      Clog.emit("ember create on connect refused", {ip:, error: e.message})
+      fail CloverError.new(503, "NoCapacity", "No capacity for a database right now, please try again")
+    end
+
+    response.status = 201
+    postgres_ember_route_response(pg.ember).merge(
+      "notice" => "Created database #{label}. Claim it into a project at " \
+        "#{Config.base_url}/postgres-ember/claim?token=#{token}",
+    )
   end
 
   def postgres_ember_route_response(ember)

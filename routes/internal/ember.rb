@@ -15,6 +15,10 @@ class Clover
       postgres_ember_route_response(ember)
     end
 
+    r.post "connect" do
+      postgres_ember_create_on_connect
+    end
+
     r.on :ubid_uuid do |id|
       # This is the Postgres gateway's API, so the only embers it can see are
       # Postgres ones -- the same restriction the route lookup applies.

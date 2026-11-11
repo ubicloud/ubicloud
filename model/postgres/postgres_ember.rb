@@ -72,7 +72,9 @@ class PostgresEmber < Sequel::Model
   def destroy_set? = ember.destroy_set?
   def pause_set? = ember.pause_set?
 
-  def hostname(suffix) = ember.hostname(suffix)
+  # One created by connecting to a name keeps that name, which is the only
+  # thing its owner knows it by; every other one is named by its id.
+  def hostname(suffix) = "#{host_label || ubid}.#{suffix}"
 
   def self.default_volume_size_gib = Config.postgres_ember_volume_size_gib
 
@@ -143,7 +145,9 @@ end
 #  claim_token_digest | text                     |
 #  claimed_at         | timestamp with time zone |
 #  creator_ip         | inet                     |
+#  host_label         | text                     |
 # Indexes:
-#  postgres_ember_pkey | PRIMARY KEY btree (id)
+#  postgres_ember_pkey            | PRIMARY KEY btree (id)
+#  postgres_ember_host_label_uidx | UNIQUE btree (host_label)
 # Foreign key constraints:
 #  postgres_ember_id_fkey | (id) REFERENCES ember(id) ON DELETE CASCADE

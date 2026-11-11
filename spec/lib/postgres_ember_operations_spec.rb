@@ -40,6 +40,13 @@ RSpec.describe PostgresEmberOperations do
     described_class.create(project_id: project.id, location:, database: "app")
   end
 
+  it "takes the password and name a connection asked for" do
+    on_ember_command { started }
+    pg = described_class.create(project_id: project.id, location:, password: "chosen", host_label: "mydb")
+    expect(pg.superuser_password).to eq("chosen")
+    expect(pg.host_label).to eq("mydb")
+  end
+
   it "records a claim token as a digest, never in the clear" do
     on_ember_command { started }
     pg = described_class.create(project_id: project.id, location:, claim_token: "secret-token")

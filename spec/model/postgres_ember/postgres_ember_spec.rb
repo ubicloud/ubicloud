@@ -61,6 +61,11 @@ RSpec.describe PostgresEmber do
         .to eq("postgres://postgres:#{ember.superuser_password}@#{ember.ubid}.ember.test:5432/postgres?sslmode=require")
     end
 
+    it "keeps the name it was created by connecting to" do
+      ember.update(host_label: "mydb")
+      expect(ember.connection_string("ember.test")).to start_with("postgres://postgres:#{ember.superuser_password}@mydb.ember.test:5432/")
+    end
+
     it "escapes a password that would otherwise break the URI" do
       ember.update(superuser_password: "a/b@c")
       expect(ember.connection_string("ember.test")).to include("a%2Fb%40c")
