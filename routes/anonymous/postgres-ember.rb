@@ -26,6 +26,10 @@ class Clover
       anonymous_postgres_ember_lookup
     end
 
+    r.post "feedback" do
+      anonymous_postgres_ember_feedback
+    end
+
     r.on :ubid_uuid do |id|
       ember = PostgresEmber[id]
       # An ember somebody has already claimed is not on this surface any

@@ -236,6 +236,44 @@ class Clover
     ).compact
   end
 
+  # Feedback from anyone trying embers: stored, then posted to the webhook if
+  # there is one. A webhook that fails does not lose the message, so the
+  # sender is thanked either way.
+  def anonymous_postgres_ember_feedback
+    no_audit_log
+    name = typecast_params.str("name")&.strip
+    email = typecast_params.str("email")&.strip
+    message = typecast_params.nonempty_str!("message").strip
+    if message.empty? || message.length > 5000 || name.to_s.length > 200 || email.to_s.length > 254
+      fail CloverError.new(400, "InvalidRequest", "Feedback is up to 5000 characters, with a name and email of reasonable length")
+    end
+    if !email.to_s.empty? && !email.match?(/\A[^@\s]+@[^@\s]+\z/)
+      fail CloverError.new(400, "InvalidRequest", "That email address does not look right")
+    end
+    ip = request.ip
+    if PostgresEmberFeedback.recent_count_for(ip) >= 10
+      fail CloverError.new(429, "RateLimitExceeded", "Thanks, that is plenty for now. Please try again in an hour.")
+    end
+
+    feedback = PostgresEmberFeedback.create(name: name.to_s.empty? ? nil : name, email: email.to_s.empty? ? nil : email, message:, ip:)
+    postgres_ember_post_feedback(feedback)
+    response.status = 201
+    {thanks: true}
+  end
+
+  def postgres_ember_post_feedback(feedback)
+    return unless (url = Config.postgres_ember_feedback_webhook_url)
+
+    escape = ->(text) { text.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;") }
+    from = [escape.call(feedback.name || "Someone"), feedback.email && "<mailto:#{escape.call(feedback.email)}|#{escape.call(feedback.email)}>"].compact.join(" ")
+    text = "*Agentic Postgres feedback* from #{from} (#{feedback.ip})\n" +
+      escape.call(feedback.message).lines.map { "> #{it}" }.join
+    Excon.post(url, body: {text:}.to_json, headers: {"Content-Type" => "application/json"},
+      expects: 200, connect_timeout: 5, read_timeout: 5, write_timeout: 5)
+  rescue Excon::Error => e
+    Clog.emit("feedback webhook failed", {feedback: feedback.id, error: e.message})
+  end
+
   # The token is shown once, at create, so everything after that is the
   # ordinary representation plus the credentials the caller came for.
   def anonymous_postgres_ember_response(ember)

@@ -233,6 +233,9 @@ module Config
   # How many anonymous embers one address can have at a time, running or
   # paused. Deleting one makes room for another.
   override :postgres_ember_anonymous_per_ip, 5, int
+  # Where feedback on Postgres embers is posted, as a Slack-style incoming
+  # webhook. Unset, it is only stored.
+  optional :postgres_ember_feedback_webhook_url, string, clear: true
   # Whether an anonymous ember can be claimed into a project. A deployment
   # with no console for anyone to sign in to, such as a lab, turns it off: its
   # embers stay anonymous for their whole life, and with no claim to wait for,

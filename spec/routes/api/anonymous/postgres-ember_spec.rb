@@ -70,6 +70,51 @@ RSpec.describe Clover, "anonymous ember" do
     end
   end
 
+  describe "feedback" do
+    def send_feedback(**body)
+      post "/postgres-ember/feedback", {name: "Ada", email: "ada@example.com", message: "Lovely\n<b>fast</b>"}.merge(body).to_json
+      JSON.parse(last_response.body)
+    end
+
+    it "keeps it and posts it to the webhook" do
+      allow(Config).to receive(:postgres_ember_feedback_webhook_url).and_return("https://hooks.example.com/x")
+      expect(Excon).to receive(:post) { |url, body:, **|
+        expect(url).to eq("https://hooks.example.com/x")
+        expect(JSON.parse(body)["text"]).to eq("*Agentic Postgres feedback* from Ada <mailto:ada@example.com|ada@example.com> (127.0.0.1)\n> Lovely\n> &lt;b&gt;fast&lt;/b&gt;")
+      }
+      expect(send_feedback).to eq({"thanks" => true})
+      expect(last_response.status).to eq(201)
+      expect(PostgresEmberFeedback.first.values).to include(name: "Ada", email: "ada@example.com", message: "Lovely\n<b>fast</b>")
+    end
+
+    it "keeps it when the webhook fails, or when there is none" do
+      allow(Config).to receive(:postgres_ember_feedback_webhook_url).and_return("https://hooks.example.com/x")
+      expect(Excon).to receive(:post).and_raise(Excon::Error::Socket.new(StandardError.new("down")))
+      expect(Clog).to receive(:emit).with("feedback webhook failed", anything)
+      send_feedback(name: "", email: "")
+      expect(last_response.status).to eq(201)
+      allow(Config).to receive(:postgres_ember_feedback_webhook_url).and_return(nil)
+      send_feedback
+      expect(last_response.status).to eq(201)
+      expect(PostgresEmberFeedback.select_order_map(:name)).to contain_exactly(nil, "Ada")
+    end
+
+    it "turns away what it cannot use" do
+      send_feedback(message: "  ")
+      expect(last_response.status).to eq(400)
+      expect(send_feedback(email: "not an email")["error"]["message"]).to eq("That email address does not look right")
+      send_feedback(message: "x" * 5001)
+      expect(last_response.status).to eq(400)
+      expect(PostgresEmberFeedback.count).to eq(0)
+    end
+
+    it "takes ten an hour from one address" do
+      10.times { PostgresEmberFeedback.create(message: "m", ip: "127.0.0.1") }
+      send_feedback
+      expect(last_response.status).to eq(429)
+    end
+  end
+
   describe "create" do
     it "returns the ember, the token and a claim url" do
       expect(PostgresEmberOperations).to receive(:create) { |**args|

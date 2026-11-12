@@ -66,6 +66,43 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - Ember
+  /postgres-ember/feedback:
+    post:
+      operationId: sendPostgresEmberFeedback
+      summary: Send feedback on Postgres Embers
+      description: Needs no authentication. Limited per source address.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                message:
+                  type: string
+              additionalProperties: false
+              required:
+                - message
+      responses:
+        '201':
+          description: Feedback received
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thanks:
+                    type: boolean
+                additionalProperties: false
+                required:
+                  - thanks
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Ember
   /postgres-ember/{postgres_ember_id}:
     parameters:
       - $ref: '#/components/parameters/postgres_ember_id'
