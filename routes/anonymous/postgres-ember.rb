@@ -30,6 +30,14 @@ class Clover
       anonymous_postgres_ember_feedback
     end
 
+    # How many databases there are, for a page to show that others use it.
+    # Nobody needs it to the second.
+    r.get "stats" do
+      no_audit_log
+      response.cache_control public: true, max_age: 30
+      PostgresEmber.anonymous_totals
+    end
+
     r.on :ubid_uuid do |id|
       ember = PostgresEmber[id]
       # An ember somebody has already claimed is not on this surface any

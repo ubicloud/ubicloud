@@ -32,6 +32,12 @@ class PostgresEmber < Sequel::Model
     where(creator_ip: ip.to_s, id: Ember.where(project_id: Config.ember_service_project_id).select(:id)).count
   end
 
+  # How many anonymous embers exist, and how many of them are running.
+  def self.anonymous_totals
+    embers = Ember.where(project_id: Config.ember_service_project_id, id: select(:id))
+    {databases: embers.count, running: embers.where(state: "running").count}
+  end
+
   def name = ember.name
   def location = ember.location
   def location_id = ember.location_id

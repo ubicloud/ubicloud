@@ -103,6 +103,31 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - Ember
+  /postgres-ember/stats:
+    get:
+      operationId: getPostgresEmberStats
+      summary: Count the anonymous Postgres Embers
+      description: Needs no authentication. How many anonymous databases exist, running or paused, and how many are running.
+      responses:
+        '200':
+          description: The counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  databases:
+                    type: integer
+                  running:
+                    type: integer
+                additionalProperties: false
+                required:
+                  - databases
+                  - running
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Ember
   /postgres-ember/{postgres_ember_id}:
     parameters:
       - $ref: '#/components/parameters/postgres_ember_id'

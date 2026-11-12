@@ -35,7 +35,7 @@ class Clover < Roda
         ::OidcProvider => [:[], :name_for_ubid, :identity_name_hash, :with_pk!],
         ::ParseableResource => [:client_for_project],
         ::PaymentMethod => [:fraud?],
-        ::PostgresEmber => [:[], :anonymous_count_for, :first, :where],
+        ::PostgresEmber => [:[], :anonymous_count_for, :anonymous_totals, :first, :where],
         ::PostgresEmberFeedback => [:create, :recent_count_for],
         ::PostgresLogDestination => [:url_prefix],
         ::PostgresResource => [:default_version, :ha_type_none, :generate_postgres_options, :maintenance_hour_options, :maintenance_window_days_mask],

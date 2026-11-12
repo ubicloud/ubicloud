@@ -70,6 +70,17 @@ RSpec.describe Clover, "anonymous ember" do
     end
   end
 
+  describe "stats" do
+    it "counts the anonymous databases, and the running ones among them" do
+      ember.ember.update(state: "running")
+      create_postgres_ember(project_id: service_project.id, name: "paused-one", state: "paused")
+      create_postgres_ember(name: "someone-elses")
+      get "/postgres-ember/stats"
+      expect(JSON.parse(last_response.body)).to eq({"databases" => 2, "running" => 1})
+      expect(last_response.headers["Cache-Control"]).to eq("public, max-age=30")
+    end
+  end
+
   describe "feedback" do
     def send_feedback(**body)
       post "/postgres-ember/feedback", {name: "Ada", email: "ada@example.com", message: "Lovely\n<b>fast</b>"}.merge(body).to_json
