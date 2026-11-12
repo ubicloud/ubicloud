@@ -27,6 +27,12 @@ paths:
                   type: string
                 database:
                   type: string
+                name:
+                  description: The name to reach it by, as <name>.<suffix>, the same one connecting to a new name gives. Without one, it is reached by its id.
+                  type: string
+                password:
+                  description: The superuser password. Generated when not given.
+                  type: string
               additionalProperties: false
       responses:
         '201':

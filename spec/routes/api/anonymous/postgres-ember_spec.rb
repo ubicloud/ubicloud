@@ -143,6 +143,24 @@ RSpec.describe Clover, "anonymous ember" do
       expect(body["claim_url"]).to include(body["token"])
     end
 
+    it "takes the name and password connecting would give" do
+      expect(PostgresEmberOperations).to receive(:create) { |**args|
+        expect(args).to include(host_label: "my-app", password: "chosen-secret")
+        ember
+      }
+      post "/postgres-ember", {name: "My-App", password: "chosen-secret"}.to_json
+      expect(last_response.status).to eq(201)
+    end
+
+    it "turns away a name that is taken, or that could not be one" do
+      expect(PostgresEmberOperations).to receive(:create).and_raise(Sequel::UniqueConstraintViolation.new("taken"))
+      post "/postgres-ember", {name: "taken"}.to_json
+      expect(last_response.status).to eq(409)
+      expect(JSON.parse(last_response.body)["error"]["message"]).to eq("That name is already taken. Pick another name.")
+      post "/postgres-ember", {name: "not_a_name"}.to_json
+      expect(last_response.status).to eq(400)
+    end
+
     it "offers no claim, and no deadline for one, where the deployment does not let anyone claim" do
       allow(Config).to receive(:postgres_ember_claims).and_return(false)
       expect(PostgresEmberOperations).to receive(:create) { |**args|

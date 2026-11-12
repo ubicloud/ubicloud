@@ -142,12 +142,27 @@ class Clover
     end
   end
 
+  # A name a database can be created under: a hostname label, and not one
+  # shaped like an ember id, which is what a lookup tries first.
+  def postgres_ember_check_name(name)
+    unless name.match?(Validation::ALLOWED_NAME_PATTERN)
+      fail CloverError.new(400, "InvalidRequest", "Names are lowercase letters, digits and hyphens, up to 63 of them")
+    end
+    if name.match?(/\A#{UBID::TYPE_EMBER}[0-9a-z]{24}\z/o)
+      fail CloverError.new(400, "InvalidRequest", "Names shaped like an ember id are reserved")
+    end
+  end
+
+  # Over HTTP a database can be given the name and password connecting would
+  # give it, so the two ways in make the same thing.
   def anonymous_postgres_ember_create
     no_audit_log
     # Same lookup the project surface uses, so the anonymous path cannot
     # reach a location an ordinary caller could not.
     location = Location.for_project(Config.ember_service_project_id)[name: "hetzner-fsn1"]
     ip = request.ip
+    name = typecast_params.nonempty_str("name")&.strip&.downcase
+    postgres_ember_check_name(name) if name
 
     postgres_ember_check_anonymous_limit(ip, "embers")
 
@@ -158,7 +173,10 @@ class Clover
         pg_version: typecast_params.nonempty_str("pg_version") || "18",
         database: typecast_params.nonempty_str("database") || "postgres",
         expires_at: postgres_ember_unclaimed_expiry,
+        host_label: name, password: typecast_params.nonempty_str("password"),
       )
+    rescue Sequel::UniqueConstraintViolation
+      fail CloverError.new(409, "AlreadyExists", "That name is already taken. Pick another name.")
     rescue EmberOperations::NoCapacity => e
       Clog.emit("anonymous ember create refused", {ip:, error: e.message})
       fail CloverError.new(503, "NoCapacity", "No capacity for an ember right now, please try again")
@@ -310,12 +328,7 @@ class Clover
     unless typecast_params.nonempty_str("user") == "postgres"
       fail CloverError.new(400, "InvalidRequest", "Connect as user postgres to create a database")
     end
-    unless label.match?(Validation::ALLOWED_NAME_PATTERN)
-      fail CloverError.new(400, "InvalidRequest", "Names are lowercase letters, digits and hyphens, up to 63 of them")
-    end
-    if label.match?(/\A#{UBID::TYPE_EMBER}[0-9a-z]{24}\z/o)
-      fail CloverError.new(400, "InvalidRequest", "Names shaped like an ember id are reserved")
-    end
+    postgres_ember_check_name(label)
     database = typecast_params.nonempty_str("database") || "postgres"
     unless database.match?(/\A[a-z_][a-z0-9_]{0,62}\z/)
       fail CloverError.new(400, "InvalidRequest", "Database names are lowercase letters, digits and underscores")
