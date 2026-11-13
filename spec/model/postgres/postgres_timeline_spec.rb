@@ -305,6 +305,14 @@ PGDATA=/dat/17/data
           backup_retention_days: ["must be between 1 and 35"],
         )
       end
+
+      it "lists periods longer than 24 hours only when asked, and always the current one" do
+        expect(postgres_timeline.backup_period_hours_options(long_periods: false)).to eq([6, 8, 12, 24])
+        expect(postgres_timeline.backup_period_hours_options(long_periods: true)).to eq([6, 8, 12, 24, 48, 72, 168])
+        postgres_timeline.this.update(backup_period_hours: 72)
+        postgres_timeline.refresh
+        expect(postgres_timeline.backup_period_hours_options(long_periods: false)).to eq([6, 8, 12, 24, 72])
+      end
     end
 
     describe "#need_backup?" do
