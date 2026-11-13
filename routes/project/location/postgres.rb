@@ -577,6 +577,8 @@ class Clover
         end
       end
 
+      backup_overlap_warning = -> { "Backups may run during the maintenance window. If maintenance occurs during this period, backup schedules may be delayed." if pg.backup_window_overlaps_maintenance_window? }
+
       r.post "set-maintenance-window" do
         authorize("Postgres:edit", pg)
         update_params = {maintenance_window_start_at: typecast_params.int("maintenance_window_start_at")}
@@ -597,7 +599,7 @@ class Clover
         if api?
           Serializers::Postgres.serialize(pg, {detailed: true})
         else
-          flash["notice"] = "Maintenance window is #{"un" unless pg.maintenance_window_start_at}set"
+          flash["notice"] = ["Maintenance window is #{"un" unless pg.maintenance_window_start_at}set", backup_overlap_warning.call].compact.join(". ")
           r.redirect pg, "/settings"
         end
       end
@@ -632,7 +634,12 @@ class Clover
           audit_log(pg, "set_backup_schedule")
         end
 
-        Serializers::Postgres.serialize(pg, {detailed: true})
+        if api?
+          Serializers::Postgres.serialize(pg, {detailed: true})
+        else
+          flash["notice"] = ["Backup schedule is updated", backup_overlap_warning.call].compact.join(". ")
+          r.redirect pg, "/settings"
+        end
       end
 
       r.post "cancel-storage-auto-scale" do
