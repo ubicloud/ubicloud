@@ -110,7 +110,7 @@ RSpec.describe Prog::RepairSystemdUnitDir do
     it "starts the repair under a deadline once the host is empty and HostNexus is idle" do
       vm_host.update(allocation_state: "draining")
       Semaphore.incr(host_strand.id, "checkup")
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run repair_systemd_unit_dir sudo bash -s", stdin: described_class::SCRIPT, log: true)
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run repair_systemd_unit_dir sudo bash -s", stdin: described_class::SCRIPT, log: :on_error_or_slow)
       expect { nx.wait_drained }.to hop("repair")
       expect(nx.deadline_at).not_to be_nil
     end

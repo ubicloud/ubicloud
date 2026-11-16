@@ -27,6 +27,8 @@ class Sshable < Sequel::Model
     IOError,
   ].freeze
 
+  SLOW_CMD_LOG_SECONDS = 5
+
   dataset_module do
     order :by_id, :id
     exclude :with_host_keys, host_keys: nil
@@ -103,7 +105,7 @@ class Sshable < Sequel::Model
     JSON.parse(cmd(cmd, **args))
   end
 
-  def cmd(cmd, stdin: nil, log: true, timeout: MAX_TIMEOUT, session: nil, observe: true, max_output: nil)
+  def cmd(cmd, stdin: nil, log: :on_error_or_slow, timeout: MAX_TIMEOUT, session: nil, observe: true, max_output: nil)
     start = clock_time
     stdout = StringIO.new
     stderr = StringIO.new
@@ -179,7 +181,7 @@ class Sshable < Sequel::Model
     end
     observe_ssh_command(outcome, finish - command_start) if observe
 
-    if log == true || (log == :on_error && !success)
+    if log == true || (log && !success) || (log == :on_error_or_slow && duration > SLOW_CMD_LOG_SECONDS)
       embed = {ubid:, timeout:, duration:,
                cmd:, exit_code:, exit_signal:}
 
@@ -211,7 +213,7 @@ class Sshable < Sequel::Model
     cmd("common/bin/daemonizer2 clean :unit_name", unit_name:)
   end
 
-  def d_run(unit_name, *shelljoin_run_command, stdin: nil, log: true)
+  def d_run(unit_name, *shelljoin_run_command, stdin: nil, log: :on_error_or_slow)
     cmd("common/bin/daemonizer2 run :unit_name :shelljoin_run_command", unit_name:, shelljoin_run_command:, stdin:, log:)
   end
 
