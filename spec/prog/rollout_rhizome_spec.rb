@@ -196,7 +196,7 @@ RSpec.describe Prog::RolloutRhizome do
         expect(unix_user).to eq "rhizome"
         sshable = Sshable.new
         expect(sshable).to receive(:_cmd).with("sudo apt update && sudo apt install -y fio")
-        expect(sshable).to receive(:_cmd).with("fio --version")
+        expect(sshable).to receive(:_cmd).with("fio --version", log: true)
         called += 1
         sshable
       end.twice

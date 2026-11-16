@@ -926,7 +926,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       # while systemd lines provide valuable insights into the lifecycle of
       # the runner script, including OOM issues.
       # We exclude the 'Started' line to avoid exposing the JIT token.
-      vm.sshable.cmd("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started")
+      vm.sshable.cmd("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started", log: true)
     end
 
     # We log the remaining limit DockerHub rate limit to analyze it
