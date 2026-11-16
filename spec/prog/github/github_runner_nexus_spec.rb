@@ -914,6 +914,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
     it "hops to wait_allocation_slot when customer concurrency limit frees up" do
       expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(true)
+      expect(Clog).not_to receive(:emit).with("runner admitted after waiting", anything)
       expect { nx.wait_concurrency_limit }.to hop("wait_allocation_slot")
       expect(nx.concurrency_limited).to be_nil
     end
@@ -926,6 +927,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(nx.concurrency_limited).to be(true)
     end
 
+    it "logs how long the runner waited when it is admitted after being held" do
+      nx.concurrency_limited = true
+      expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(true)
+      expect(nx).to receive(:seconds_in_label).and_return(42.34)
+      expect(Clog).to receive(:emit).with("runner admitted after waiting", {runner_admitted: {installation_ubid: installation.ubid, installation_name: installation.name, repository_name: "test-repo", label: "ubicloud-standard-4", admission: "quota_available", waited: 42.3}})
+      expect { nx.wait_concurrency_limit }.to hop("wait_allocation_slot")
+    end
+
     it "hops to apply_custom_label_quota when the label is a custom label" do
       GithubCustomLabel.create(installation_id: installation.id, name: "custom-label-1", alias_for: "ubicloud-standard-4", concurrent_runner_count_limit: 10, allocated_runner_count: 0)
       expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(true)
@@ -935,8 +944,10 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     context "when standard runner" do
-      it "waits if standard utilization is high" do
-        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+      it "waits if standard utilization is high and logs it only on the first check" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false).twice
+        expect(Clog).to receive(:emit).with("not allowed because of high utilization", {reached_concurrency_limit: hash_including(installation_ubid: installation.ubid, label: "ubicloud-standard-4", arch: "x64", family_utilization: {"premium" => 100.0, "standard" => 100.0})}).once
+        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("high_utilization") }.by(1)
         expect { nx.wait_concurrency_limit }.to nap.and change { admissions("high_utilization") }.by(1)
       end
 
@@ -949,17 +960,21 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(runner.spill_over_set?).to be(false)
       end
 
-      it "waits if reputation is limited" do
-        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+      it "waits if reputation is limited and logs it only on the first check" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false).twice
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
         project.update(reputation: "limited")
+        expect(Clog).to receive(:emit).with("not allowed because of limited reputation", {limited_reputation: hash_including(installation_ubid: installation.ubid, label: "ubicloud-standard-4")}).once
+        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("limited_reputation") }.by(1)
         expect { nx.wait_concurrency_limit }.to nap.and change { admissions("limited_reputation") }.by(1)
       end
 
-      it "waits if the project has a hard concurrency limit" do
-        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+      it "waits if the project has a hard concurrency limit and logs it only on the first check" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false).twice
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
         project.set_ff_hard_runner_concurrency_limit(true)
+        expect(Clog).to receive(:emit).with("not allowed because of hard concurrency limit", {hard_concurrency_limit: hash_including(repository_name: "test-repo")}).once
+        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("hard_concurrency_limit") }.by(1)
         expect { nx.wait_concurrency_limit }.to nap.and change { admissions("hard_concurrency_limit") }.by(1)
       end
 
@@ -1023,8 +1038,21 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         project.set_ff_spill_to_alien_runners(true)
         runner.update(created_at: now - 40)
 
+        expect(Clog).not_to receive(:emit).with("runner admitted after waiting", anything)
         expect { nx.wait_concurrency_limit }.to hop("allocate_vm").and change { admissions("spilled_over") }.by(1)
         expect(runner.spill_over_set?).to be(true)
+      end
+
+      it "logs how long a held runner waited when it spills over" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpuAws", 0).and_return(true)
+        project.set_ff_spill_to_alien_runners(true)
+        runner.update(created_at: now - 40)
+        nx.concurrency_limited = true
+
+        expect(Clog).to receive(:emit).with("runner admitted after waiting", {runner_admitted: hash_including(admission: "spilled_over")})
+        expect(Clog).to receive(:emit).with("spilled over runner", anything)
+        expect { nx.wait_concurrency_limit }.to hop("allocate_vm")
       end
 
       it "spills over 30 vCPU runners" do
@@ -1059,7 +1087,16 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       it "allocates if standard utilization is low" do
         expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
+        expect(Clog).not_to receive(:emit).with("runner admitted after waiting", anything)
         expect { nx.wait_concurrency_limit }.to hop("wait_allocation_slot").and change { admissions("low_utilization") }.by(1)
+      end
+
+      it "logs how long a held runner waited when standard utilization drops" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
+        nx.concurrency_limited = true
+        expect(Clog).to receive(:emit).with("runner admitted after waiting", {runner_admitted: hash_including(admission: "low_utilization")})
+        expect { nx.wait_concurrency_limit }.to hop("wait_allocation_slot")
       end
 
       it "waits if standard utilization is high in github-runners although other locations have capacity" do
