@@ -10,7 +10,7 @@ RSpec.describe Prog::Base do
     Strand.create(parent_id: parent.id, prog: "Test", label: "napper", lease: Time.now + 10)
 
     messages = []
-    expect(Clog).to receive(:emit).twice.and_wrap_original do |method, message, metadata = {}|
+    expect(Clog).to receive(:emit).once.and_wrap_original do |method, message, metadata = {}|
       messages << [message, metadata.dig(:strand_exited, :strand)]
       method.call(message, metadata)
     end
@@ -22,7 +22,7 @@ RSpec.describe Prog::Base do
 
     expect(Sshable).to receive(:repl?).and_return(true).at_least(:once)
     expect { parent.run! }.to raise_error(RuntimeError, "failure")
-    expect(messages).to eq [["exited", popper.ubid], ["child exit", ["popped", popper.ubid]]]
+    expect(messages).to eq [["child exit", ["popped", popper.ubid]]]
     expect(popper).not_to exist
     expect(failer.this.get(:exitval)).to be_nil
   end
@@ -260,7 +260,7 @@ RSpec.describe Prog::Base do
       hop = st.unsynchronized_run
       expect(hop).to be_a Prog::Base::Hop
       expect(hop.new_label).to eq "hop_exit"
-      expect(events).to eq ["deferred_transaction_direct_hopper outside transaction", "hopped"]
+      expect(events).to eq ["deferred_transaction_direct_hopper outside transaction"]
       expect(st.reload.label).to eq "hop_exit"
     end
 
@@ -268,7 +268,7 @@ RSpec.describe Prog::Base do
       parent = Strand.create(prog: "Test", label: "reaper")
       st = Strand.create(prog: "Test", label: "deferred_transaction_popper", parent_id: parent.id)
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
-      expect(events).to eq ["deferred_transaction_popper outside transaction", "exited"]
+      expect(events).to eq ["deferred_transaction_popper outside transaction"]
       expect(st.reload.exitval).to eq("msg" => "popped")
     end
 
@@ -295,7 +295,6 @@ RSpec.describe Prog::Base do
           "deferred_transaction_hopper outside transaction",
           :transaction_start,
           "deferred_transaction_hopper inside transaction",
-          "hopped",
         ]
         expect(child.reload.label).to eq "hop_exit"
       end
@@ -310,7 +309,7 @@ RSpec.describe Prog::Base do
     it "uses a transaction when exiting a strand without a parent" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_popper")
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
-      expect(events).to eq ["deferred_transaction_popper outside transaction", :transaction_start, "exited"]
+      expect(events).to eq ["deferred_transaction_popper outside transaction", :transaction_start]
     end
 
     it "runs start_transaction block inside transaction" do
@@ -322,7 +321,6 @@ RSpec.describe Prog::Base do
         "deferred_transaction_hopper outside transaction",
         :transaction_start,
         "deferred_transaction_hopper inside transaction",
-        "hopped",
       ]
       expect(st.reload.label).to eq "hop_exit"
     end
@@ -332,7 +330,7 @@ RSpec.describe Prog::Base do
       hop = st.unsynchronized_run
       expect(hop).to be_a Prog::Base::Hop
       expect(hop.new_label).to eq "hop_exit"
-      expect(events).to eq [:transaction_start, "hopped"]
+      expect(events).to eq [:transaction_start]
       expect(st.reload.label).to eq "hop_exit"
     end
 
@@ -352,7 +350,7 @@ RSpec.describe Prog::Base do
       hop = st.unsynchronized_run
       expect(hop).to be_a Prog::Base::Hop
       expect(hop.new_label).to eq "destroy"
-      expect(events).to eq [:transaction_start, "hopped"]
+      expect(events).to eq [:transaction_start]
     end
 
     it "runs before_destroy inside the transaction" do
@@ -362,7 +360,7 @@ RSpec.describe Prog::Base do
 
       Semaphore.incr(st.id, :destroy)
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
-      expect(events).to eq [:transaction_start, "before destroy called", "exited"]
+      expect(events).to eq [:transaction_start, "before destroy called"]
     end
 
     if defined?(Prog::Base::InvalidTransactionUse)
