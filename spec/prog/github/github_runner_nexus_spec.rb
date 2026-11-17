@@ -836,6 +836,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the wait label" do
+      expect(nx.transaction_around_run?).to be true
+      runner.strand.update(label: "wait")
+      expect(nx.transaction_around_run?).to be false
+    end
+  end
+
   describe "#start" do
     it "hops to wait_concurrency_limit if there is no capacity" do
       expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
