@@ -2461,6 +2461,45 @@ class CloverAdmin < Roda
       view("cogs")
     end
 
+    r.get "unallocated-vms" do
+      now = Time.now
+      vms = Vm
+        .where(vm_host_id: nil, location_id: Location.exclude(provider: %w[aws gcp]).select(:id))
+        .where(id: Semaphore.where(name: "waiting_for_capacity").select(:strand_id))
+        .where { created_at < Sequel::CURRENT_TIMESTAMP - Sequel.cast("1 minute", :interval) }
+        .order(:created_at, :id)
+        .limit(100)
+      runner_vm_ids = GithubRunner.exclude(vm_id: nil).select(:vm_id)
+
+      @runner_vms = vms.where(id: runner_vm_ids).eager(github_runner: :installation).all.map do |vm|
+        runner = vm.github_runner
+        installation = runner.installation
+        {
+          "Runner" => table_link(runner.ubid, "/model/GithubRunner/#{runner.ubid}"),
+          "VM" => table_link(vm.ubid, "/model/Vm/#{vm.ubid}"),
+          "Installation" => table_link(installation.name, "/model/GithubInstallation/#{installation.ubid}"),
+          "Label" => runner.label,
+          "Waited" => format_seconds((now - vm.created_at).to_i),
+          "Created At" => vm.created_at,
+        }
+      end
+
+      @other_vms = vms.exclude(id: runner_vm_ids).eager(:location, :project).all.map do |vm|
+        {
+          "VM" => table_link(vm.name, "/model/Vm/#{vm.ubid}"),
+          "Location" => vm.location.name,
+          "Arch" => vm.arch,
+          "Family" => vm.family,
+          "vCPUs" => vm.vcpus,
+          "Created At" => vm.created_at,
+          "Waited" => format_seconds((now - vm.created_at).to_i),
+          "Project" => table_link(vm.project.name, "/model/Project/#{vm.project.ubid}"),
+        }
+      end
+
+      view("unallocated_vms")
+    end
+
     r.get "vm-host-usage" do
       @locations = Location.where(id: VmHost.select(:location_id)).select_order_map([:name, :id]).map { |name, id| [name, UBID.to_ubid(id)] }
       @archs = %w[x64 arm64].freeze

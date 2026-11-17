@@ -1,0 +1,6 @@
+<% @page_title = "Unallocated VMs" %>
+
+<p>Metal VMs that have waited for capacity longer than one minute, oldest first. Each table shows at most 100 VMs.</p>
+
+<%== part("components/table", title: "Other VMs (#{@other_vms.size})", table_class: "unallocated-other-vm-table", data: @other_vms, use_admin_label: false) %>
+<%== part("components/table", title: "Runner VMs (#{@runner_vms.size})", table_class: "unallocated-runner-vm-table", data: @runner_vms, use_admin_label: false) %>
