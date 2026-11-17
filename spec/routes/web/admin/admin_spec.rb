@@ -3700,6 +3700,71 @@ RSpec.describe CloverAdmin do
     ]
   end
 
+  it "shows metal VMs that waited for capacity longer than one minute, oldest first" do
+    rows = ->(table) { page.all(".#{table} tbody tr").map { it.all("td").map(&:text) } }
+    seconds = ->(text) { text.split(":").map(&:to_i).inject { |total, part| total * 60 + part } }
+
+    click_link "Unallocated VMs"
+    expect(page.title).to eq "Ubicloud Admin - Unallocated VMs"
+    expect(page).to have_content "No data available for Runner VMs (0) table"
+    expect(page).to have_content "No data available for Other VMs (0) table"
+
+    now = Time.now.floor
+    project = Project.create(name: "customer")
+    installation = GithubInstallation.create(installation_id: 1, name: "test-installation", type: "Organization", project_id: project.id)
+    waiting_vm = lambda do |**args|
+      vm = create_vm(project_id: project.id, **args)
+      Strand.create_with_id(vm, prog: "Vm::Metal::Nexus", label: "start")
+      Vm.incr_waiting_for_capacity(vm.id)
+      vm
+    end
+    runner_vm = lambda do |**args|
+      vm = waiting_vm.call(location_id: Location::GITHUB_RUNNERS_ID, **args)
+      runner = GithubRunner.create(installation_id: installation.id, repository_name: "ubicloud/test", label: "ubicloud-standard-#{vm.vcpus}", vm_id: vm.id, location_id: vm.location_id)
+      vm.update(name: runner.ubid)
+      runner
+    end
+    new_runner = runner_vm.call(created_at: now - 2 * 60)
+    old_runner = runner_vm.call(created_at: now - 3 * 60 * 60, vcpus: 8)
+    waiting_vm.call(name: "new-vm", location_id: Location::HETZNER_HEL1_ID, created_at: now - 5 * 60)
+    old_vm = waiting_vm.call(name: "old-vm", created_at: now - 2 * 60 * 60)
+    waiting_vm.call(name: "recent-vm", created_at: now - 30)
+    waiting_vm.call(name: "allocated-vm", created_at: now - 60 * 60, vm_host_id: create_vm_host.id)
+    create_vm(project_id: project.id, name: "not-waiting-vm", created_at: now - 60 * 60)
+    GithubRunner.create(installation_id: installation.id, repository_name: "ubicloud/test", label: "ubicloud-standard-2")
+    %w[aws gcp].each do |provider|
+      location = Location.create(name: "#{provider}-location", display_name: provider, ui_name: provider, visible: true, provider:)
+      waiting_vm.call(name: "#{provider}-vm", location_id: location.id, created_at: now - 60 * 60)
+    end
+
+    page.refresh
+    expect(page.all(".unallocated-runner-vm-table thead th").map(&:text)).to eq ["Runner", "VM", "Installation", "Label", "Waited", "Created At"]
+    runner_rows = rows.call("unallocated-runner-vm-table")
+    expect(runner_rows.map { seconds.call(it.delete_at(4)) }).to match [be_within(5).of(3 * 60 * 60), be_within(5).of(2 * 60)]
+    expect(runner_rows).to eq [
+      [old_runner.ubid, old_runner.vm.ubid, "test-installation", "ubicloud-standard-8", (now - 3 * 60 * 60).strftime("%F %T")],
+      [new_runner.ubid, new_runner.vm.ubid, "test-installation", "ubicloud-standard-2", (now - 2 * 60).strftime("%F %T")],
+    ]
+    expect(page.all(".unallocated-other-vm-table thead th").map(&:text)).to eq ["VM", "Location", "Arch", "Family", "vCPUs", "Created At", "Waited", "Project"]
+    other_rows = rows.call("unallocated-other-vm-table")
+    expect(other_rows.map { seconds.call(it.delete_at(6)) }).to match [be_within(5).of(2 * 60 * 60), be_within(5).of(5 * 60)]
+    expect(other_rows).to eq [
+      ["old-vm", "hetzner-fsn1", "x64", "standard", "2", (now - 2 * 60 * 60).strftime("%F %T"), "customer"],
+      ["new-vm", "hetzner-hel1", "x64", "standard", "2", (now - 5 * 60).strftime("%F %T"), "customer"],
+    ]
+
+    click_link "old-vm"
+    expect(page.title).to eq "Ubicloud Admin - Vm #{old_vm.ubid}"
+
+    visit "/unallocated-vms"
+    click_link old_runner.vm.ubid
+    expect(page.title).to eq "Ubicloud Admin - Vm #{old_runner.vm.ubid}"
+
+    visit "/unallocated-vms"
+    click_link "test-installation", match: :first
+    expect(page.title).to eq "Ubicloud Admin - GithubInstallation #{installation.ubid}"
+  end
+
   it "shows unavailable VMs" do
     project = Project.create(name: "test")
     vm = create_vm(project_id: project.id, name: "active-vm")
