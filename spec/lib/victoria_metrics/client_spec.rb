@@ -499,6 +499,9 @@ RSpec.describe VictoriaMetrics::Client do
       # Less than 1 hour
       end_time = start_time + 1800 # 30 minutes
       expect(client.send(:step_seconds, start_time, end_time)).to eq(15)
+
+      # Empty range
+      expect(client.send(:step_seconds, start_time, start_time)).to eq(15)
     end
   end
 end
