@@ -159,16 +159,29 @@ end
     throw :prog_return, block
   end
 
+  def start_transaction_if_needed(&block)
+    if transaction_around_run?
+      yield
+    else
+      start_transaction(&block)
+    end
+  end
+
   def before_run
     if defined?(destroy_set?)
       if !destroying_set?
         raise Strand::InternalError, "BUG: destroying semaphore not set on destroy label" if @strand.label == "destroy"
         if destroy_set?
-          send(:before_destroy) if respond_to?(:before_destroy)
-          if defined?(hop_destroy)
-            hop_destroy
-          else
-            pop "exiting early due to destroy semaphore"
+          # before_destroy can write to the database, for example to finalize
+          # billing records. Those writes must commit together with the flow
+          # control, also when the label runs outside a transaction.
+          start_transaction_if_needed do
+            send(:before_destroy) if respond_to?(:before_destroy)
+            if defined?(hop_destroy)
+              hop_destroy
+            else
+              pop "exiting early due to destroy semaphore"
+            end
           end
         end
       elsif destroy_set? && @strand.stack.count > 1
