@@ -109,7 +109,7 @@ class VictoriaMetrics::Client
   end
 
   def step_seconds(start_time, end_time)
-    num_hours = ((end_time - start_time) / 3600.0).ceil
+    num_hours = [((end_time - start_time) / 3600.0).ceil, 1].max
     # Minimum step is 15 seconds, and we double it for every couple of hours to
     # keep the number of datapoints returned capped at around 480.
     factor = (num_hours / 2.0).ceil
