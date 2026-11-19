@@ -8,9 +8,9 @@ require "logger"
 require "timeout"
 
 class PostgresUpgrade
-  def initialize(version, logger)
+  def initialize(version, prev_version, logger)
     @version = Integer(version)
-    @prev_version = @version - 1
+    @prev_version = Integer(prev_version)
     @logger = logger
   end
 
@@ -29,9 +29,11 @@ class PostgresUpgrade
     r "sudo systemctl stop wal-g", expect: [0, 1, 4, 5]
   end
 
-  def promote(version)
+  # bin/promote also uses this, for failovers outside of an upgrade, so it
+  # does not depend on the versions of an upgrade.
+  def self.promote(logger)
     if r("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").strip == "f"
-      @logger.info("Server is already promoted (not in recovery mode)")
+      logger.info("Server is already promoted (not in recovery mode)")
       return
     end
 
@@ -93,7 +95,7 @@ class PostgresUpgrade
   def run_post_upgrade_extension_update
     databases = r("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").split("\n").map(&:strip)
 
-    scripts = EXTENSION_UPGRADE_SCRIPTS[@version]
+    scripts = EXTENSION_UPGRADE_SCRIPTS.values_at(*(@prev_version + 1..@version)).compact.reduce({}, :merge)
     scripts.each do |extension, script|
       @logger.info("Running post upgrade extension update for #{extension}")
       databases.each do |database|
@@ -116,7 +118,7 @@ class PostgresUpgrade
     @logger.info("Waiting for postgres to start")
     wait_for_postgres_to_start
     @logger.info("Promoting previous version")
-    promote @prev_version
+    PostgresUpgrade.promote(@logger)
     @logger.info("Initializing new version")
     initialize_new_version
     @logger.info("Applying user config to new cluster")

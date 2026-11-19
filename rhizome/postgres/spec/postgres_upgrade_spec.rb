@@ -4,7 +4,7 @@ require_relative "../lib/postgres_upgrade"
 
 RSpec.describe PostgresUpgrade do
   let(:logger) { instance_double(Logger, info: nil, warn: nil) }
-  let(:postgres_upgrade) { described_class.new("17", logger) }
+  let(:postgres_upgrade) { described_class.new("17", "16", logger) }
 
   before do
     # Mock the util methods from common/lib/util
@@ -16,16 +16,16 @@ RSpec.describe PostgresUpgrade do
   end
 
   describe "#initialize" do
-    it "sets version and prev_version correctly" do
-      upgrade = described_class.new("17", logger)
+    it "converts the target and source versions to integers" do
+      upgrade = described_class.new("17", "16", logger)
       expect(upgrade.instance_variable_get(:@version)).to eq(17)
       expect(upgrade.instance_variable_get(:@prev_version)).to eq(16)
     end
 
-    it "converts string version to integer" do
-      upgrade = described_class.new("16", logger)
-      expect(upgrade.instance_variable_get(:@version)).to eq(16)
-      expect(upgrade.instance_variable_get(:@prev_version)).to eq(15)
+    it "accepts a source more than one major version older" do
+      upgrade = described_class.new("18", "16", logger)
+      expect(upgrade.instance_variable_get(:@version)).to eq(18)
+      expect(upgrade.instance_variable_get(:@prev_version)).to eq(16)
     end
   end
 
@@ -51,24 +51,24 @@ RSpec.describe PostgresUpgrade do
     end
   end
 
-  describe "#promote" do
+  describe ".promote" do
     it "promotes server using pg_promote" do
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("t\n")
-      postgres_upgrade.promote(16)
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("t\n")
+      described_class.promote(logger)
     end
 
     it "fails when pg_promote returns false" do
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("f\n")
-      expect { postgres_upgrade.promote(16) }.to raise_error(RuntimeError, /pg_promote returned "f"/)
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("f\n")
+      expect { described_class.promote(logger) }.to raise_error(RuntimeError, /pg_promote returned "f"/)
     end
 
     it "skips promotion if server is already promoted" do
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("f\n")
-      expect(postgres_upgrade).not_to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"")
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("f\n")
+      expect(described_class).not_to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"")
       expect(logger).to receive(:info).with("Server is already promoted (not in recovery mode)")
-      postgres_upgrade.promote(16)
+      described_class.promote(logger)
     end
   end
 
@@ -197,6 +197,20 @@ RSpec.describe PostgresUpgrade do
 
       postgres_upgrade.run_post_upgrade_extension_update
     end
+
+    it "runs each script once across all skipped versions" do
+      stub_const("EXTENSION_UPGRADE_SCRIPTS", {
+        17 => {"postgis" => "SELECT postgis_extensions_upgrade();", "ext17" => "SELECT 17;"},
+        19 => {"postgis" => "SELECT postgis_extensions_upgrade();"},
+      })
+      upgrade = described_class.new("19", "16", logger)
+      expect(upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").and_return("postgres\n")
+      expect(upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("1")
+      expect(upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", stdin: "SELECT postgis_extensions_upgrade();").once
+      expect(upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'ext17'").and_return("")
+
+      upgrade.run_post_upgrade_extension_update
+    end
   end
 
   describe "#run_pg_upgrade_cmd" do
@@ -219,6 +233,16 @@ RSpec.describe PostgresUpgrade do
         "--check"]
       expect(postgres_upgrade.pg_upgrade_cmdline("--check")).to eq(expected_cmd)
     end
+
+    it "uses the binaries and data of the given previous version" do
+      expected_cmd = ["sudo", "-u", "postgres", "/usr/lib/postgresql/18/bin/pg_upgrade",
+        "--old-bindir", "/usr/lib/postgresql/16/bin",
+        "--old-datadir", "/etc/postgresql/16/main/",
+        "--new-bindir", "/usr/lib/postgresql/18/bin",
+        "--new-datadir", "/etc/postgresql/18/main/",
+        "--link"]
+      expect(described_class.new("18", "16", logger).pg_upgrade_cmdline("--link")).to eq(expected_cmd)
+    end
   end
 
   describe "#upgrade" do
@@ -228,7 +252,7 @@ RSpec.describe PostgresUpgrade do
       expect(postgres_upgrade).to receive(:remove_walg_credentials).ordered
       expect(postgres_upgrade).to receive(:disable_archiving).with(16, reload: true).ordered
       expect(postgres_upgrade).to receive(:wait_for_postgres_to_start).ordered
-      expect(postgres_upgrade).to receive(:promote).with(16).ordered
+      expect(described_class).to receive(:promote).with(logger).ordered
       expect(postgres_upgrade).to receive(:initialize_new_version).ordered
       expect(postgres_upgrade).to receive(:apply_user_config).with(user_config).ordered
       expect(postgres_upgrade).to receive(:run_check).ordered
