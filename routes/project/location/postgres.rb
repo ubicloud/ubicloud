@@ -1028,14 +1028,23 @@ class Clover
           handle_validation_failure("postgres/show") { @page = "upgrade" }
 
           retrying = pg.upgrade_retryable?
-          Validation.validate_postgres_upgrade(pg) unless retrying
+          if retrying
+            requested_version = typecast_params.nonempty_str("target_version")
+            if requested_version && requested_version != pg.target_version
+              fail Validation::ValidationFailed.new({target_version: "The failed upgrade can only be retried at version #{pg.target_version}"})
+            end
+          else
+            target_version = typecast_params.nonempty_str("target_version") || pg.default_upgrade_target_version
+            Validation.validate_postgres_upgrade(pg, target_version)
+            validate_postgres_config(target_version, pg.user_config, pg.pgbouncer_user_config, memory_gib: Option::POSTGRES_SIZE_OPTIONS[pg.target_vm_size].memory_gib)
+          end
 
           read_replica_count = DB.transaction do
             if retrying
               pg.retry_upgrade
               count = pg.read_replicas_dataset.count
             else
-              pg.update(target_version: pg.version.to_i + 1)
+              pg.update(target_version:)
               count = pg.read_replicas_dataset.update(target_version: pg.target_version)
             end
             audit_log(pg, "upgrade")

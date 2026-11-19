@@ -2350,6 +2350,21 @@ paths:
       operationId: upgradePostgresDatabase
       summary: Start or retry a PostgreSQL major version upgrade
       description: Retries eligible failed upgrades at the existing target version and reruns their preflight checks.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_version:
+                  description: Major version to upgrade to. Defaults to the version that new databases get, or to the next major version if the database is already at that version. A retry must use the existing target version.
+                  type: string
+                  enum:
+                    - '17'
+                    - '18'
+                    - '19'
+              additionalProperties: false
       responses:
         '200':
           $ref: '#/components/responses/PostgresDatabaseUpgradeStatus'
