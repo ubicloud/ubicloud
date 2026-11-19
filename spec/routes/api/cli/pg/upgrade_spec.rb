@@ -20,6 +20,18 @@ RSpec.describe Clover, "cli pg upgrade" do
     expect(@pg.target_version).to eq "17"
   end
 
+  it "schedules upgrade from version 16 directly to 18" do
+    expect(cli(%W[pg #{@ref} upgrade -v 18])).to eq "Scheduled major version upgrade of PostgreSQL database with id #{@pg.ubid} to version 18.\n"
+    expect(@pg.reload.target_version).to eq "18"
+  end
+
+  it "fails to upgrade to a version that is not later than the current one" do
+    @pg.representative_server.update(version: "18")
+    @pg.update(target_version: "18")
+
+    expect(cli(%W[pg #{@ref} upgrade -v 17], status: 400)).to eq "! Unexpected response status: 400\nDetails: Validation failed for following fields: target_version\n  target_version: Cannot upgrade to version 17. Available versions: 19\n"
+  end
+
   it "fails to upgrade when database cannot be upgraded" do
     @pg.representative_server.update(version: PostgresResource::LATEST_VERSION)
     @pg.update(target_version: PostgresResource::LATEST_VERSION)
