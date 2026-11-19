@@ -712,10 +712,11 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.upgrade_standby }.to hop("update_metadata")
     end
 
-    it "hops to upgrade_failed when upgrade fails" do
+    it "records the failure time and hops to upgrade_failed when upgrade fails" do
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
       expect { nx.upgrade_standby }.to hop("upgrade_failed")
       expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [], "upgrade_retryable" => false)
+      expect(Time.parse(nx.strand.stack[0]["upgrade_failed_at"])).to be_within(5).of(Time.now)
     end
 
     it "starts upgrade when not started" do
@@ -891,11 +892,11 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
 
     it "consumes a retry request and clears the previous failure and deadline" do
       primary.strand.update(label: "wait")
-      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true, "upgrade_error" => "old failure", "upgrade_error_details" => [{"Setting" => "old"}], "deadline_target" => "wait_for_maintenance_window", "deadline_at" => Time.now.iso8601, "deadline_notified" => true}])
+      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true, "upgrade_error" => "old failure", "upgrade_error_details" => [{"Setting" => "old"}], "upgrade_failed_at" => "2026-12-01 10:00:00.000000 +0000", "deadline_target" => "wait_for_maintenance_window", "deadline_at" => Time.now.iso8601, "deadline_notified" => true}])
       Semaphore.incr(strand.id, :retry_upgrade)
 
       expect { nx.upgrade_failed }.to hop("start")
-      expect(strand.stack.first).not_to include("upgrade_error", "upgrade_error_details", "upgrade_retryable", "deadline_at", "deadline_notified")
+      expect(strand.stack.first).not_to include("upgrade_error", "upgrade_error_details", "upgrade_retryable", "upgrade_failed_at", "deadline_at", "deadline_notified")
       expect(strand.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
       expect(primary.fence_set?(cached: false)).to be false
     end
