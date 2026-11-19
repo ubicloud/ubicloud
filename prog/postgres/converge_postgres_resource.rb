@@ -111,7 +111,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     when "Failed"
       fail_upgrade("Database upgrade failed. We have reverted the database to the previous version, and it is now available again.")
     when "NotStarted"
-      upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, stdin: JSON.generate(upgrade_candidate.configure_hash))
+      upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, postgres_resource.version, stdin: JSON.generate(upgrade_candidate.configure_hash))
     end
 
     nap 5
