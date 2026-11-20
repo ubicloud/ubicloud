@@ -69,11 +69,9 @@ RSpec.describe EmberVm do
     end
   end
 
-  describe "#write_unit" do
+  describe "#unit_text" do
     it "gives the VMM the one capability it needs, and no more" do
-      written = nil
-      expect(vm).to receive(:safe_write_to_file).with("/etc/systemd/system/emslot0000.service", anything) { |_path, content| written = content }
-      vm.write_unit("An ember", "--restore x")
+      written = vm.unit_text("An ember", "--restore x")
       expect(written).to include("AmbientCapabilities=CAP_NET_ADMIN")
       expect(written).to include("CapabilityBoundingSet=CAP_NET_ADMIN")
       expect(written).to include("User=emslot0000")
@@ -83,21 +81,18 @@ RSpec.describe EmberVm do
     end
 
     it "holds an ember to its CPU limit" do
-      written = nil
-      expect(vm).to receive(:safe_write_to_file) { |_path, content| written = content }
-      vm.write_unit("An ember", "--restore x", cpu_quota: "CPUQuota=50%")
+      written = vm.unit_text("An ember", "--restore x", cpu_quota: "CPUQuota=50%")
       expect(written).to include("Slice=ember.slice\nCPUQuota=50%\n")
     end
   end
 
   describe "#start" do
-    it "writes the unit and waits for the VM to be running" do
+    it "starts the VM as a transient unit and waits for it to be running" do
       expect(vm).to receive(:clean_paths)
-      expect(vm).to receive(:write_unit).with("Ember emslot0000",
+      expect(vm).to receive(:unit_text).with("Ember emslot0000",
         "--api-socket path=#{vm.api_sock} --restore source_url=file://#{vm.restore_dir},memory_restore_mode=ondemand,resume=true",
-        cpu_quota: "CPUQuota=50%")
-      expect(vm).to receive(:r).with("systemctl", "daemon-reload")
-      expect(vm).to receive(:r).with("systemctl", "start", "emslot0000.service")
+        cpu_quota: "CPUQuota=50%").and_return("unit")
+      expect(TransientUnit).to receive(:start).with("emslot0000.service", "unit")
       expect(vm).to receive(:wait_api)
       expect(vm).to receive(:wait_state).with("Running")
       vm.start(cpu_percent_limit: 50)
@@ -106,10 +101,10 @@ RSpec.describe EmberVm do
 
   describe "#boot" do
     it "cold boots from the root image with no data disk" do
-      allow(vm).to receive_messages(clean_paths: nil, r: nil, wait_api: nil, wait_state: nil)
+      allow(vm).to receive_messages(clean_paths: nil, wait_api: nil, wait_state: nil)
       allow(FileUtils).to receive(:rm_f)
       written = nil
-      expect(vm).to receive(:safe_write_to_file) { |_path, content| written = content }
+      expect(TransientUnit).to receive(:start).with("emslot0000.service", anything) { |_name, content| written = content }
       vm.boot(root_image: "/images/root.raw", memory_mib: 384, vcpus: 1)
       expect(written).to include("/images/root.raw")
       expect(written).to include("size=384M")
@@ -234,11 +229,10 @@ RSpec.describe EmberVm do
       allow(vm).to receive(:r)
     end
 
-    it "asks the VMM to exit, waits for it, and removes the unit" do
+    it "asks the VMM to exit, waits for it, and stops the unit" do
       expect(vm).to receive(:api_put).with("/api/v1/vmm.shutdown")
       expect(vm).to receive(:running?).and_return(false)
       expect(vm).to receive(:r).with("systemctl", "stop", "emslot0000.service")
-      expect(FileUtils).to receive(:rm_f).with("/etc/systemd/system/emslot0000.service")
       vm.shutdown
     end
 

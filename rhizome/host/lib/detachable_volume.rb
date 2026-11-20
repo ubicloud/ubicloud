@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "storage_volume"
+require_relative "transient_unit"
 require "socket"
 
 # A ubiblk volume that isn't tied to a VM. It is laid out and run like a VM
@@ -45,12 +46,19 @@ class DetachableVolume < StorageVolume
 
   # The volume may be started for a different VM than it was last used by, so
   # hand it and its service to that VM's user first.
+  def vhost_backend_create_service_file
+  end
+
   def vhost_backend_start(key_wrapping_secrets)
     stop_service_if_loaded(vhost_user_block_service)
     FileUtils.chown_R(@vm_name, @vm_name, storage_dir)
-    vhost_backend_create_service_file
-    r "systemctl", "daemon-reload"
-    super
+    rm_if_exists(vhost_sock)
+    rm_if_exists(sp.rpc_socket_path)
+
+    with_kek_pipe(sp.kek_pipe, owner: @vm_name) do |kek_pipe|
+      TransientUnit.start(vhost_user_block_service, vhost_backend_service_text)
+      write_kek_to_pipe(kek_pipe, vhost_backend_kek(key_wrapping_secrets))
+    end
   end
 
   # A volume restarted on the same host is started without its remote source

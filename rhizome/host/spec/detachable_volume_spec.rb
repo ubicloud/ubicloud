@@ -30,12 +30,15 @@ RSpec.describe DetachableVolume do
   end
 
   it "runs its backend as its owner, without network access when it has nothing to fetch" do
-    expect(File).to receive(:write).with("/etc/systemd/system/#{service}", satisfy { |content|
-      content.include?("Description=Vhost Block Backend Service for detachable volume #{id}") &&
-        content.include?("User=user0") &&
-        content.include?("ReadWritePaths=#{dir}") &&
-        content.include?("PrivateNetwork=yes")
-    })
+    content = volume.vhost_backend_service_text
+    expect(content).to include("Description=Vhost Block Backend Service for detachable volume #{id}")
+    expect(content).to include("User=user0")
+    expect(content).to include("ReadWritePaths=#{dir}")
+    expect(content).to include("PrivateNetwork=yes")
+  end
+
+  it "writes no unit file, since its backend starts as a transient unit" do
+    expect(File).not_to receive(:write)
     volume.vhost_backend_create_service_file
   end
 
@@ -64,15 +67,14 @@ RSpec.describe DetachableVolume do
     end
   end
 
-  it "hands itself and its service to its current owner when started" do
+  it "hands itself and its service to its current owner when started, without reloading systemd" do
     expect(volume).to receive(:_run_command).with("systemctl", "stop", service).ordered
     expect(FileUtils).to receive(:chown_R).with("user0", "user0", dir).ordered
-    expect(volume).to receive(:vhost_backend_create_service_file).ordered
-    expect(volume).to receive(:_run_command).with("systemctl", "daemon-reload").ordered
-    expect(volume).to receive(:_run_command).with("systemctl", "stop", service).ordered
+    expect(volume).to receive(:vhost_backend_service_text).and_return("unit")
     expect(volume).to receive(:with_kek_pipe).with("#{dir}/kek.pipe", owner: "user0").and_yield("pipe")
-    expect(volume).to receive(:_run_command).with("systemctl", "start", service)
+    expect(TransientUnit).to receive(:start).with(service, "unit")
     expect(volume).to receive(:write_kek_to_pipe).with("pipe", "a2V5")
+    expect(volume).not_to receive(:_run_command).with("systemctl", "daemon-reload")
     volume.vhost_backend_start(kek)
   end
 
@@ -160,8 +162,7 @@ RSpec.describe DetachableVolume do
 
     it "lets its backend reach the network while its config reads from a remote source" do
       lay_out_configs(remote)
-      expect(File).to receive(:write).with("/etc/systemd/system/#{service}", /PrivateNetwork=no/)
-      volume.vhost_backend_create_service_file
+      expect(volume.vhost_backend_service_text).to include("PrivateNetwork=no")
     end
 
     it "is caught up once everything has been fetched from another host" do

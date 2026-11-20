@@ -173,6 +173,10 @@ class StorageVolume
   end
 
   def vhost_backend_create_service_file
+    File.write("/etc/systemd/system/#{vhost_user_block_service}", vhost_backend_service_text)
+  end
+
+  def vhost_backend_service_text
     # v2 config embeds the kek pipe path in the TOML, so no --kek CLI arg needed
     kek_arg = if !use_config_v2?
       "--kek #{sp.kek_pipe}"
@@ -192,8 +196,7 @@ class StorageVolume
     # Overall exposure level for #{vhost_user_block_service}: 0.5 SAFE
     allowed_cpus_line = @allowed_cpus ? "AllowedCPUs=#{@allowed_cpus.join(" ")}\n" : ""
 
-    service_file_path = "/etc/systemd/system/#{vhost_user_block_service}"
-    File.write(service_file_path, <<~SERVICE)
+    <<~SERVICE
         [Unit]
         Description=#{service_description}
         After=network.target

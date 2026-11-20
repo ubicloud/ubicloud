@@ -2,6 +2,7 @@
 
 require_relative "../../common/lib/util"
 require_relative "ember_config"
+require_relative "transient_unit"
 require "fileutils"
 require "json"
 require "socket"
@@ -50,11 +51,9 @@ class EmberVm
 
   def start(cpu_percent_limit:)
     clean_paths
-    write_unit("Ember #{@slot.name}",
+    TransientUnit.start(unit, unit_text("Ember #{@slot.name}",
       "--api-socket path=#{api_sock} --restore source_url=file://#{restore_dir},memory_restore_mode=ondemand,resume=true",
-      cpu_quota: "CPUQuota=#{cpu_percent_limit}%")
-    r("systemctl", "daemon-reload")
-    r("systemctl", "start", unit)
+      cpu_quota: "CPUQuota=#{cpu_percent_limit}%"))
     wait_api
     wait_state("Running")
   end
@@ -62,7 +61,7 @@ class EmberVm
   def boot(root_image:, memory_mib:, vcpus:)
     clean_paths
     FileUtils.rm_f(serial_log)
-    write_unit("Ember template build #{@slot.name}", [
+    TransientUnit.start(unit, unit_text("Ember template build #{@slot.name}", [
       "--api-socket path=#{api_sock}",
       "--kernel /opt/fw/CLOUDHV-202311.fd",
       "--disk path=#{root_image},readonly=on,id=root",
@@ -72,14 +71,12 @@ class EmberVm
       "--net mac=#{EmberConfig::GUEST_MAC},tap=cltap,ip=,mask=,num_queues=#{(vcpus * 2) + 1}",
       "--balloon size=0,free_page_reporting=on",
       "--rng src=/dev/urandom",
-    ].join(" "))
-    r("systemctl", "daemon-reload")
-    r("systemctl", "start", unit)
+    ].join(" ")))
     wait_api(timeout: 120)
   end
 
-  def write_unit(description, args, cpu_quota: nil)
-    safe_write_to_file("/etc/systemd/system/#{unit}", <<~UNIT)
+  def unit_text(description, args, cpu_quota: nil)
+    <<~UNIT
       [Unit]
       Description=#{description}
       After=network.target
@@ -96,9 +93,6 @@ class EmberVm
       ExecStart=#{ch_bin} -v #{args}
       Restart=no
       KillMode=process
-
-      [Install]
-      WantedBy=multi-user.target
     UNIT
   end
 
@@ -162,8 +156,6 @@ class EmberVm
     r("systemctl", "stop", unit)
   rescue CommandFail
     nil
-  ensure
-    FileUtils.rm_f("/etc/systemd/system/#{unit}")
   end
 
   def running?
