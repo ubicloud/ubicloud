@@ -43,7 +43,7 @@ class Prog::Ember::Pool < Prog::Base
   end
 
   label def refill
-    hosts.each { reconcile_blanks(it) }
+    hosts.each { reconcile_host(it) }
     retire_aged_blanks
 
     nap POLL_SECONDS unless ember_pool.enabled
@@ -108,15 +108,34 @@ class Prog::Ember::Pool < Prog::Base
   # host is asked what its slots hold and the rows it does not know are
   # destroyed. Only rows more than a minute old are judged, so a blank being
   # made right now is not taken for a lost one.
-  def reconcile_blanks(host)
-    held = host.ember.cmd_json("sudo host/bin/ember list").fetch("slots").filter_map { it["volume_id"] }
+  # The pool already asks each host what it holds, so it also squares the two
+  # lists, both ways round. A blank the control plane has that the host lost
+  # is destroyed here; an ember or blank the host runs that the control plane
+  # has no row for was left by a call that failed after the host had done its
+  # part, and is destroyed there. Rows are written before a host is asked, so
+  # a host holding something unknown is never a create still in flight.
+  def reconcile_host(host)
+    slots = host.ember.cmd_json("sudo host/bin/ember list").fetch("slots")
+    held = slots.filter_map { it["volume_id"] }
     host.ember.blank_volumes_dataset
       .where(Sequel[:created_at] < Time.now - REAP_MARGIN_SECONDS)
       .exclude(id: held.map { UBID.to_uuid(it) })
       .all
       .each(&:incr_destroy)
+
+    slots.each do |slot|
+      known = case slot["kind"]
+      when "ember" then Ember[UBID.to_uuid(slot["id"].to_s)]
+      when "blank" then DetachableVolume[UBID.to_uuid(slot["volume_id"].to_s)]
+      else next
+      end
+      next if known
+
+      host.ember.cmd_json("sudo host/bin/ember destroy :id", id: slot["id"], stdin: {"generation" => nil, "delete_volume" => true})
+      Clog.emit("orphan on ember host destroyed", {orphan: {host: host.ubid, slot: slot["slot"], id: slot["id"]}})
+    end
   rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
-    Clog.emit("reconciling blanks failed", {host: host.ubid, error: e.message})
+    Clog.emit("reconciling host failed", {host: host.ubid, error: e.message})
   end
 
   # A blank restored from a template that has since been retired is worse than

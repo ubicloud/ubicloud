@@ -91,7 +91,7 @@ class EmberManager
     started = monotonic
     index = locked do
       check_generation(ember_id, generation)
-      claim_free_slot(ember_id)
+      claim_free_slot(ember_id, volume_id: volume_id, prep: prep)
     end
     fail SlotExhausted, "no free slot" unless index
 
@@ -140,7 +140,7 @@ class EmberManager
     index = locked do
       check_generation(ember_id, generation)
       found = @slots.keys.find { |i| @slots[i][:kind] == "blank" && @slots[i][:template_id] == template_id }
-      @slots[found] = @slots[found].merge(kind: "claiming", ember_id: ember_id) if found
+      @slots[found] = @slots[found].merge(kind: "claiming", ember_id: ember_id, pid: Process.pid) if found
       found
     end
     fail SlotExhausted, "no blank available" unless index
@@ -197,8 +197,13 @@ class EmberManager
   end
 
   def describe(ember_id)
-    index = slot_index_for(ember_id)
+    index, entry = locked do
+      reap_dead_claims
+      found = slot_index_for(ember_id)
+      [found, found && @slots[found]]
+    end
     return {"state" => "absent"} unless index
+    return {"state" => "starting", "slot" => index} if entry[:kind] == "claiming"
 
     slot = Slot.new(index, ip6_block: @ip6_block)
     vm = EmberVm.new(slot, ch_version: @ch_version)
@@ -215,6 +220,7 @@ class EmberManager
   end
 
   def list
+    locked { reap_dead_claims }
     {"slots" => @slots.sort.map do |index, entry|
       {"slot" => index, "kind" => entry[:kind], "id" => entry[:ember_id], "volume_id" => entry[:volume_id]}
     end}
@@ -295,10 +301,34 @@ class EmberManager
     @generations[ember_id] = generation
   end
 
-  def claim_free_slot(ember_id)
+  def claim_free_slot(ember_id, volume_id: nil, prep: false)
+    reap_dead_claims
     index = (0...@max_slots).find { |i| !@slots.key?(i) }
-    @slots[index] = {kind: "claiming", ember_id: ember_id} if index
+    @slots[index] = {kind: "claiming", ember_id: ember_id, volume_id: volume_id, prep: prep, pid: Process.pid} if index
     index
+  end
+
+  def reap_dead_claims
+    @slots.select { |_, entry| entry[:kind] == "claiming" && entry[:pid] && !process_alive?(entry[:pid]) }.each do |index, entry|
+      vm = EmberVm.new(Slot.new(index, ip6_block: @ip6_block), ch_version: @ch_version)
+      if entry[:template_id] && vm.running?
+        @slots[index] = entry.except(:ember_id, :pid).merge(kind: "blank")
+      else
+        volume = entry[:volume_id] && DetachableVolume.new(entry[:volume_id])
+        teardown(vm, volume)
+        volume&.delete if entry[:prep]
+        @slots.delete(index)
+      end
+    end
+  end
+
+  def process_alive?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  rescue Errno::EPERM
+    true
   end
 
   def release_slot(index)

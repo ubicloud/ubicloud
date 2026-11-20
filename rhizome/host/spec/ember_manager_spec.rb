@@ -312,6 +312,56 @@ RSpec.describe EmberManager do
     end
   end
 
+  describe "an interrupted create" do
+    def claim(prep:)
+      manager.send(:locked) { manager.send(:claim_free_slot, "ember9", volume_id: "dv9", prep: prep) }
+    end
+
+    def slots = JSON.parse(File.read(File.join(@root, "state", "state.json")))
+
+    it "remembers which process claimed a slot" do
+      claim(prep: true)
+      expect(slots["0"]).to include("kind" => "claiming", "ember_id" => "ember9", "volume_id" => "dv9", "prep" => true, "pid" => Process.pid)
+    end
+
+    it "is starting while the process that claimed it lives" do
+      claim(prep: true)
+      expect(manager.describe("ember9")).to eq({"state" => "starting", "slot" => 0})
+    end
+
+    it "is torn down, with the volume it laid out, once that process is gone" do
+      claim(prep: true)
+      allow(manager).to receive(:process_alive?).and_return(false)
+      expect(vm).to receive(:shutdown)
+      expect(volume).to receive(:stop)
+      expect(volume).to receive(:delete)
+      expect(manager.describe("ember9")).to eq({"state" => "absent"})
+      expect(manager.list["slots"]).to be_empty
+    end
+
+    it "keeps a volume it did not lay out, which holds an ember's data" do
+      claim(prep: false)
+      allow(manager).to receive(:process_alive?).and_return(false)
+      expect(volume).not_to receive(:delete)
+      expect(manager.list["slots"]).to be_empty
+    end
+
+    it "gives a blank back to the pool when its claimant died and the blank still runs" do
+      manager.create_blank(template_id: "ct1", workload: "fake", **volume_args, guest_config: {"superuser_password" => "blank"}, cpu_percent_limit: 50)
+      manager.send(:locked) { manager.instance_variable_get(:@slots)[0] = manager.instance_variable_get(:@slots)[0].merge(kind: "claiming", ember_id: "e", pid: 1) }
+      allow(manager).to receive(:process_alive?).and_return(false)
+      expect(manager.list["slots"]).to eq([{"slot" => 0, "kind" => "blank", "id" => nil, "volume_id" => "dv1"}])
+    end
+
+    it "tells a live process from a dead one" do
+      expect(manager.send(:process_alive?, Process.pid)).to be true
+      allow(Process).to receive(:kill).with(0, 42).and_raise(Errno::ESRCH)
+      expect(manager.send(:process_alive?, 42)).to be false
+      allow(Process).to receive(:kill).with(0, 1).and_raise(Errno::EPERM)
+      expect(manager.send(:process_alive?, 1)).to be true
+    end
+  end
+
   describe "#describe" do
     it "is absent for an ember no slot holds" do
       expect(manager.describe("nope")).to eq({"state" => "absent"})

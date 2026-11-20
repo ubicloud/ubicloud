@@ -116,6 +116,23 @@ RSpec.describe Prog::Ember::Nexus do
       expect(ember.slot).to eq(9)
     end
 
+    it "adopts a create whose answer never arrived, with its volume, which may not have caught up" do
+      ember.update(state: "creating", slot: nil)
+      ember.detachable_volume.update(vm_host_id: nil)
+      on_ember_command { {"state" => "running", "slot" => 9, "ip6" => "2a01:db8::9"} }
+      expect { nx.reconcile }.to hop("wait")
+      expect(ember.reload.state).to eq("running")
+      expect(ember.detachable_volume.vm_host_id).to eq(host.id)
+      expect(ember.detachable_volume.catch_up_set?(cached: false)).to be true
+    end
+
+    it "waits for a create the host is still working on" do
+      ember.update(state: "creating")
+      on_ember_command { {"state" => "starting", "slot" => 9} }
+      expect { nx.reconcile }.to nap(5)
+      expect(ember.reload.state).to eq("creating")
+    end
+
     it "marks the ember paused when the host has no such VM" do
       on_ember_command { {"state" => "absent"} }
       expect { nx.reconcile }.to hop("wait")

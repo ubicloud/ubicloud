@@ -138,8 +138,22 @@ module EmberOperations
     errors << "#{volume.vm_host.ubid}, which holds its volume, cannot take it" if candidates.empty? && volume.vm_host
 
     candidates.first(PLACEMENT_ATTEMPTS).each do |host|
-      result = try_host(ember, host, errors, may_claim_blank:)
-      next unless result
+      # The ember is on the host from the moment the host is asked to start
+      # it, so that a call that times out leaves the nexus asking the host
+      # that may well be running it, rather than assuming nothing is.
+      ember.update(vm_host_id: host.id)
+      begin
+        result = try_host(ember, host, errors, may_claim_blank:)
+      rescue Sshable::SshTimeout, *Sshable::SSH_CONNECTION_ERRORS => e
+        # No answer is not a no. Another host could end up running a second
+        # copy, so stop here and let the nexus find out what happened.
+        ember.incr_checkup
+        raise NoCapacity, "could not place #{ember.ubid}: #{host.ubid} did not answer: #{e.message}"
+      end
+      unless result
+        ember.update(vm_host_id: nil)
+        next
+      end
 
       DB.transaction do
         adopt_claimed_volume(ember, result["volume_id"])
@@ -203,9 +217,10 @@ module EmberOperations
       end
     end
     host.ember.cmd_json("sudo host/bin/ember create", stdin: payload, timeout: HOST_TIMEOUT)
-  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
-    # A failed call is not necessarily a failed operation: the host may well
-    # have done the work, and the ember nexus reconciles.
+  rescue Sshable::SshTimeout
+    raise
+  rescue Sshable::SshError => e
+    # The host answered, and said no: whatever it started, it has torn down.
     errors << "#{host.ubid}: #{failure_detail(e)}"
     nil
   end

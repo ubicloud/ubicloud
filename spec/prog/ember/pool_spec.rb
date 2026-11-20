@@ -13,6 +13,7 @@ RSpec.describe Prog::Ember::Pool do
   let(:calls) { [] }
   # What each host's list says its slots hold, by host id.
   let(:held) { Hash.new { [] } }
+  let(:also_listed) { Hash.new { [] } }
 
   let!(:template) do
     t = create_ember_template(workload: "fake", cpu_signature: host.cpu_signature)
@@ -28,7 +29,7 @@ RSpec.describe Prog::Ember::Pool do
   end
 
   def answer(cmd, kw, sshable)
-    slots = held[sshable.id].map { {"slot" => 0, "kind" => "blank", "id" => it, "volume_id" => it} }
+    slots = held[sshable.id].map { {"slot" => 0, "kind" => "blank", "id" => it, "volume_id" => it} } + also_listed[sshable.id]
     return {"slots" => slots} if cmd == "list"
     calls << [cmd, sshable.id, kw]
     {}
@@ -205,6 +206,34 @@ RSpec.describe Prog::Ember::Pool do
         ember.detachable_volume.update(vm_host_id: host.id, created_at: Time.now - 3600)
         expect { nx.refill }.to nap(described_class::POLL_SECONDS)
         expect(ember.detachable_volume.reload.semaphores).to be_empty
+      end
+    end
+
+    describe "reconciling what the host runs" do
+      before { pool.update(target: 0) }
+
+      def destroyed = calls.select { it[0] == "destroy" }.map { it[2][:id] }
+
+      it "destroys an ember or a blank the host runs that the control plane has no row for" do
+        ember_id = Ember.generate_ubid.to_s
+        volume_id = DetachableVolume.generate_ubid.to_s
+        also_listed[host.id] = [
+          {"slot" => 1, "kind" => "ember", "id" => ember_id, "volume_id" => DetachableVolume.generate_ubid.to_s},
+          {"slot" => 2, "kind" => "blank", "id" => volume_id, "volume_id" => volume_id},
+        ]
+        expect { nx.refill }.to nap(described_class::POLL_SECONDS)
+        expect(destroyed).to contain_exactly(ember_id, volume_id)
+        expect(JSON.parse(calls.find { it[0] == "destroy" }[2][:stdin])).to include("generation" => nil, "delete_volume" => true)
+      end
+
+      it "leaves alone the embers it knows, and slots still being claimed" do
+        known = create_ember(vm_host_id: host.id)
+        also_listed[host.id] = [
+          {"slot" => 1, "kind" => "ember", "id" => known.ubid, "volume_id" => known.detachable_volume.ubid},
+          {"slot" => 2, "kind" => "claiming", "id" => Ember.generate_ubid.to_s, "volume_id" => nil},
+        ]
+        expect { nx.refill }.to nap(described_class::POLL_SECONDS)
+        expect(destroyed).to be_empty
       end
     end
 

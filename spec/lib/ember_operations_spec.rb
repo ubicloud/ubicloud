@@ -159,6 +159,33 @@ RSpec.describe EmberOperations do
       expect([host.id, second.id]).to include(ember.vm_host_id)
     end
 
+    [
+      ["a host that does not answer in time", -> { Sshable::SshTimeout.new("sudo host/bin/ember create", "", "", nil, nil) }],
+      ["a connection that drops", -> { Errno::ECONNRESET.new }],
+    ].each do |what, error|
+      it "keeps the ember on #{what}, and tries no other" do
+        make_host_ready(create_ember_host(total_mem_gib: 16))
+        asked = []
+        on_ember_command { |_, _, sshable|
+          asked << sshable.id
+          raise error.call
+        }
+
+        expect { create_ember_op }.to raise_error(described_class::NoCapacity, /did not answer/)
+        ember = Ember.first
+        expect(asked.size).to eq(1)
+        expect(ember.vm_host_id).to eq(asked.first)
+        expect(ember.checkup_set?(cached: false)).to be true
+      end
+    end
+
+    it "leaves no host on the ember when every host says no" do
+      make_host_ready
+      on_ember_command { raise ember_command_failure("slot_exhausted") }
+      expect { create_ember_op }.to raise_error(described_class::NoCapacity)
+      expect(Ember.first.vm_host_id).to be_nil
+    end
+
     it "gives up after three hosts and asks the nexus to reconcile" do
       4.times { make_host_ready(create_ember_host) }
       attempts = 0

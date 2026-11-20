@@ -107,6 +107,10 @@ class Prog::Ember::Nexus < Prog::Base
 
     case observed["state"]
     when "running"
+      # A create whose answer never arrived ran on the host after all: its
+      # volume is there now too, and may not have caught up.
+      volume = ember.detachable_volume
+      volume.record_host(host:, caught_up: false) if volume && volume.vm_host_id != host.id
       ember.update(state: "running", slot: observed["slot"], ip6: observed["ip6"],
         state_changed_at: Time.now)
     when nil, "absent"

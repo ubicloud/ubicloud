@@ -9,6 +9,8 @@ def fail_with(error, exception)
   exit 1
 end
 
+Signal.trap("HUP", "IGNORE")
+
 command = ARGV.shift
 begin
   if command == "run-template-build"
