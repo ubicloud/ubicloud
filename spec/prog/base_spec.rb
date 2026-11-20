@@ -10,8 +10,8 @@ RSpec.describe Prog::Base do
     Strand.create(parent_id: parent.id, prog: "Test", label: "napper", lease: Time.now + 10)
 
     messages = []
-    expect(Clog).to receive(:emit).once.and_wrap_original do |method, message, metadata = {}|
-      messages << [message, metadata.dig(:strand_exited, :strand)]
+    expect(Clog).to receive(:emit).twice.and_wrap_original do |method, message, metadata = {}|
+      messages << [message, metadata.dig(:strand_exited, :strand) || metadata.dig(:strand_timeline, :strand)]
       method.call(message, metadata)
     end
 
@@ -22,7 +22,7 @@ RSpec.describe Prog::Base do
 
     expect(Sshable).to receive(:repl?).and_return(true).at_least(:once)
     expect { parent.run! }.to raise_error(RuntimeError, "failure")
-    expect(messages).to eq [["child exit", ["popped", popper.ubid]]]
+    expect(messages).to eq [["strand timeline", popper.ubid], ["child exit", ["popped", popper.ubid]]]
     expect(popper).not_to exist
     expect(failer.this.get(:exitval)).to be_nil
   end
@@ -268,7 +268,7 @@ RSpec.describe Prog::Base do
       parent = Strand.create(prog: "Test", label: "reaper")
       st = Strand.create(prog: "Test", label: "deferred_transaction_popper", parent_id: parent.id)
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
-      expect(events).to eq ["deferred_transaction_popper outside transaction"]
+      expect(events).to eq ["deferred_transaction_popper outside transaction", "strand timeline"]
       expect(st.reload.exitval).to eq("msg" => "popped")
     end
 
@@ -309,7 +309,7 @@ RSpec.describe Prog::Base do
     it "uses a transaction when exiting a strand without a parent" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_popper")
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
-      expect(events).to eq ["deferred_transaction_popper outside transaction", :transaction_start]
+      expect(events).to eq ["deferred_transaction_popper outside transaction", :transaction_start, "strand timeline"]
     end
 
     it "runs start_transaction block inside transaction" do
@@ -360,7 +360,7 @@ RSpec.describe Prog::Base do
 
       Semaphore.incr(st.id, :destroy)
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
-      expect(events).to eq [:transaction_start, "before destroy called"]
+      expect(events).to eq [:transaction_start, "before destroy called", "strand timeline"]
     end
 
     if defined?(Prog::Base::InvalidTransactionUse)
