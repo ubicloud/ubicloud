@@ -1,0 +1,136 @@
+diff --git a/rhizome/host/lib/detachable_volume.rb b/rhizome/host/lib/detachable_volume.rb
+index 7a1a26f34..f55c5a8e8 100644
+--- a/rhizome/host/lib/detachable_volume.rb
++++ b/rhizome/host/lib/detachable_volume.rb
+@@ -2,6 +2,7 @@
+ 
+ require_relative "storage_volume"
+ require_relative "transient_unit"
++require "etc"
+ require "socket"
+ 
+ # A ubiblk volume that isn't tied to a VM. It is laid out and run like a VM
+@@ -54,6 +55,7 @@ class DetachableVolume < StorageVolume
+     FileUtils.chown_R(@vm_name, @vm_name, storage_dir)
+     rm_if_exists(vhost_sock)
+     rm_if_exists(sp.rpc_socket_path)
++    ensure_slot_sandbox if sandbox_mode == "slot"
+ 
+     with_kek_pipe(sp.kek_pipe, owner: @vm_name) do |kek_pipe|
+       TransientUnit.start(vhost_user_block_service, vhost_backend_service_text)
+@@ -61,6 +63,115 @@ class DetachableVolume < StorageVolume
+     end
+   end
+ 
++  SANDBOX_MODE_FILE = "/etc/ember/backend-sandbox"
++
++  def sandbox_mode
++    return "full" if needs_network?
++    mode = File.read(SANDBOX_MODE_FILE).strip
++    %w[landlock slot].include?(mode) ? mode : "full"
++  rescue Errno::ENOENT
++    "full"
++  end
++
++  def vhost_backend_service_text
++    case sandbox_mode
++    when "landlock" then light_service_text(landlock_command, user: @vm_name,
++      extra: "NoNewPrivileges=true\nCapabilityBoundingSet=\nPrivateUsers=yes\nRestrictNamespaces=true\nSystemCallFilter=landlock_create_ruleset landlock_add_rule landlock_restrict_self")
++    # setpriv drops the capabilities nsenter needs, and sets no_new_privs,
++    # before the backend runs: systemd's own NoNewPrivileges would stop
++    # nsenter's switch to the slot user under the syscall filter.
++    when "slot" then light_service_text(slot_command, user: "root",
++      extra: "CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_SETUID CAP_SETGID CAP_SETPCAP\nRestrictNamespaces=mnt net\nSystemCallFilter=setns")
++    else super
++    end
++  end
++
++  def landlock_command
++    ["/usr/local/bin/ember-landlock",
++      "--ro", "/usr", "/lib", "/lib64", "/etc/ld.so.cache", File.dirname(vhost_backend.bin_path), "/var/storage/images",
++      "--rw", storage_dir, "/dev/null",
++      "--", *backend_command].join(" ")
++  end
++
++  def slot_command
++    user = Etc.getpwnam(@vm_name)
++    pid = slot_sandbox_pid
++    ["/usr/bin/nsenter", "--mount=/proc/#{pid}/ns/mnt", "--net=/proc/#{pid}/ns/net", "--",
++      "/usr/bin/setpriv", "--reuid=#{user.uid}", "--regid=#{user.gid}", "--clear-groups",
++      "--bounding-set=-all", "--inh-caps=-all", "--no-new-privs", "--", *backend_command].join(" ")
++  end
++
++  def backend_command = [vhost_backend.bin_path, "--config", sp.vhost_backend_config]
++
++  def light_service_text(command, user:, extra:)
++    allowed_cpus_line = @allowed_cpus ? "AllowedCPUs=#{@allowed_cpus.join(" ")}\n" : ""
++    <<~SERVICE
++      [Unit]
++      Description=#{service_description}
++
++      [Service]
++      Slice=#{@slice}
++      #{allowed_cpus_line}Environment=RUST_LOG=info
++      Environment=RUST_BACKTRACE=1
++      ExecStart=#{command}
++      Restart=no
++      User=#{user}
++      Group=#{user}
++      #{systemd_io_rate_limits}
++      AmbientCapabilities=
++      DevicePolicy=closed
++      DeviceAllow=/dev/null rw
++      DeviceAllow=/dev/zero rw
++      DeviceAllow=/dev/urandom rw
++      DeviceAllow=/dev/random rw
++      ProtectClock=true
++      LockPersonality=true
++      RestrictAddressFamilies=AF_UNIX
++      SystemCallArchitectures=native
++      SystemCallFilter=@system-service
++      MemoryDenyWriteExecute=yes
++      RestrictSUIDSGID=yes
++      RestrictRealtime=yes
++      IPAddressDeny=any
++      #{extra}
++    SERVICE
++  end
++
++  def slot_sandbox_unit = "#{@vm_name}-sandbox.service"
++
++  def slot_sandbox_pid
++    r("systemctl", "show", "-p", "MainPID", "--value", slot_sandbox_unit).strip
++  end
++
++  # The namespaces a backend in this slot joins, built once and kept.
++  def ensure_slot_sandbox
++    return unless slot_sandbox_pid == "0"
++    TransientUnit.start(slot_sandbox_unit, <<~SERVICE)
++      [Unit]
++      Description=Sandbox namespaces for #{@vm_name}
++
++      [Service]
++      Slice=#{@slice}
++      ExecStart=/usr/bin/sleep infinity
++      User=#{@vm_name}
++      Group=#{@vm_name}
++      NoNewPrivileges=true
++      CapabilityBoundingSet=
++      PrivateDevices=true
++      ProtectSystem=full
++      ProtectHome=tmpfs
++      PrivateTmp=true
++      PrivateMounts=true
++      ProtectKernelModules=true
++      ProtectKernelTunables=true
++      ProtectControlGroups=true
++      ProtectKernelLogs=true
++      ProtectProc=invisible
++      ProcSubset=pid
++      PrivateNetwork=yes
++    SERVICE
++  end
++
+   # A volume restarted on the same host is started without its remote source
+   # in its parameters, but its config on disk may still read from one.
+   def needs_network?

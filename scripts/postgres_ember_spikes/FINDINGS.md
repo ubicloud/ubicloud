@@ -782,6 +782,73 @@ A tenant, being superuser, can edit `pg_hba.conf` or drop the role and lock
 emberd out of their own ember's configuration. That was not possible with a
 root agent, and it costs the tenant only their own password resets.
 
+### 2.15 Create throughput is capped by the mount lock, not by CPU
+
+A simulation asking one host for 20-40 new embers a second collapsed in its
+first ten seconds. Bursts of creates sent straight at the host, from the
+control plane but without the gateway, show why. Every create succeeds, but
+the host completes about 7.5-8 a second however many arrive at once (40 in
+4.6 s, 100 in 12.4-14.4 s), with the CPU 97% idle and no I/O wait. Arrivals
+above that rate queue, and the queue soon outlasts the 5 s KEK pipe timeout:
+4 of 100 creates failed that way in a single burst, and in the simulation
+every create did.
+
+The time goes to the volume backend's sandbox. Its unit uses systemd's mount
+namespace options (`ProtectSystem`, `ProtectHome`, `PrivateTmp`,
+`PrivateDevices`, `PrivateMounts`, `ProtectProc` and the rest), and building
+that namespace reads and rewrites the mount table under the kernel's one
+global mount lock. Off-CPU stacks put 26 s of a 100-create burst in the
+backends' pre-exec setup waiting on it (`down_read` in `m_start`, against
+`down_write` in `do_umount` and `do_lock_mount`). The host's ~630 mounts,
+two for each slot's network namespace, make every acquisition longer, so
+the cost grows with the slot count. The VM's unit has no mount namespace and
+barely waits. 100 sandboxed `systemd-run` units take 2.1 s against 0.4 s
+plain; the mount options account for most of it, `PrivateNetwork` for some.
+
+Two replacements, both in `backend-sandbox-experiments.patch` behind a mode
+file on the host:
+
+- **Landlock.** `landlock/` is a small launcher that confines the backend to
+  its volume directory (read-write), the template images, its binary and the
+  system libraries, then runs it. The unit keeps every option that does not
+  build a mount namespace: the slot user, no capabilities, no new privileges,
+  the syscall filter, `PrivateUsers`, AF_UNIX only, `IPAddressDeny`, the device
+  policy. Probing with the same rules as the slot user, world-readable `/etc`
+  files, world-writable `/tmp` and `/dev/shm`, other volumes and `/proc` were
+  all refused. systemd 255's `@system-service` does not include the Landlock
+  syscalls, so the unit allows them.
+- **A sandbox made once per slot.** A holder unit per slot (`sleep
+  infinity` with the mount options and `PrivateNetwork`) keeps the namespaces,
+  and the backend joins them with `nsenter`. `setpriv` then drops every
+  capability, sets no_new_privs and becomes the slot user. systemd's own
+  `NoNewPrivileges` cannot be used here: with the syscall filter it makes
+  nsenter's switch to the slot user fail with EPERM.
+
+| 100 creates at once | wall | failed | volume phase |
+|---|---|---|---|
+| systemd mount sandbox (today) | 12.9 s | 4 (KEK timeout) | 0.35-3 s |
+| Landlock | 10.5-11.2 s | 0 | 0.1-1 s |
+| per-slot sandbox, 296 holders | 11.2 s | 0 | 0.1-1.5 s |
+| per-slot sandbox, 2,000 holders | 12.6 s | 0 | 0.1-0.9 s |
+
+Both take the mount lock off the create path, and both move the limit to the
+same place: restoring the VM and the guest becoming ready. The vCPUs wait on
+their 50% CPU quota while the restored memory is faulted in through
+userfaultfd. Throughput improves only to about 9-10 a second, but the volume
+phase stops growing with load and the KEK timeouts go away.
+
+The per-slot sandbox costs more than it saves. 296 holders took 229 MiB of
+kernel memory, about 0.8 MiB each, mostly the network and mount namespaces.
+With 2,000 the 1,704 extra took 2.1 GiB of kernel memory and 2.9 GiB of
+available memory. Every mount event on the host also propagates into every
+holder: adding or deleting a network namespace, as slot creation does, went
+from 2.6 ms to 17 ms. Landlock adds no state per slot, so it is the
+recommendation.
+
+Unrelated to the sandbox, but in the same traces: every SSH session to the
+host runs the login MOTD scripts (`update-motd`, `landscape-sysinfo`), about
+200 ms of work per create.
+
 ## 3. Answers to section 14's open decisions, where the spikes have one
 
 1. **Memory per ember: 384 MiB.** Measured flat restore latency across
