@@ -849,6 +849,89 @@ Unrelated to the sandbox, but in the same traces: every SSH session to the
 host runs the login MOTD scripts (`update-motd`, `landscape-sysinfo`), about
 200 ms of work per create.
 
+### 2.16 A pool of parked blanks absorbs a steady load, not 25-a-second bursts
+
+The idea tested: keep `main`'s sandbox, and hide the create cost behind a large
+pool of blanks that sit in swap rather than RAM until claimed, refilled as fast
+as the host creates. `pool_sim/` has the tools: a filler that tops the pool up
+16 creates at a time, a parker that pushes idle VMs out to swap, a sampler, the
+simulator with burst schedules, and `host-experiment.patch` (a cap of 16
+concurrent cold creates on the host, refused at once beyond it, and resuming a
+paused blank when it is claimed or destroyed).
+
+**Parked blanks must also be stopped.** Pushing a running blank out with
+`memory.reclaim` takes it from 386 MiB to 4 MiB, but its guest keeps waking
+(kernel timers, Postgres background processes) and pulls pages back: 54 MiB
+after five minutes, about 110 MiB under load, and a park, fault, park loop
+that ran 6,033 parks over 650 VMs in eight minutes. Frozen with the cgroup
+freezer, or paused through cloud-hypervisor's `vm.pause`, a parked blank stays
+at 3-5 MiB with no CPU. A claim resumes it in 3-18 ms. The whole claim then
+takes about 360 ms from a frozen blank and 870 ms from a paused one, because
+the guest faults its pages back from swap.
+
+**Swap must be a raw partition.** The first two attempts put swap in files on
+ext4 behind a loop device and dm-crypt. Under memory pressure, swapping out
+needed the filesystem, which needed memory: the volume disk's journal thread
+and the dm-crypt writer hung (`blocked for more than 122 seconds`) and the host
+froze, twice, until a hardware reset, after which the filesystems needed
+`fsck` before the host would boot. Encrypted swap on a partition of its own
+(`/etc/crypttab` with a random key, like the existing swap) has had no
+trouble since.
+
+**`sudo` scales with the number of network interfaces.** It enumerates every
+interface at start-up to match host-based sudoers rules. With 2,000 slots,
+about 4,000 interfaces, that is 100 ms of kernel time per call, much more when
+many run at once. In a burst of claims `sudo` and `sshd` used most of the
+host's CPU, with the busiest second 76% in the kernel. `Set probe_interfaces
+false` in `/etc/sudo.conf` takes a call from 124 ms to 17 ms. Every host
+command goes through `sudo`, so an ember host needs this.
+
+**Slots cost refill rate**, as 2.15 predicted: 3,500 slots made a 7,040-entry
+mount table and refill at 16 concurrent ran at about 1.6 a second; 2,000 slots
+(about 4,000 entries) gave 2.3-3.2 a second. A pool of 1,000 paused blanks
+filled in six minutes with no memory pressure, about 7.5 GiB of RAM and 380 GB
+of swap.
+
+**Claim rate.** 100 claims at once, with nothing else running, took 7.9 s,
+about 13 a second, bound by swap reads (about 45 MB per claim, 720-930 MB/s
+from the one swap disk). With the filler refilling alongside, 11 a second.
+
+**The simulation** (1 new database a second, with bursts of 25 a second for
+30 s at minutes 2 and 7, pool of 1,000, 2,000 slots, a 60 GiB memory fence on
+the embers):
+
+| | baseline (1/s) | bursts (25/s) |
+|---|---|---|
+| connected | 100% | about a third |
+| connect p50 | 1.3-2.4 s | 25-60 s |
+| first statement p50 | 110-190 ms | 1-8 s |
+| queries p50 | 3-6 ms | 6-40 ms |
+| claims completed | as offered | about 4 a second, 8.5 s each on the host |
+
+The best run connected 953 of 2,040. In a burst the host's CPU saturates
+(pressure 87-95%, load 150-320) as hundreds of just-claimed guests start their
+workload at once while claims resume and fault in. Claims slow to about 8 s on
+the host, 25 a second times 8 s outruns the control plane's 96 web threads, and
+the gateway gives up on the connections still waiting. Turning off the parking
+of idle live databases (which otherwise parks each at 10 s and pages it back
+in to pause it at 60 s, 4,347 parks in one run) did not change the outcome. So
+a host takes a steady 1-3 new databases a second from the pool comfortably,
+and bursts beyond about 4-5 a second need more hosts, or fewer and lighter
+guests becoming active at once.
+
+Also found on the way, not specific to pools:
+
+- After an unplanned host reboot nothing restores the gateway's path to the
+  embers: the tunnel is re-pushed only every 10 minutes, and the ingress
+  sources only when they change. Each slot's ingress set is written by that
+  push, so slots added after it admit nothing until the next.
+- One respirate process with the default 8 threads could not pause about 1,000
+  idle embers within minutes of them going idle; with 32 threads it kept up.
+- The dev control plane's web service ran Puma without `puma_config.rb`, so the
+  preloaded app's database connection was shared by all six workers. That made
+  nonsense errors (`nil` rows, aborted transactions, a "column" named after a
+  UUID) and probably some of the earlier simulation's lookup failures.
+
 ## 3. Answers to section 14's open decisions, where the spikes have one
 
 1. **Memory per ember: 384 MiB.** Measured flat restore latency across

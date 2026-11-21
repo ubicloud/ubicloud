@@ -1,0 +1,84 @@
+diff --git a/rhizome/host/lib/ember_manager.rb b/rhizome/host/lib/ember_manager.rb
+index ae1417c25..179c685b9 100644
+--- a/rhizome/host/lib/ember_manager.rb
++++ b/rhizome/host/lib/ember_manager.rb
+@@ -12,6 +12,10 @@ require "json"
+ class EmberManager
+   class SlotExhausted < StandardError; end
+ 
++  class Busy < SlotExhausted; end
++
++  CREATE_PERMITS_FILE = "/etc/ember/create-permits"
++
+   class NotFound < StandardError; end
+ 
+   class StaleGeneration < StandardError; end
+@@ -77,7 +81,41 @@ class EmberManager
+     {"ok" => true, "sources" => sources.length}
+   end
+ 
+-  def create(ember_id:, generation:, template_id:, workload:, volume_id:, kek:, prep:, storage_volume:, guest_config:, cpu_percent_limit:)
++  def thaw(slot)
++    begin
++      File.write("/sys/fs/cgroup/ember.slice/#{slot.name}.service/cgroup.freeze", "0")
++    rescue SystemCallError
++      nil
++    end
++    begin
++      EmberVm.new(slot, ch_version: @ch_version).send(:api_put, "/api/v1/vm.resume")
++    rescue
++      nil
++    end
++  end
++
++  def create(**)
++    with_create_permit { create_uncapped(**) }
++  end
++
++  def with_create_permit
++    permits = begin
++      Integer(File.read(CREATE_PERMITS_FILE))
++    rescue Errno::ENOENT
++      0
++    end
++    return yield if permits <= 0
++    FileUtils.mkdir_p(EmberConfig::STATE_DIR)
++    permits.times do |i|
++      File.open(File.join(EmberConfig::STATE_DIR, "create-permit-#{i}.lock"), File::RDWR | File::CREAT, 0o600) do |permit|
++        next unless permit.flock(File::LOCK_EX | File::LOCK_NB)
++        return yield
++      end
++    end
++    fail Busy, "#{permits} creates already running on this host"
++  end
++
++  def create_uncapped(ember_id:, generation:, template_id:, workload:, volume_id:, kek:, prep:, storage_volume:, guest_config:, cpu_percent_limit:)
+     unless prep || DetachableVolume.new(volume_id).exist?
+       fail NotFound, "volume #{volume_id} is not on this host"
+     end
+@@ -141,6 +179,8 @@ class EmberManager
+     fail SlotExhausted, "no blank available" unless index
+ 
+     slot = Slot.new(index, ip6_block: @ip6_block)
++    thaw(slot)
++    phases_thaw = elapsed(started)
+     guest_for(workload, slot)&.configure(guest_config)
+ 
+     volume_id = @slots[index][:volume_id]
+@@ -150,7 +190,7 @@ class EmberManager
+       "ip6" => slot.public_ip6,
+       "volume_id" => volume_id,
+       "caught_up" => true,
+-      "phases_ms" => {claim: elapsed(started)},
++      "phases_ms" => {thaw: phases_thaw, claim: elapsed(started)},
+     }
+   end
+ 
+@@ -186,6 +226,7 @@ class EmberManager
+     return {"destroyed" => true} unless index
+ 
+     volume = volume_for(index)
++    thaw(Slot.new(index, ip6_block: @ip6_block))
+     pause(ember_id, generation: generation)
+     volume&.delete if delete_volume
+     {"destroyed" => true}
