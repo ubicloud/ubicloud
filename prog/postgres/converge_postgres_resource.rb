@@ -15,7 +15,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     timeline = postgres_resource.effective_timeline
     nap 60 if timeline.take_backup_for_converge_set?
 
-    if timeline.latest_backup_size_in_gib.nil? || postgres_resource.latest_backup_too_large_for_target?
+    if timeline.latest_backup_size_in_gib.nil? || postgres_resource.latest_backup_too_large_for_target? ||
+        postgres_resource.wal_since_latest_backup_too_large?
       timeline.incr_take_backup_for_converge
       register_deadline("wait_for_maintenance_window", 6 * 60 * 60, message: "finish taking backup for converge")
       nap 60
