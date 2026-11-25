@@ -54,6 +54,11 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   label def wait_for_maintenance_window
     hop_provision_servers unless postgres_resource.has_enough_fresh_servers?
 
+    if postgres_resource.family_migration_in_progress? && reindex_jobs.nil?
+      register_deadline("wait_for_maintenance_window", 24 * 60 * 60, message: "get a reindex decision for the image family migration")
+      hop_wait_reindex_decision
+    end
+
     window_applies = !postgres_resource.project.get_ff_postgres_maintenance_window_platform_only || postgres_resource.pending_platform_maintenance?
     if window_applies && !postgres_resource.in_maintenance_window? && !postgres_resource.bypass_maintenance_window_set?
       ignore_window = begin
@@ -111,6 +116,14 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     upgrade_candidate.incr_restart
 
     hop_wait_upgrade_candidate
+  end
+
+  label def wait_reindex_decision
+    if reindex_jobs || !postgres_resource.has_enough_fresh_servers?
+      hop_wait_for_maintenance_window
+    end
+
+    nap 60
   end
 
   label def wait_upgrade_candidate

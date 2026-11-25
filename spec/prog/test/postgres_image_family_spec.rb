@@ -101,10 +101,65 @@ RSpec.describe Prog::Test::PostgresImageFamily do
   describe "#trigger_migration" do
     before { setup_postgres_resource }
 
-    it "records the pre-migration timeline, sets the target family, and hops to wait_migration" do
-      expect { pgr_test.trigger_migration }.to hop("wait_migration")
+    it "records the pre-migration timeline, sets the target family, starts a ctype scan, and hops to wait_ctype_scan" do
+      expect { pgr_test.trigger_migration }.to hop("wait_ctype_scan")
       expect(pgr_test.strand.stack.first["pre_migration_timeline_id"]).to eq(timeline.id)
       expect(postgres_resource.reload.target_image_family).to eq("ubuntu-2604")
+      scan = pgr_test.strand.children.first
+      expect(scan.prog).to eq("Postgres::ScanResourceCtype")
+      expect(scan.stack.first).to eq("subject_id" => postgres_resource.id)
+    end
+  end
+
+  describe "#wait_ctype_scan" do
+    let(:scan) { Strand.create(parent_id: pgr_strand.id, prog: "Postgres::ScanResourceCtype", label: "report", stack: [{}], lease: Time.now + 10) }
+
+    it "naps while the scan runs" do
+      scan
+      expect { pgr_test.wait_ctype_scan }.to nap(10)
+    end
+
+    it "records the verdict and hops to set_reindex_jobs once the scan is done" do
+      scan.update(exitval: {"msg" => "clean", "reindex_jobs" => {"app" => ["REFRESH"]}}, lease: Time.now - 10)
+      expect { pgr_test.wait_ctype_scan }.to hop("set_reindex_jobs")
+      expect(pgr_test.strand.stack.first["ctype_scan"]).to eq("msg" => "clean", "reindex_jobs" => {"app" => ["REFRESH"]})
+    end
+  end
+
+  describe "#set_reindex_jobs" do
+    before { setup_postgres_resource }
+
+    let(:jobs) { {"app" => ["REINDEX INDEX i", "REFRESH"]} }
+    let(:converge) {
+      Strand.create(parent_id: postgres_resource.strand.id, prog: "Postgres::ConvergePostgresResource", label: "wait_reindex_decision",
+        stack: [{"subject_id" => postgres_resource.id}])
+    }
+
+    it "records a failure and hops to destroy if the scan gave no jobs" do
+      refresh_frame(pgr_test, new_values: {"ctype_scan" => {"msg" => "review"}})
+      expect { pgr_test.set_reindex_jobs }.to hop("destroy")
+      expect(pgr_test.strand.stack.first["fail_message"]).to eq('Ctype scan gave "review", expected reindex jobs')
+    end
+
+    it "naps until the converge waits for the reindex decision" do
+      converge.update(label: "provision_servers")
+      refresh_frame(pgr_test, new_values: {"ctype_scan" => {"msg" => "rebuild", "reindex_jobs" => jobs}})
+      expect { pgr_test.set_reindex_jobs }.to nap(10)
+      expect(converge.reload.stack.first["reindex_jobs"]).to be_nil
+    end
+
+    it "naps while the converge holds its lease" do
+      converge.update(lease: Time.now + 10)
+      refresh_frame(pgr_test, new_values: {"ctype_scan" => {"msg" => "rebuild", "reindex_jobs" => jobs}})
+      expect { pgr_test.set_reindex_jobs }.to nap(10)
+      expect(converge.reload.stack.first["reindex_jobs"]).to be_nil
+    end
+
+    it "puts the jobs in the converge frame and hops to wait_migration" do
+      converge
+      refresh_frame(pgr_test, new_values: {"ctype_scan" => {"msg" => "rebuild", "reindex_jobs" => jobs}})
+      expect { pgr_test.set_reindex_jobs }.to hop("wait_migration")
+      expect(converge.reload.stack.first).to eq("subject_id" => postgres_resource.id, "reindex_jobs" => jobs)
     end
   end
 
@@ -124,14 +179,21 @@ RSpec.describe Prog::Test::PostgresImageFamily do
       postgres_resource.update(target_image_family: "ubuntu-2604")
       expect { pgr_test.wait_migration }.to nap(10)
     end
+
+    it "naps until the converge ends, as it runs the reindex jobs after the failover" do
+      postgres_resource.update(target_image_family: "ubuntu-2604")
+      pgr_test.representative_server.update(image_family: "ubuntu-2604")
+      Strand.create(parent_id: postgres_resource.strand.id, prog: "Postgres::ConvergePostgresResource", label: "recycle_representative_server", stack: [{}])
+      expect { pgr_test.wait_migration }.to nap(10)
+    end
   end
 
   describe "#verify_migrated_image_family" do
     before { setup_postgres_resource }
 
-    it "hops to verify_data_survived when the representative server runs the target family" do
+    it "hops to verify_collation_versions when the representative server runs the target family" do
       pgr_test.representative_server.update(image_family: "ubuntu-2604")
-      expect { pgr_test.verify_migrated_image_family }.to hop("verify_data_survived")
+      expect { pgr_test.verify_migrated_image_family }.to hop("verify_collation_versions")
       expect(pgr_test.strand.stack.first["fail_message"]).to be_nil
     end
 
@@ -139,6 +201,24 @@ RSpec.describe Prog::Test::PostgresImageFamily do
       pgr_test.representative_server.update(image_family: "ubuntu-2204")
       expect { pgr_test.verify_migrated_image_family }.to hop("destroy")
       expect(pgr_test.strand.stack.first["fail_message"]).to eq('Representative server runs image family "ubuntu-2204", expected "ubuntu-2604"')
+    end
+  end
+
+  describe "#verify_collation_versions" do
+    before { setup_postgres_resource }
+
+    let(:sshable) { pgr_test.representative_server.vm.sshable }
+
+    it "hops to verify_data_survived when every collation version is refreshed" do
+      expect(sshable).to receive(:_cmd).with(anything, stdin: a_string_including("pg_database_collation_actual_version")).and_return("\n")
+      expect { pgr_test.verify_collation_versions }.to hop("verify_data_survived")
+      expect(pgr_test.strand.stack.first["fail_message"]).to be_nil
+    end
+
+    it "records a failure and hops to destroy if a collation version is stale" do
+      expect(sshable).to receive(:_cmd).and_return("postgres\ntemplate1\n")
+      expect { pgr_test.verify_collation_versions }.to hop("destroy")
+      expect(pgr_test.strand.stack.first["fail_message"]).to eq("Collation versions are stale after the migration in postgres, template1")
     end
   end
 
