@@ -477,6 +477,33 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.wait_for_maintenance_window }.to hop("recycle_representative_server")
     end
 
+    context "when the image family changes" do
+      before do
+        create_server(is_representative: true)
+        pg.update(target_image_family: "ubuntu-2604")
+        create_server.update(image_family: "ubuntu-2604")
+      end
+
+      it "hops to wait_reindex_decision with a deadline until the reindex is decided" do
+        expect { nx.wait_for_maintenance_window }.to hop("wait_reindex_decision")
+        expect(strand.stack.first["deadline_target"]).to eq("wait_for_maintenance_window")
+        expect(Time.new(strand.stack.first["deadline_at"])).to be_within(5).of(Time.now + 24 * 60 * 60)
+      end
+
+      it "hops to recycle_representative_server once reindex jobs are set" do
+        refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX CONCURRENTLY i"]}})
+        expect { nx.wait_for_maintenance_window }.to hop("recycle_representative_server")
+      end
+    end
+
+    it "does not wait for a reindex decision while upgrading the version" do
+      server = create_server(is_representative: true, version: "16")
+      create_server(version: "16", upgrade_candidate: true)
+      pg.update(target_image_family: "ubuntu-2604")
+      expect { nx.wait_for_maintenance_window }.to hop("wait_fence_primary")
+      expect(server.fence_set?(cached: false)).to be true
+    end
+
     it "fences primary and hops to wait_fence_primary if in maintenance window and upgrading" do
       server = create_server(is_representative: true, version: "16")
       candidate = create_server(version: "16", upgrade_candidate: true)
@@ -615,6 +642,31 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
         configure_set?: true,
         restart_set?: true,
       )
+    end
+  end
+
+  describe "#wait_reindex_decision" do
+    let(:candidate) { create_server.update(image_family: "ubuntu-2604") }
+
+    before do
+      strand.update(label: "wait_reindex_decision")
+      create_server(is_representative: true)
+      pg.update(target_image_family: "ubuntu-2604")
+      candidate
+    end
+
+    it "naps until the reindex is decided" do
+      expect { nx.wait_reindex_decision }.to nap(60)
+    end
+
+    it "hops to wait_for_maintenance_window once reindex jobs are set" do
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX CONCURRENTLY i"]}})
+      expect { nx.wait_reindex_decision }.to hop("wait_for_maintenance_window")
+    end
+
+    it "hops to wait_for_maintenance_window if the family candidate is gone" do
+      candidate.update(image_family: "ubuntu-2204")
+      expect { nx.wait_reindex_decision }.to hop("wait_for_maintenance_window")
     end
   end
 
