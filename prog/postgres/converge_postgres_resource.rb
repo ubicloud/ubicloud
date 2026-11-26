@@ -109,7 +109,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       upgrade_candidate.vm.sshable.d_clean("upgrade_postgres")
       hop_update_metadata
     when "Failed"
-      fail_upgrade("Database upgrade failed. We have reverted the database to the previous version, and it is now available again.")
+      message, details = upgrade_failure_report
+      fail_upgrade(message, details:)
     when "NotStarted"
       upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, postgres_resource.version, stdin: JSON.generate(upgrade_candidate.configure_hash))
     end
@@ -315,6 +316,18 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     Clog.emit("Postgres upgrade blocked by invalidated logical replication slots", {resource_id: postgres_resource.id, invalid_slots:})
     fail_upgrade("Upgrade blocked by invalidated logical replication slots. Your database remains online at PostgreSQL #{postgres_resource.version}.",
       details: invalid_slots.values.flat_map { |slots| slots.map { |name, reason| {"Slot" => name, "Reason" => reason} } }.uniq, retryable: true)
+  end
+
+  UPGRADE_REVERTED_MESSAGE = "We have reverted the database to the previous version, and it is now available again."
+
+  # Rhizome writes the report on failure, but not when bin/upgrade fails before
+  # it starts the upgrade or when writing the report fails. The primary is
+  # fenced here, so fall back to a generic message rather than fail the label.
+  def upgrade_failure_report
+    report = JSON.parse(upgrade_candidate.vm.sshable.cmd("sudo cat /dat/upgrade/:version/failure.json", version: postgres_resource.target_version))
+    ["Database upgrade failed at the step \"#{report["step"]}\". #{UPGRADE_REVERTED_MESSAGE}", report["details"]]
+  rescue Sshable::SshError, JSON::ParserError
+    ["Database upgrade failed. #{UPGRADE_REVERTED_MESSAGE}", []]
   end
 
   def fail_upgrade(message, details: [], retryable: false)
