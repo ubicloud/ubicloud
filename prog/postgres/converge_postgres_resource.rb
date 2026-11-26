@@ -97,7 +97,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       upgrade_candidate.vm.sshable.d_clean("upgrade_postgres")
       hop_update_metadata
     when "Failed"
-      fail_upgrade("Database upgrade failed. We have reverted the database to the previous version, and it is now available again.")
+      message, details = upgrade_failure_report
+      fail_upgrade(message, details:)
     when "NotStarted"
       args = [postgres_resource.target_version]
       # Pass the source version only when skipping versions, so a candidate
@@ -207,6 +208,17 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
 
   def upgrade_candidate
     @upgrade_candidate ||= postgres_resource.upgrade_candidate_server
+  end
+
+  UPGRADE_REVERTED_MESSAGE = "We have reverted the database to the previous version, and it is now available again."
+
+  # Rhizome writes the report on failure. Older rhizome does not, and a
+  # failure can also happen before the report is written.
+  def upgrade_failure_report
+    report = JSON.parse(upgrade_candidate.vm.sshable.cmd("sudo cat /dat/upgrade/:version/failure.json", version: postgres_resource.target_version))
+    ["Database upgrade failed at the step \"#{report["step"]}\". #{UPGRADE_REVERTED_MESSAGE}", report["details"]]
+  rescue Sshable::SshError, JSON::ParserError
+    ["Database upgrade failed. #{UPGRADE_REVERTED_MESSAGE}", []]
   end
 
   def fail_upgrade(message, details: [], retryable: false)

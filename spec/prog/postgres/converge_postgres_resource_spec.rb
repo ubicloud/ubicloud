@@ -559,11 +559,33 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.upgrade_standby }.to hop("update_metadata")
     end
 
-    it "records the failure time and hops to upgrade_failed when upgrade fails" do
+    it "records the failure report of the candidate and hops to upgrade_failed when upgrade fails" do
+      pg.update(target_version: "18")
+      details = [{"Check" => "Checking for presence of required libraries", "Problems" => "could not load library \"$libdir/adminpack\""}]
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
+      expect(candidate.vm.sshable).to receive(:_cmd).with("sudo cat /dat/upgrade/18/failure.json").and_return(JSON.generate({"step" => "Running check", "details" => details}))
       expect { nx.upgrade_standby }.to hop("upgrade_failed")
-      expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [], "upgrade_retryable" => false)
+      expect(strand.stack.first).to include(
+        "upgrade_error" => "Database upgrade failed at the step \"Running check\". We have reverted the database to the previous version, and it is now available again.",
+        "upgrade_error_details" => details, "upgrade_retryable" => false,
+      )
       expect(Time.parse(nx.strand.stack[0]["upgrade_failed_at"])).to be_within(5).of(Time.now)
+    end
+
+    it "uses a generic message when the candidate wrote no failure report" do
+      pg.update(target_version: "18")
+      expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
+      expect(candidate.vm.sshable).to receive(:_cmd).with("sudo cat /dat/upgrade/18/failure.json").and_raise(Sshable::SshError.new("cat", "", "No such file or directory", 1, nil))
+      expect { nx.upgrade_standby }.to hop("upgrade_failed")
+      expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [])
+    end
+
+    it "uses a generic message when the failure report is not valid JSON" do
+      pg.update(target_version: "18")
+      expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
+      expect(candidate.vm.sshable).to receive(:_cmd).with("sudo cat /dat/upgrade/18/failure.json").and_return("{")
+      expect { nx.upgrade_standby }.to hop("upgrade_failed")
+      expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [])
     end
 
     it "starts upgrade when not started" do
