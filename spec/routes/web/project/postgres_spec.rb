@@ -2030,14 +2030,24 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "Upgrade the read replicas"
       end
 
-      it "starts the upgrade when user clicks on start upgrade button" do
+      it "starts the upgrade to the default version for new databases by default" do
         pg.strand.update(label: "wait")
         visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content "Your database can be upgraded to Postgres 17, 18, 19."
         click_button "Start Upgrade"
-        expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_content "Database upgrade to Postgres #{PostgresResource::DEFAULT_VERSION} is in progress"
         expect(page).to have_css("#upgrade-stage-start")
         expect(page).to have_flash_notice "Database upgrade started successfully"
         expect(pg.reload.target_version).to eq(PostgresResource::DEFAULT_VERSION)
+      end
+
+      it "starts the upgrade to the selected version" do
+        pg.strand.update(label: "wait")
+        visit "#{project.path}#{pg.path}/upgrade"
+        select "Postgres 17", from: "target_version"
+        click_button "Start Upgrade"
+        expect(page).to have_content "Database upgrade to Postgres 17 is in progress"
+        expect(pg.reload.target_version).to eq("17")
       end
 
       it "shows upgrade progress when upgrade is in progress" do
@@ -2047,7 +2057,7 @@ RSpec.describe Clover, "postgres" do
         pg.strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource").first&.update(label: "wait_for_maintenance_window")
 
         visit "#{project.path}#{pg.path}/upgrade"
-        expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_content "Database upgrade to Postgres 17 is in progress"
         expect(page).to have_css("#upgrade-stage-start")
       end
 
@@ -2059,7 +2069,7 @@ RSpec.describe Clover, "postgres" do
         pg.strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource").first&.update(label: "upgrade_standby")
 
         visit "#{project.path}#{pg.path}/upgrade"
-        expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_content "Database upgrade to Postgres 17 is in progress"
       end
 
       it "shows failed upgrade indication when upgrade fails" do
@@ -2118,7 +2128,7 @@ RSpec.describe Clover, "postgres" do
         click_button "Retry Upgrade"
 
         expect(page).to have_flash_notice("Database upgrade retry requested")
-        expect(page).to have_content("Database upgrade is in progress")
+        expect(page).to have_content("Database upgrade to Postgres 17 is in progress")
         expect(page).to have_no_css('[role="alert"]')
         expect(page).to have_no_button("Retry Upgrade")
         expect(pg.reload.target_version).to eq("17")
