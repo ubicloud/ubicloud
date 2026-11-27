@@ -9,8 +9,18 @@
 #   high_mib    a memory.high cap per ember, high_after seconds after it is first
 #               seen (with zswap on, the overflow is compressed rather than
 #               written out)
+#   reclaim_target_mib
+#               instead of a cap: every reclaim_every seconds, ask the kernel
+#               to reclaim whatever an ember holds above the target, from this
+#               daemon, so the VM itself is never throttled
+#   zswap_writeback
+#               0 keeps each ember's swapped pages compressed in RAM, never on
+#               disk
 require "json"
 require "socket"
+
+counts = Hash.new(0)
+lock = Mutex.new
 
 SLICE = "/sys/fs/cgroup/ember.slice"
 CONFIG = "/etc/ember/trim.json"
@@ -44,9 +54,19 @@ end
 first_seen = {}
 last_flush = {}
 high_set = {}
+last_reclaim = {}
+writeback_set = {}
 queue = Queue.new
-counts = Hash.new(0)
-lock = Mutex.new
+reclaims = Queue.new
+4.times do
+  Thread.new do
+    loop do
+      slot, amount = reclaims.pop
+      system("timeout", "20", "sh", "-c", "echo #{amount} > #{SLICE}/#{slot}.service/memory.reclaim", err: File::NULL)
+      lock.synchronize { counts["reclaims"] += 1 }
+    end
+  end
+end
 8.times do
   Thread.new do
     loop do
@@ -64,7 +84,7 @@ loop do
   now = Time.now
   cfg = config
   live = live_embers.select { |s| File.exist?("#{SLICE}/#{s}.service") }
-  [first_seen, last_flush, high_set].each { |h| h.select! { |s, _| live.include?(s) } }
+  [first_seen, last_flush, high_set, last_reclaim, writeback_set].each { |h| h.select! { |s, _| live.include?(s) } }
   live.each do |slot|
     first_seen[slot] ||= now
     age = now - first_seen[slot]
@@ -72,6 +92,25 @@ loop do
         (last_flush[slot].nil? || now - last_flush[slot] >= cfg.fetch("flush_every", 300))
       last_flush[slot] = now
       queue << [slot, cfg.fetch("inflate_mib", 220) * 1024 * 1024]
+    end
+    if cfg.key?("zswap_writeback") && !writeback_set[slot]
+      begin
+        File.write("#{SLICE}/#{slot}.service/memory.zswap.writeback", cfg["zswap_writeback"].to_s)
+        writeback_set[slot] = true
+      rescue SystemCallError
+        nil
+      end
+    end
+    target = cfg.fetch("reclaim_target_mib", 0) * 1024 * 1024
+    if target.positive? && age >= cfg.fetch("high_after", 60) &&
+        (last_reclaim[slot].nil? || now - last_reclaim[slot] >= cfg.fetch("reclaim_every", 10))
+      last_reclaim[slot] = now
+      current = begin
+        File.read("#{SLICE}/#{slot}.service/memory.current").to_i
+      rescue
+        0
+      end
+      reclaims << [slot, current - target] if current > target + 8 * 1024 * 1024
     end
     high = cfg.fetch("high_mib", 0)
     if high.positive? && age >= cfg.fetch("high_after", 60) && !high_set[slot]
@@ -85,7 +124,7 @@ loop do
     end
   end
   if now - last_log >= 10
-    puts "#{now.strftime("%T")} embers=#{live.size} flushes=#{counts["flushes"]} failures=#{counts["flush_failures"]} highs=#{counts["highs"]} queued=#{queue.size}"
+    puts "#{now.strftime("%T")} embers=#{live.size} flushes=#{counts["flushes"]} failures=#{counts["flush_failures"]} highs=#{counts["highs"]} reclaims=#{counts["reclaims"]} queued=#{queue.size + reclaims.size}"
     $stdout.flush
     last_log = now
   end

@@ -953,7 +953,7 @@ Capacity below is 90 GiB divided by memory per VM at the end of the hold.
 | zero skip | 314-329 | 7 ms, rare 1 s | about 280 |
 | balloon flush, 160 MiB | 271 | 7 ms | about 340 |
 | zero skip + flush | 247-251 | 7 ms for 6 min; see below | about 370 |
-| 160 MiB cap + zswap | 181 at 100 VMs | 11-14% memory stall, seconds | not viable |
+| 160 MiB cap + zswap | 181 at 100 VMs | 11-14% memory stall, seconds | see 2.18: viable |
 | 320 MiB template | 353 | 1-13 s, dropped connections | not viable |
 | 320 MiB + zero skip + 100 MiB flush | 229 | 4 s, dropped connections | not viable |
 | DAX root | 417 | 7 ms; 200 left 13 GiB free | none |
@@ -1010,6 +1010,68 @@ are small: a patch to cloud-hypervisor's prefault and a step in the template
 build. Together they put about 250-280 running embers on this host reliably
 instead of about 220, and more once the latency at that density is
 understood. A periodic flush adds more only with adaptive sizing.
+
+### 2.18 Memory caps work; the stalls were a full neighbour table
+
+2.17 judged a 160 MiB cap with zswap not viable: memory stalls and query
+latencies of seconds. Instrumented again (`capmon.rb` per-VM counters every
+10 s, guest probes from inside with `probe.rb`, `run_cap.sh`), it turned out
+to be two other things.
+
+**The host's IPv6 neighbour table was full.** Every slot is its own network
+namespace, but the neighbour table is shared by all of them, with a default
+limit (`gc_thresh3`) of 1,024 entries. A few hundred running embers plus the
+host's own entries exceed it: the kernel logged `neighbor table overflow!`
+over a thousand times, with 132,940 table-full events. Packets then waited on
+resolution retries one second apart, and queries showed it as stalls of
+exactly 1, 3, 7 and 15 seconds: TCP's retransmission backoff. Every retransmit was on the
+gateway's connections to embers, none on its connections to clients. It hit
+every configuration with enough embers, so the latency in several 2.17 rows
+(zero skip's one-second outliers, the pre-zeroed template's noise, the
+320 MiB and DAX runs) was this, not what they measured. `EmberManager#setup`
+now sizes the tables to the slots (16,384 entries, or eight per slot if
+more).
+
+**The rest was the squeeze, misread.** When the cap first applies, a guest's
+memory is pushed out at once: for about a minute and a half, heavy
+compression, some writeback to disk and host memory stall around 20%. The
+earlier harness aborted on that stall. Once the guests are squeezed, nothing
+pages: no throttling, no refaults to speak of, p99 back to 7 ms.
+
+With the neighbour tables sized, at 200 embers each:
+
+| change | MiB per VM | query p99 while held |
+|---|---|---|
+| no cap | ~410 | 7 ms; 200 leave 13 GiB free |
+| `memory.high` 160 MiB + zswap | 159 | 7 ms, 129 ms in the squeeze |
+| same, zswap writeback off | 159 | 7 ms |
+| reclaim to 160 MiB instead of a cap | 165 | 6-8 ms throughout |
+| 4 KiB free page reporting + cap | 150 | 7 ms, 31 ms in the squeeze |
+
+Reclaiming down to the target from outside (`memory.reclaim` every few
+seconds, from `trimmer.rb`) is smoother than `memory.high`, which throttles
+the VM's own threads in its allocation path. Free page reporting at 4 KiB
+(`page_reporting.page_reporting_order=0` on the guest kernel line) lets the
+guest hand back free pages instead of the host swapping them.
+
+Two more settings mattered at scale. zswap's default allocator here was
+`zbud`, which stores at most two compressed pages per page: its waste is not
+charged to the cgroups, so the host ran out of memory before the embers
+seemed to. `zsmalloc` packs densely, and its pool then matched what the
+embers were charged. And zswap's pool limit (`max_pool_percent`, 20%) was
+reached at about 400 embers, so it needed raising.
+
+**Validation:** 425 embers, ramped in steps of 25, held for 12 minutes with
+the free page reporting template, reclaim to 160 MiB, zswap with `zsmalloc`
+and a 35% pool: 157 MiB per VM, about 60 MiB of it compressed; p99 6-7 ms in
+every 10-second window but one; no failures, OOM kills or hung tasks; 35 GiB
+still free. Uncapped, about 220 fit. What limits it now is the burst of new
+embers, which hold their full 384 MiB until squeezed; reclaiming within a
+few seconds of a create keeps that small.
+
+The memory per VM is the light workload's, a few MiB of data per database.
+A database whose working set is bigger than the target pages, and would
+want its own target.
 
 ## 3. Answers to section 14's open decisions, where the spikes have one
 
