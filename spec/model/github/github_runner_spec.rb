@@ -276,4 +276,254 @@ RSpec.describe GithubRunner do
       expect(columns.map { github_runner.send(it) }).to eq([10, 20, "dev", "Build", "lint", Time.utc(2026, 9, 2, 10), Time.utc(2026, 9, 2, 10, 1), Time.utc(2026, 9, 2, 10, 4), "in_progress", "failure"])
     end
   end
+
+  describe ".alien_metrics_targets" do
+    def create_runner(location_id, installation, ready_at: Time.now)
+      described_class.create(repository_name: "repo", label: "ubicloud", vm_id: create_vm(location_id:).id, location_id:, installation_id: installation.id, ready_at:)
+    end
+
+    it "returns the ready AWS and GCP runners of projects with runner metrics, except those whose collection stopped" do
+      provider_project_id = Project.create(name: "providers").id
+      aws_location = Location.create(name: "eu-central-1", provider: "aws", project_id: provider_project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
+      gcp_location = Location.create(name: "gcp-europe-west3", provider: "gcp", project_id: provider_project_id, display_name: "gcp-europe-west3", ui_name: "GCP Frankfurt", visible: false)
+      expect(Config).to receive(:github_runner_aws_location_id).and_return(aws_location.id)
+      expect(Config).to receive(:github_runner_gcp_location_id).and_return(gcp_location.id)
+      metrics_project = Project.create(name: "metrics")
+      metrics_project.set_ff_github_runner_metrics(true)
+      metrics_installation = GithubInstallation.create(installation_id: 1, name: "metrics", type: "User", project_id: metrics_project.id)
+      other_installation = GithubInstallation.create(installation_id: 2, name: "other", type: "User", project_id: Project.create(name: "other").id)
+      aws_target = create_runner(aws_location.id, metrics_installation)
+      Strand.create_with_id(aws_target, prog: "Github::GithubRunnerNexus", label: "wait")
+      aws_target.incr_skip_deregistration
+      gcp_target = create_runner(gcp_location.id, metrics_installation)
+      create_runner(aws_location.id, metrics_installation, ready_at: nil)
+      create_runner(Location::HETZNER_FSN1_ID, metrics_installation)
+      create_runner(aws_location.id, other_installation)
+      stopped = create_runner(aws_location.id, metrics_installation)
+      Strand.create_with_id(stopped, prog: "Github::GithubRunnerNexus", label: "wait")
+      stopped.incr_stop_metrics
+
+      expect(described_class.alien_metrics_targets.select_order_map(:id)).to eq([aws_target.id, gcp_target.id].sort)
+    end
+  end
+
+  describe "metrics export" do
+    let(:ssh_session) { Net::SSH::Connection::Session.allocate }
+    let(:tsdb_client) { VictoriaMetrics::Client.new(endpoint: "http://victoria-metrics.test") }
+    let(:read_command) { %q(tr -d '\0' < /run/ubicloud-metrics/ring | awk -F '[:,]' -v last=2 '/^\{"seq":/ && $2 > last { sub(/ +$/, ""); print }') }
+    let(:import_url) { %r{\Ahttp://victoria-metrics\.test/api/v1/import/prometheus\?timestamp=\d+\z} }
+
+    def line(seq, time)
+      metrics = GithubRunnerMetrics::Entry::METRICS.to_h { |metric| [metric, (metric == "runner_queue_ldavg_1") ? 0.5 : 0] }
+      JSON.generate({"seq" => seq, "time" => time}.merge(metrics))
+    end
+
+    it "exports to the runner metrics project" do
+      project_id = Project.generate_uuid
+      expect(Config).to receive(:github_runner_metrics_project_id).and_return(project_id)
+
+      expect(github_runner.metrics_config).to eq({project_id:})
+    end
+
+    def expect_read
+      expect(github_runner.vm.sshable).to receive(:_cmd).with(read_command, session: ssh_session, timeout: 10, max_output: 524288, log: false)
+    end
+
+    def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def stub_import(status: 204)
+      stub_request(:post, import_url).to_return(status:)
+    end
+
+    def expect_stopped(reason)
+      expect(Clog).to receive(:emit).with("Stopped collecting runner metrics", {runner_metrics_stopped: {ubid: github_runner.ubid, reason:}}).and_call_original
+    end
+
+    def ring_at(last_seq, read_at: nil)
+      github_runner.ring_state.merge!(last_seq:, read_at:)
+      {ssh_session:}
+    end
+
+    it "reads as many samples at first as the guest can have written since the VM was created, connecting on the first export" do
+      session = github_runner.init_metrics_export_session
+      expect(session).to eq({ssh_session: nil})
+      expect(github_runner.vm.sshable).to receive(:start_fresh_session).and_return(ssh_session)
+      github_runner.vm.update(created_at: Time.now - 126 * 14)
+      time = Time.now.to_i
+      ring = (1..128).map { "#{line(it, time)}\n" }.join
+      expect(github_runner.vm.sshable).to receive(:_cmd).with(read_command.sub("last=2", "last=0"), session: ssh_session, timeout: 10, max_output: 524288, log: false).and_return(ring)
+      stub_import
+
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(128 * 16)
+      expect(session).to eq({ssh_session:})
+      expect(github_runner.ring_state.except(:read_at)).to eq({last_seq: 128, failures: 0, stopped: false})
+    end
+
+    it "imports the ring's new samples and remembers the newest seq" do
+      time = Time.now.to_i
+      expect_read.and_return("#{line(3, time)}\n")
+      labels = "ubicloud_resource_id=\"#{github_runner.ubid}\",vm=\"#{github_runner.vm.ubid}\""
+      samples = GithubRunnerMetrics::Entry::METRICS.map { |metric| "#{metric}{#{labels}} #{(metric == "runner_queue_ldavg_1") ? 0.5 : 0} #{time * 1000}\n" }.join
+      import = stub_request(:post, import_url)
+        .with { Zlib.gunzip(it.body) == samples }
+        .to_return(status: 204)
+
+      expect(github_runner.export_metrics(session: ring_at(2), tsdb_client:)).to eq(16)
+      expect(import).to have_been_requested
+      expect(github_runner.ring_state[:last_seq]).to eq(3)
+    end
+
+    it "keeps the ring's position and stop when monitor renews the session" do
+      github_runner.ring_state.merge!(last_seq: 7, stopped: true)
+
+      expect(github_runner.export_metrics(session: github_runner.init_metrics_export_session, tsdb_client:)).to eq(0)
+      expect(github_runner.ring_state.slice(:last_seq, :stopped)).to eq({last_seq: 7, stopped: true})
+    end
+
+    it "exports nothing once the VM is gone" do
+      github_runner.update(vm_id: nil, location_id: nil)
+
+      expect(github_runner.export_metrics(session: github_runner.init_metrics_export_session, tsdb_client:)).to eq(0)
+    end
+
+    it "reads nothing when there is no VictoriaMetrics to import it into" do
+      expect(Clog).to receive(:emit).with("VictoriaMetrics server is not configured for GitHub runner metrics.").and_call_original
+
+      expect(github_runner.export_metrics(session: github_runner.init_metrics_export_session, tsdb_client: nil)).to eq(0)
+    end
+
+    it "keeps the seq when the ring has no new samples" do
+      expect_read.and_return("")
+
+      expect(github_runner.export_metrics(session: ring_at(2), tsdb_client:)).to eq(0)
+      expect(github_runner.ring_state[:last_seq]).to eq(2)
+    end
+
+    it "reads the ring again when a line is invalid, as the guest's write can tear it" do
+      expect_read.twice.and_return("{\"seq\":3,\n", "#{line(3, Time.now.to_i)}\n")
+      stub_import
+
+      expect(github_runner.export_metrics(session: ring_at(2), tsdb_client:)).to eq(16)
+    end
+
+    it "stops collecting for good from a runner whose ring still has invalid data when read again" do
+      Strand.create_with_id(github_runner, prog: "Github::GithubRunnerNexus", label: "wait")
+      expect_read.twice.and_return("{\"seq\":3}\n")
+      expect(ssh_session).to receive(:shutdown!)
+      expect_stopped("ring line does not have the expected keys")
+      session = ring_at(2)
+
+      2.times { expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0) }
+      expect(session).to eq({})
+      expect(github_runner.ring_state.slice(:last_seq, :stopped)).to eq({last_seq: 2, stopped: true})
+      expect(github_runner.stop_metrics_set?(cached: false)).to be true
+    end
+
+    it "stops collecting for good from a runner that sends too much" do
+      Strand.create_with_id(github_runner, prog: "Github::GithubRunnerNexus", label: "wait")
+      expect_read.and_raise(Sshable::SshOutputTooLarge, "command output is larger than 524288 bytes")
+      expect(ssh_session).to receive(:shutdown!)
+      expect_stopped("command output is larger than 524288 bytes")
+      session = ring_at(2)
+
+      2.times { expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0) }
+      expect(github_runner.ring_state[:stopped]).to be true
+      expect(github_runner.stop_metrics_set?(cached: false)).to be true
+    end
+
+    it "stops collecting from a runner that writes more than it should since the last read" do
+      time = Time.now.to_i
+      expect_read.and_return((3..5).map { "#{line(it, time)}\n" }.join)
+      stub_import
+      session = ring_at(2, read_at: clock - 15)
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(48)
+
+      github_runner.ring_state[:read_at] -= 15
+      expect(github_runner.vm.sshable).to receive(:_cmd).with(read_command.sub("last=2", "last=5"), session: ssh_session, timeout: 10, max_output: 524288, log: false).and_return((6..9).map { "#{line(it, time)}\n" }.join).twice
+      expect(ssh_session).to receive(:shutdown!)
+      expect_stopped("4 new samples, more than 3")
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0)
+    end
+
+    it "stops collecting from a runner whose ring has more samples at first than it can have written since the VM was created" do
+      github_runner.vm.update(created_at: Time.now - 60)
+      time = Time.now.to_i
+      expect_read.twice.and_return((3..9).map { "#{line(it, time)}\n" }.join)
+      expect(ssh_session).to receive(:shutdown!)
+      expect_stopped("7 new samples, more than 6")
+
+      expect(github_runner.export_metrics(session: ring_at(2), tsdb_client:)).to eq(0)
+    end
+
+    it "reads the ring at most every 15 seconds, as the guest writes a sample that often" do
+      session = ring_at(2, read_at: clock - 14)
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0)
+
+      github_runner.ring_state[:read_at] -= 1
+      expect_read.and_return("")
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0)
+    end
+
+    {
+      "does not answer" => Sshable::SshTimeout.new("read", "", "", nil, nil),
+      "fails the read" => Sshable::SshError.new("read", "", "", 1, nil),
+      "drops the connection" => IOError.new("closed stream"),
+    }.each do |behavior, error|
+      it "stops collecting from a runner that #{behavior} 3 times in a row" do
+        expect(github_runner.vm.sshable).to receive(:start_fresh_session).and_return(ssh_session).twice
+        expect_read.exactly(3).times.and_raise(error)
+        expect(ssh_session).to receive(:shutdown!).exactly(3).times
+        expect_stopped(error.message)
+        session = ring_at(2)
+
+        4.times { expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0) }
+        expect(github_runner.ring_state.except(:read_at)).to eq({last_seq: 2, failures: 3, stopped: true})
+      end
+    end
+
+    it "counts failures in a row only" do
+      stub_import
+      expect(github_runner.vm.sshable).to receive(:start_fresh_session).and_return(ssh_session).twice
+      expect(ssh_session).to receive(:shutdown!).twice
+      expect_read.exactly(3).times.and_invoke(proc { raise IOError, "closed stream" }, proc { raise IOError, "closed stream" }, proc { "#{line(3, Time.now.to_i)}\n" })
+      session = ring_at(2)
+
+      3.times { github_runner.export_metrics(session:, tsdb_client:) }
+      expect(github_runner.ring_state.except(:read_at)).to eq({last_seq: 3, failures: 0, stopped: false})
+    end
+
+    it "counts failing to connect to a runner as a failed read" do
+      expect(github_runner.vm.sshable).to receive(:start_fresh_session).and_raise(Errno::ECONNREFUSED)
+      session = github_runner.init_metrics_export_session
+
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0)
+      expect(session).to eq({})
+      expect(github_runner.ring_state.except(:read_at)).to eq({last_seq: 0, failures: 1, stopped: false})
+    end
+
+    it "stops collecting quietly once the VM is gone" do
+      expect_read.and_raise(IOError, "closed stream")
+      expect(ssh_session).to receive(:shutdown!)
+      expect(Clog).not_to receive(:emit)
+      github_runner.vm.destroy
+
+      expect(github_runner.export_metrics(session: ring_at(2), tsdb_client:)).to eq(0)
+      expect(github_runner.ring_state.except(:read_at)).to eq({last_seq: 2, failures: 1, stopped: true})
+    end
+
+    it "exports only while a slot is free, and frees its slot even when it fails" do
+      slots = GithubRunnerMetrics::ALIEN_EXPORT_SLOTS
+      taken = Array.new(slots.size) { slots.pop }
+      session = ring_at(2)
+      expect(github_runner.export_metrics(session:, tsdb_client:)).to eq(0)
+
+      slots.push(taken.pop)
+      expect_read.and_return("#{line(3, Time.now.to_i)}\n")
+      stub_import(status: 500)
+      expect { github_runner.export_metrics(session:, tsdb_client:) }.to raise_error(VictoriaMetrics::ClientError)
+      expect(slots.size).to eq(1)
+    ensure
+      taken.each { slots.push(it) }
+    end
+  end
 end

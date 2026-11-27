@@ -77,9 +77,9 @@ class MetricsTargetResource
   def close_resource_session
     return if @session.nil?
 
-    @session[:ssh_session].shutdown!
+    @session[:ssh_session]&.shutdown!
     begin
-      @session[:ssh_session].close
+      @session[:ssh_session]&.close
     rescue
       nil
     end

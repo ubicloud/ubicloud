@@ -127,6 +127,23 @@ module GithubRunnerMetrics
     COMMAND
   end
 
+  # Prints the ring file's lines newer than :last_seq, without their padding.
+  RING_FILE_READ_COMMAND = %q(tr -d '\0' < /run/ubicloud-metrics/ring | awk -F '[:,]' -v last=:last_seq '/^\{"seq":/ && $2 > last { sub(/ +$/, ""); print }')
+
+  # Alien runners can be slow to answer on purpose, even to connect, as net-ssh's
+  # timeout applies to each packet, so this bounds how many of monitor's threads
+  # they can hold up, for other resources to keep exporting.
+  ALIEN_EXPORT_SLOTS = Queue.new(Array.new(10, true))
+
+  # Failing to reach or read from a guest stops collection only after this
+  # many failures in a row, to ride out network blips.
+  ALIEN_MAX_FAILURES = 3
+  ALIEN_READ_FAILURES = [Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS].freeze
+
+  # The guest writes a sample every 15 seconds, so reading more often only
+  # adds round trips.
+  ALIEN_READ_INTERVAL = 15
+
   # samples: Prometheus samples to import
   # acks: "<vm> <file>" lines of the files they are from
   # errors: what is wrong with the output of each VM that has none of the
@@ -164,6 +181,29 @@ module GithubRunnerMetrics
     end
 
     result
+  end
+
+  # Returns the Prometheus samples of the ring file lines newer than seq after,
+  # and the newest seq. The lines come straight from the guest, so each must
+  # pass the entry checks, and there must be at most max_new of them, as the
+  # host agent requires.
+  def self.parse_ring(output, labels, after:, max_new:, now: Time.now)
+    lines = output.lines(chomp: true)
+    fail Entry::Invalid, "#{lines.size} new samples, more than #{max_new}" if lines.size > max_new
+
+    label_text = label_text(labels)
+    samples = +""
+    newest_seq = after
+    lines.each do |line|
+      entry = Entry.parse(line, "ring line")
+      seq = entry["seq"]
+      fail Entry::Invalid, "ring line has seq #{seq}, not newer than #{after}" unless seq > after
+
+      newest_seq = seq if seq > newest_seq
+      add_samples(samples, entry, label_text) if Entry.current?(entry, now)
+    end
+
+    [samples, newest_seq]
   end
 
   def self.label_text(labels)
