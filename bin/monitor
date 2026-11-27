@@ -73,6 +73,7 @@ else
     KubernetesNode.eager(:vm, :kubernetes_cluster, :kubernetes_nodepool),
     MinioServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: MinioServer.select(:id)).select(:strand_id)),
   ]
+  metric_export_models << GithubRunner.alien_metrics_targets if Config.github_runner_metrics_project_id
 end
 
 # Handle both monitored resources and metric export resources.

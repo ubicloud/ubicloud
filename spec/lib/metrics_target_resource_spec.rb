@@ -285,6 +285,11 @@ RSpec.describe MetricsTargetResource do
       expect { resource.close_resource_session }.to change { resource.instance_variable_get(:@session) }.from({ssh_session: session}).to(nil)
     end
 
+    it "sets a session that has not connected yet to nil" do
+      resource.instance_variable_set(:@session, {ssh_session: nil})
+      expect { resource.close_resource_session }.to change { resource.instance_variable_get(:@session) }.from({ssh_session: nil}).to(nil)
+    end
+
     it "does not raise if close raises when closing the session" do
       session = Net::SSH::Connection::Session.allocate
       resource.instance_variable_set(:@session, {ssh_session: session})

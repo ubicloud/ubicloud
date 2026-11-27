@@ -127,6 +127,13 @@ module GithubRunnerMetrics
     COMMAND
   end
 
+  # Prints the ring file's lines newer than :last_seq, without their padding.
+  RING_FILE_READ_COMMAND = %q(tr -d '\0' < /run/ubicloud-metrics/ring | awk -F '[:,]' -v last=:last_seq '/^\{"seq":/ && $2 > last { sub(/ +$/, ""); print }')
+
+  # Alien runners can be slow to answer on purpose, so this bounds how many of
+  # monitor's threads they can hold up, for other resources to keep exporting.
+  ALIEN_EXPORT_SLOTS = Queue.new(Array.new(10, true))
+
   # samples: Prometheus samples to import
   # acks: "<vm> <file>" lines of the files they are from
   # errors: what is wrong with the output of VMs that have none of the above
@@ -161,6 +168,25 @@ module GithubRunnerMetrics
     end
 
     result
+  end
+
+  # Returns the Prometheus samples of the ring file lines newer than seq after,
+  # and the newest seq. The lines come straight from the guest, so each must
+  # pass the entry checks, which raise otherwise.
+  def self.parse_ring(output, labels, after:, now: Time.now)
+    label_text = label_text(labels)
+    samples = +""
+    newest_seq = after
+    output.each_line(chomp: true) do |line|
+      entry = Entry.parse(line, "ring line")
+      seq = entry["seq"]
+      fail Entry::Invalid, "ring line has seq #{seq}, not newer than #{after}" unless seq > after
+
+      newest_seq = seq if seq > newest_seq
+      add_samples(samples, entry, label_text) if Entry.current?(entry, now)
+    end
+
+    [samples, newest_seq]
   end
 
   def self.label_text(labels)
