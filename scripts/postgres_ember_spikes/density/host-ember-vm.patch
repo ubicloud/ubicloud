@@ -1,0 +1,50 @@
+--- a/rhizome/host/lib/ember_vm.rb
++++ b/rhizome/host/lib/ember_vm.rb
+@@ -61,15 +61,25 @@
+   def boot(root_image:, memory_mib:, vcpus:)
+     clean_paths
+     FileUtils.rm_f(serial_log)
++    # Experiment: a "-dax" root image boots its kernel directly and is
++    # attached as persistent memory, so guests read it through DAX from the
++    # host's page cache, shared by every VM, instead of caching it each.
++    boot_args = if root_image.end_with?("-dax.raw")
++      dir = File.dirname(root_image)
++      ["--kernel #{dir}/dax-vmlinuz", "--initramfs #{dir}/dax-initrd",
++        "--cmdline \"root=LABEL=cloudimg-rootfs ro rootflags=dax console=ttyS0\"",
++        "--pmem file=#{root_image},discard_writes=on,id=root"]
++    else
++      ["--kernel /opt/fw/CLOUDHV-202311.fd", "--disk path=#{root_image},readonly=on,id=root"]
++    end
+     TransientUnit.start(unit, unit_text("Ember template build #{@slot.name}", [
+       "--api-socket path=#{api_sock}",
+-      "--kernel /opt/fw/CLOUDHV-202311.fd",
+-      "--disk path=#{root_image},readonly=on,id=root",
++      *boot_args,
+       "--console off --serial file=#{serial_log}",
+       "--cpus boot=#{vcpus}",
+       "--memory size=#{memory_mib}M,shared=on",
+       "--net mac=#{EmberConfig::GUEST_MAC},tap=cltap,ip=,mask=,num_queues=#{(vcpus * 2) + 1}",
+-      "--balloon size=0,free_page_reporting=on",
++      "--balloon size=0,free_page_reporting=on,deflate_on_oom=on",
+       "--rng src=/dev/urandom",
+     ].join(" ")))
+     wait_api(timeout: 120)
+@@ -83,6 +93,7 @@
+ 
+       [Service]
+       Slice=ember.slice
++      EnvironmentFile=-/etc/ember/ch.env
+       #{cpu_quota}
+       NetworkNamespacePath=/var/run/netns/#{@slot.netns}
+       User=#{@slot.name}
+@@ -105,6 +116,10 @@
+     api_put("/api/v1/vm.pause")
+   end
+ 
++  def resize_balloon(bytes)
++    api_put("/api/v1/vm.resize", {"desired_balloon" => bytes})
++  end
++
+   def power_button
+     api_put("/api/v1/vm.power-button")
+   end

@@ -1,0 +1,75 @@
+diff --git a/vmm/src/memory_manager.rs b/vmm/src/memory_manager.rs
+index d04fcbb..d7ce0e0 100644
+--- a/vmm/src/memory_manager.rs
++++ b/vmm/src/memory_manager.rs
+@@ -1192,7 +1192,9 @@ impl MemoryManager {
+         // Prefault cursor: (range index, page index within range). `None`
+         // means prefault was given up due to an error (natural completion
+         // returns from the function instead).
+-        let mut prefault_cursor: Option<(usize, u64)> = (!ranges.is_empty()).then_some((0, 0));
++        // Experiment: CH_UFFD_NO_PREFAULT turns the background prefault off.
++        let mut prefault_cursor: Option<(usize, u64)> =
++            (!ranges.is_empty() && std::env::var_os("CH_UFFD_NO_PREFAULT").is_none()).then_some((0, 0));
+         let prefault_start = time::Instant::now();
+ 
+         const EVENT_STOP: u64 = 0;
+@@ -1360,7 +1362,7 @@ impl MemoryManager {
+ 
+             let range = &ranges[range_idx];
+ 
+-            let advance = match source.resolve(uffd_fd.as_fd(), range, page_idx) {
++            let advance = match source.prefault(uffd_fd.as_fd(), range, page_idx) {
+                 Ok(FaultResolution::Served) => {
+                     pages_prefaulted += 1;
+                     served_bitmap[range_idx].set_bit(page_idx as usize);
+diff --git a/vmm/src/uffd.rs b/vmm/src/uffd.rs
+index 7c180e1..133cfbd 100644
+--- a/vmm/src/uffd.rs
++++ b/vmm/src/uffd.rs
+@@ -228,6 +228,17 @@ pub(crate) trait UffdMemorySource: Send {
+         range: &UffdRange,
+         page_idx: u64,
+     ) -> Result<FaultResolution, io::Error>;
++
++    /// The background prefault's variant of `resolve`. Returning `Retry`
++    /// skips the page: a later guest access faults it in on demand.
++    fn prefault(
++        &mut self,
++        uffd_fd: BorrowedFd<'_>,
++        range: &UffdRange,
++        page_idx: u64,
++    ) -> Result<FaultResolution, io::Error> {
++        self.resolve(uffd_fd, range, page_idx)
++    }
+ }
+ 
+ /// Source that reads pages from a local snapshot file.
+@@ -246,6 +257,28 @@ impl FileUffdMemorySource {
+ }
+ 
+ impl UffdMemorySource for FileUffdMemorySource {
++    // Experiment: with CH_UFFD_SKIP_ZERO set, the background prefault leaves
++    // all-zero pages unpopulated, so they cost no host memory until touched.
++    fn prefault(
++        &mut self,
++        uffd_fd: BorrowedFd<'_>,
++        range: &UffdRange,
++        page_idx: u64,
++    ) -> Result<FaultResolution, io::Error> {
++        if std::env::var_os("CH_UFFD_SKIP_ZERO").is_some() {
++            let page_size = range.page_size as usize;
++            if self.buf.len() < page_size {
++                self.buf.resize(page_size, 0);
++            }
++            self.file
++                .read_exact_at(&mut self.buf[..page_size], range.page_source_offset(page_idx))?;
++            if self.buf[..page_size].iter().all(|b| *b == 0) {
++                return Ok(FaultResolution::Retry);
++            }
++        }
++        self.resolve(uffd_fd, range, page_idx)
++    }
++
+     fn resolve(
+         &mut self,
+         uffd_fd: BorrowedFd<'_>,

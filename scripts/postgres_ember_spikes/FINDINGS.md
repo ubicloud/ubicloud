@@ -932,6 +932,85 @@ Also found on the way, not specific to pools:
   nonsense errors (`nil` rows, aborted transactions, a "column" named after a
   UUID) and probably some of the earlier simulation's lookup failures.
 
+### 2.17 Fitting more running embers on a host
+
+A running ember holds its whole 384 MiB guest in host RAM, about 410 MiB with
+its volume backend. The lab host has about 90 GiB for embers once its own VMs'
+24 GiB of hugepages and the host itself are taken out, so roughly 220 fit.
+Inside a fresh guest, 329 MiB is usable: 156 MiB file cache (mostly the root
+image), 75 MiB free, 49 MiB slab, 26 MiB shared memory, 17 MiB processes.
+The rest of the snapshot is zero pages.
+
+Each idea was implemented and run the same way (`density/`): 200 databases
+created through the gateway, each holding a connection with a light workload
+(a query and an insert every 15 s, every second for one in ten), held for 6
+or 12 minutes, with memory per VM and query latency sampled every minute.
+Capacity below is 90 GiB divided by memory per VM at the end of the hold.
+
+| change | MiB per VM | query p99 while held | capacity |
+|---|---|---|---|
+| none (baseline) | 409-417 | 7 ms; 200 left 13 GiB free | about 220 |
+| zero skip | 314-329 | 7 ms, rare 1 s | about 280 |
+| balloon flush, 160 MiB | 271 | 7 ms | about 340 |
+| zero skip + flush | 247-251 | 7 ms for 6 min; see below | about 370 |
+| 160 MiB cap + zswap | 181 at 100 VMs | 11-14% memory stall, seconds | not viable |
+| 320 MiB template | 353 | 1-13 s, dropped connections | not viable |
+| 320 MiB + zero skip + 100 MiB flush | 229 | 4 s, dropped connections | not viable |
+| DAX root | 417 | 7 ms; 200 left 13 GiB free | none |
+| DAX + zero skip + 90 MiB flush | 301 | 7 ms | about 305 |
+| pre-zeroed template + zero skip | 244 | often over 1 s | about 375 |
+| pre-zeroed template + zero skip + flush | 231 | often over 1 s | about 395 |
+
+**Zero skip** (`cloud-hypervisor-uffd.patch`) is the safe win. With
+`ondemand` restore, a background thread copies every page of the snapshot
+into the guest, zeros included. The patch leaves all-zero pages unpopulated
+until the guest touches them, saving 80-100 MiB per VM at no cost in latency
+or restore time.
+
+**Pre-zeroing the snapshot** is what makes zero skip pay
+(`host-template-prezero.patch`). Before the template snapshot, inflating the
+balloon to 260 MiB for 8 s makes the guest drop its file cache and give back
+its free pages, which the host discards. Deflating it before the snapshot
+leaves those pages as zeros in it: 72% zero pages instead of 37%. With zero
+skip, that holds 244 MiB per VM with no periodic work at all. Latency was
+noisier with it (p99 over a second in most 10-second windows, against mostly
+7 ms for the same load on the base template that night). One guess is the
+guests re-reading the dropped cache; it was not pinned down.
+
+**The balloon flush** (`trimmer.rb`) inflates and deflates the balloon on a
+running ember every 5 minutes, so the guest drops its regrown cache. It
+works at first, but a fixed size is unsafe: the guest's headroom shrinks as
+its working set grows, and later rounds made guests kill Postgres
+connections. A 400-database validation of zero skip + flush peaked at 323
+held, then lost a hundred connections over the next flush rounds. Turning on
+the balloon's `deflate_on_oom` did not fully stop it, and a 300-database
+validation lost 40 connections. A flush would need sizing per guest from its
+own memory statistics.
+
+**DAX** (`prep_dax.sh`, `host-ember-vm.patch`) boots the guest with its root
+image as virtio-pmem (writes discarded) mounted `dax=always`, so the root
+filesystem is read from the host's page cache, shared by every VM. It needed
+the persistent memory modules added to the image, direct kernel boot, and a
+root filesystem without a partition table, because DAX refuses a partition
+that is not 2 MiB aligned. It works: the guest's file cache fell from 116 MiB
+to 15 MiB. But the guest spends about 80 MiB more on other memory, likely the
+page structures for the 5 GiB device, so it ends up no better. A root image
+cut to its 1.6 GB of content, or the page structures kept on the device,
+might change that; neither was tried.
+
+**A memory cap with zswap**, and **smaller guests**, both hurt the workload
+more than they saved: the guests' working set does not fit.
+
+Above about 250 running databases latency degraded in every configuration
+(p99 of seconds while ramping), independent of memory. That is the next limit
+to look at.
+
+So the changes worth taking are zero skip and the pre-zeroed template. Both
+are small: a patch to cloud-hypervisor's prefault and a step in the template
+build. Together they put about 250-280 running embers on this host reliably
+instead of about 220, and more once the latency at that density is
+understood. A periodic flush adds more only with adaptive sizing.
+
 ## 3. Answers to section 14's open decisions, where the spikes have one
 
 1. **Memory per ember: 384 MiB.** Measured flat restore latency across

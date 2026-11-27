@@ -1,0 +1,15 @@
+--- a/rhizome/host/lib/ember_manager.rb
++++ b/rhizome/host/lib/ember_manager.rb
+@@ -387,6 +387,12 @@
+       vm.boot(root_image: File.join(EmberConfig::IMAGE_ROOT, "#{root_image}.raw"), memory_mib: memory_mib, vcpus: vcpus)
+       vm.wait_serial("CELL-TEMPLATE-READY", timeout: 300)
+       sleep 2
++      # Experiment: make the guest give back its file cache and free pages
++      # before the snapshot, so they are zeros in it.
++      vm.resize_balloon(260 * 1024 * 1024)
++      sleep 8
++      vm.resize_balloon(0)
++      sleep 3
+       vm.pause_vm
+       vm.snapshot(dir)
+     ensure
