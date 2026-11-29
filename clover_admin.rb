@@ -1947,7 +1947,8 @@ class CloverAdmin < Roda
           Prog.const_get(prog).assemble(image_name:, version:, arch:, concurrency:,
             exclude_minio_hosts:, exclude_vm_host_ids:, pause_stages:, started_by:)
         else
-          Prog.const_get(prog).assemble(started_by:, auto_exit: typecast_params.bool("auto_exit", false))
+          gap = typecast_params.pos_int!("gap")
+          Prog.const_get(prog).assemble(gap:, started_by:, auto_exit: typecast_params.bool("auto_exit", false))
         end
 
         flash["notice"] = "Started rollout strand: #{st.ubid}"

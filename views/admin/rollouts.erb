@@ -85,6 +85,7 @@ end %>
     <p class="rollout-desc">Deploy the latest rhizome code to all hosts.</p>
 
     <% form({action: "/rollouts/start/RolloutRhizome", method: "post", class: "rollout-form"}, button: "Start Rhizome Rollout", wrapper: :div) do |f| %>
+      <%== f.input(:number, key: :gap, id: "rhizome_gap", label: "Gap Between Hosts (seconds)", required: true, attr: {min: 1}, value: 30) %>
       <%== f.input(:checkbox, key: :auto_exit, id: "rhizome_auto_exit", label: "Exit After Completion", checked: true) %>
     <% end %>
   </section>

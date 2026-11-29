@@ -2763,7 +2763,17 @@ RSpec.describe CloverAdmin do
       st = Strand.first(prog: "RolloutRhizome")
       expect(page).to have_flash_notice("Started rollout strand: #{st.ubid}")
       expect(page.all(".rollouts-table td").map(&:text)).to eq ["RolloutRhizome", "start", "0", st.ubid, "admin", "{}", "", "", ""]
+      expect(st.stack[0]["gap"]).to eq 30
       expect(st.stack[0]["auto_exit"]).to be true
+    end
+
+    it "allows creation of rhizome rollout strands with a custom gap" do
+      fill_in "rhizome_gap", with: "5"
+      click_button "Start Rhizome Rollout"
+
+      st = Strand.first(prog: "RolloutRhizome")
+      expect(page).to have_flash_notice("Started rollout strand: #{st.ubid}")
+      expect(st.stack[0]["gap"]).to eq 5
     end
 
     it "allows creation of rhizome rollout strands with auto exit disabled" do
