@@ -351,6 +351,17 @@ RSpec.describe Clover, "billing" do
       expect(page).to have_flash_error("empty string provided for parameter session_id")
     end
 
+    it "shows error when checkout session is not completed" do
+      expect(checkout_sessions_service).to receive(:retrieve).with("cs_open").and_return({"setup_intent" => "st_123456790"})
+      expect(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"customer" => nil, "payment_method" => nil})
+
+      visit "#{project.path}/billing/success?session_id=cs_open"
+
+      expect(page.status_code).to eq(400)
+      expect(page.title).to eq("Ubicloud - Project Billing")
+      expect(page).to have_flash_error("We couldn't add your payment method. Please try again or contact our support team at support@ubicloud.com.")
+    end
+
     it "can't add fraud payment method" do
       fraud_payment_method = PaymentMethod.create(billing_info_id: billing_info.id, stripe_id: "pmi_1234567890", fraud: true, card_fingerprint: "cfg1234")
       expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "ACME Inc.", "address" => {"country" => "NL"}, "metadata" => {"company_name" => "Foo Company Name"}}).exactly(3)

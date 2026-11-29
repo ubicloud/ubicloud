@@ -61,7 +61,10 @@ class Clover
         end
         setup_intent = StripeClient.setup_intents.retrieve(checkout_session["setup_intent"])
 
-        stripe_id = setup_intent["payment_method"]
+        unless (stripe_id = setup_intent["payment_method"])
+          raise_web_error("We couldn't add your payment method. Please try again or contact our support team at support@ubicloud.com.")
+        end
+
         stripe_payment_method = StripeClient.payment_methods.retrieve(stripe_id)
         card_fingerprint = stripe_payment_method["card"]["fingerprint"]
         if PaymentMethod.fraud?(card_fingerprint)
