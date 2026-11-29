@@ -257,6 +257,31 @@ class Clover
   # Feedback from anyone trying embers: stored, then posted to the webhook if
   # there is one. A webhook that fails does not lose the message, so the
   # sender is thanked either way.
+  # Nobody signs in to the anonymous API, so what each request carried is the
+  # only account of who did what with it. Secrets are left out. Text that is
+  # not valid UTF-8 is refused here, ahead of the parameter handling that
+  # would otherwise fail on it.
+  def postgres_ember_record_request
+    invalid = false
+    loggable = lambda do |value, key|
+      case value
+      when Hash then value.to_h { |k, v| [k.to_s, loggable.call(v, k.to_s)] }
+      when Array then value.map { loggable.call(it, key) }
+      when String
+        invalid ||= !value.valid_encoding?
+        key&.match?(/password|token|secret/i) ? "[redacted]" : value.scrub[0, 1000]
+      else value
+      end
+    end
+    Clog.emit("anonymous postgres ember request", {anonymous_request: {
+      method: request.request_method, path: request.path, ip: request.ip,
+      user_agent: request.user_agent.to_s.scrub[0, 300],
+      authorization: request.env.key?("HTTP_AUTHORIZATION"),
+      params: loggable.call(request.GET.merge(request.POST), nil),
+    }})
+    fail CloverError.new(400, "InvalidRequest", "Text must be valid UTF-8") if invalid
+  end
+
   def anonymous_postgres_ember_feedback
     no_audit_log
     name = typecast_params.str("name")&.strip

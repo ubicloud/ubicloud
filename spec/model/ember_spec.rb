@@ -9,6 +9,11 @@ RSpec.describe Ember do
     expect(ember.ubid).to start_with("cc")
   end
 
+  it "keeps a record of itself for after it is destroyed, with no workload row to add to it" do
+    expect(ember.destroy_record).to include(ember: ember.ubid, name: ember.name, workload: "postgres",
+      project: UBID.from_uuidish(ember.project_id).to_s, state: ember.state)
+  end
+
   describe "state" do
     it "reports running and paused" do
       ember.update(state: "running")

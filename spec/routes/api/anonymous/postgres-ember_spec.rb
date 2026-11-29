@@ -101,6 +101,7 @@ RSpec.describe Clover, "anonymous ember" do
     it "keeps it when the webhook fails, or when there is none" do
       allow(Config).to receive(:postgres_ember_feedback_webhook_url).and_return("https://hooks.example.com/x")
       expect(Excon).to receive(:post).and_raise(Excon::Error::Socket.new(StandardError.new("down")))
+      allow(Clog).to receive(:emit)
       expect(Clog).to receive(:emit).with("feedback webhook failed", anything)
       send_feedback(name: "", email: "")
       expect(last_response.status).to eq(201)
@@ -123,6 +124,27 @@ RSpec.describe Clover, "anonymous ember" do
       10.times { PostgresEmberFeedback.create(message: "m", ip: "127.0.0.1") }
       send_feedback
       expect(last_response.status).to eq(429)
+    end
+  end
+
+  describe "recording" do
+    it "keeps what each request carried, without its secrets" do
+      allow(Clog).to receive(:emit)
+      expect(Clog).to receive(:emit).with("anonymous postgres ember request", {anonymous_request: {
+        method: "POST", path: "/postgres-ember/lookup", ip: "127.0.0.1", user_agent: "probe/1",
+        authorization: true, params: {"name" => "my-app", "password" => "[redacted]", "tags" => ["a"], "extra" => {"token" => "[redacted]", "n" => 1}},
+      }})
+      header "User-Agent", "probe/1"
+      authorize("not-a-token")
+      post "/postgres-ember/lookup", {name: "my-app", password: "secret", tags: ["a"], extra: {token: "t", n: 1}}.to_json
+      expect(last_response.status).to eq(404)
+    end
+
+    it "turns away text that is not UTF-8, rather than failing on it" do
+      expect(PostgresEmberOperations).not_to receive(:create)
+      post "/postgres-ember", "{\"name\": \"a\xff\"}".b, "CONTENT_TYPE" => "application/json"
+      expect(last_response.status).to eq(400)
+      expect(JSON.parse(last_response.body).dig("error", "message")).to eq("Text must be valid UTF-8")
     end
   end
 

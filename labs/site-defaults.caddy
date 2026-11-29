@@ -1,6 +1,15 @@
 # Settings every labs site shares, imported by each machine's Caddyfile.
 
 (site_defaults) {
+	# Every request, kept on the machine. Caddy leaves the Authorization and
+	# Cookie headers out of its access log.
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100MiB
+			roll_keep 20
+		}
+		format json
+	}
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"

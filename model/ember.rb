@@ -84,6 +84,13 @@ class Ember < Sequel::Model
   def workload_row = Ember.workload_class(workload)[id]
 
   def guest_config = workload_row.guest_config
+
+  # What is kept on record of an ember once it is destroyed and its rows are
+  # gone.
+  def destroy_record
+    {ember: ubid, name:, project: UBID.from_uuidish(project_id).to_s, workload:,
+     created_at:, last_started_at:, last_activity_at:, state:}.merge(workload_row&.destroy_record || {})
+  end
 end
 
 # Table: ember

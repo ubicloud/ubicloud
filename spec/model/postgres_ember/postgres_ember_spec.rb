@@ -38,6 +38,12 @@ RSpec.describe PostgresEmber do
 
   # The generic lifecycle is Ember's and is tested there; what is checked
   # here is that a PostgresEmber answers for its ember on the Postgres surface.
+  it "adds who created it, and under what name, to its ember's record" do
+    ember.update(host_label: "my-app", creator_ip: "203.0.113.9")
+    expect(ember.ember.destroy_record).to include(ember: ember.ubid, host_label: "my-app",
+      creator_ip: "203.0.113.9", database_name: "postgres", claimed_at: nil)
+  end
+
   it "answers for its ember" do
     ember.ember.update(state: "running")
     expect(ember).to be_running

@@ -22,7 +22,9 @@ for site in assets "$@"; do
 done
 scp -q "$here/$caddyfile" "$target:/tmp/Caddyfile"
 scp -q "$here/site-defaults.caddy" "$target:/tmp/site-defaults.caddy"
-ssh "$target" 'sudo caddy validate --adapter caddyfile --config /tmp/Caddyfile >/dev/null &&
+# Validated as the user that runs it: validating opens the log files, and
+# one created by root is one Caddy cannot write to.
+ssh "$target" 'sudo -u caddy -H caddy validate --adapter caddyfile --config /tmp/Caddyfile >/dev/null &&
   sudo install -m 644 /tmp/site-defaults.caddy /etc/caddy/site-defaults.caddy &&
   sudo install -m 644 /tmp/Caddyfile /etc/caddy/Caddyfile &&
   sudo systemctl reload caddy'

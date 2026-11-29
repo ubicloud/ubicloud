@@ -28,6 +28,10 @@ class PostgresEmber < Sequel::Model
   # How many anonymous embers an address has that still exist, running or
   # paused. One that has been claimed belongs to its new project and no
   # longer counts.
+  def destroy_record
+    {host_label:, database_name:, pg_version:, creator_ip: creator_ip&.to_s, claimed_at:}
+  end
+
   def self.anonymous_count_for(ip)
     where(creator_ip: ip.to_s, id: Ember.where(project_id: Config.ember_service_project_id).select(:id)).count
   end

@@ -137,6 +137,8 @@ class Prog::Ember::Nexus < Prog::Base
       end
     end
 
+    # The rows go with it, so this is what stays on record of the ember.
+    Clog.emit("ember destroyed", {ember_destroyed: ember.destroy_record})
     volume = ember.detachable_volume
     DB.transaction do
       ember.destroy

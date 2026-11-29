@@ -17,6 +17,7 @@ class Clover
     unless Config.ember_service_project_id
       fail CloverError.new(501, "NotImplemented", "Anonymous embers are not enabled")
     end
+    postgres_ember_record_request
 
     r.post true do
       anonymous_postgres_ember_create

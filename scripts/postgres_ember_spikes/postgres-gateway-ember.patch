@@ -722,10 +722,70 @@ index 0000000..15f3cc4
 +	}
 +}
 diff --git a/gateway.go b/gateway.go
-index e828f06..f86d538 100644
+index e828f06..f4353c9 100644
 --- a/gateway.go
 +++ b/gateway.go
-@@ -104,7 +104,20 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+@@ -55,6 +55,15 @@ func (g *gateway) serve(ctx context.Context, ln net.Listener) error {
+ // SSLRequest to a spliced session, or explains to the client why it cannot.
+ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 	defer func() { _ = raw.Close() }()
++	// Every connection leaves one line behind: who it came from, what it
++	// asked for and how it ended, so that what reached a database can be
++	// told afterwards.
++	started := g.now()
++	rec := []any{"remote", raw.RemoteAddr().String()}
++	outcome := "closed"
++	defer func() {
++		g.log.Info("connection", append(rec, "outcome", outcome, "duration_ms", g.now().Sub(started).Milliseconds())...)
++	}()
+ 	if tcp, ok := raw.(*net.TCPConn); ok {
+ 		// Small request/response exchanges; Nagle only adds latency here.
+ 		_ = tcp.SetNoDelay(true)
+@@ -67,25 +76,28 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 
+ 	client, err := g.negotiateTLS(raw)
+ 	if err != nil {
+-		g.log.Debug("tls negotiation failed", "remote", raw.RemoteAddr().String(), "error", err)
++		outcome = "tls_failed"
++		rec = append(rec, "error", err.Error())
+ 		return
+ 	}
+ 	defer func() { _ = client.Close() }()
+ 
+ 	startup, err := readStartupRequest(client)
+ 	if err != nil {
+-		g.log.Debug("reading startup packet failed", "error", err)
++		outcome = "startup_failed"
++		rec = append(rec, "error", err.Error())
+ 		return
+ 	}
+ 	if startup.isCancelRequest() {
+ 		// Routing a cancel needs the backend key of the session it belongs to,
+ 		// which the gateway does not track. Closing is what the protocol
+ 		// expects when a cancel cannot be honoured.
+-		g.log.Debug("ignoring cancel request")
++		outcome = "cancel_ignored"
+ 		return
+ 	}
+ 	params, err := parseStartupParams(startup)
+ 	if err != nil {
++		outcome = "bad_startup"
+ 		_ = writeAll(client, errorResponse(sqlStateProtocolViolation,
+ 			"expected a startup message", ""))
+ 		return
+@@ -95,8 +107,11 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 	if state := client.ConnectionState(); state.ServerName != "" {
+ 		sni = state.ServerName
+ 	}
++	rec = append(rec, "sni", sni, "user", params["user"], "database", params["database"],
++		"application", params["application_name"])
+ 	host, cellID, forward, err := g.resolveCell(sni, startup, params)
+ 	if err != nil {
++		outcome = "unroutable"
+ 		_ = writeAll(client, errorResponse(sqlStateConnectionFailure, err.Error(),
+ 			"connect to <cell-id>."+g.cfg.hostnameSuffix+", or pass the cell id "+
+ 				"as options=-c cell=<id> or as user=<user>@<cell-id>"))
+@@ -104,12 +119,30 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
  	}
  
  	r, err := g.route(ctx, host, cellID)
@@ -734,10 +794,13 @@ index e828f06..f86d538 100644
 +	var missing *errNoSuchCell
 +	var password, notice string
 +	creating := errors.As(err, &missing) && host != cellID
++	rec = append(rec, "cell", cellID)
 +	if creating {
++		rec = append(rec, "created", true)
 +		r, password, notice, err = g.createOnConnect(ctx, client, host, cellID, params)
 +	}
  	if err != nil {
++		outcome = "route_failed"
 +		var refused *errCreateRefused
 +		if errors.As(err, &refused) {
 +			_ = writeAll(client, errorResponse(sqlStateConnectionFailure, refused.message, ""))
@@ -746,7 +809,26 @@ index e828f06..f86d538 100644
  		g.writeRouteError(client, cellID, err)
  		return
  	}
-@@ -143,11 +156,21 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 
++	rec = append(rec, "ember", r.CellID)
+ 	if !g.tracker.acquire(r.CellID, g.now()) {
++		outcome = "too_many_connections"
+ 		_ = writeAll(client, errorResponse(sqlStateTooManyConnections,
+ 			fmt.Sprintf("cell %s already has %d connections", r.CellID, g.cfg.maxConnsPerCell),
+ 			"close an existing connection and retry"))
+@@ -119,6 +152,7 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 
+ 	upstream, err := g.dialCell(ctx, r)
+ 	if err != nil {
++		outcome = "dial_failed"
+ 		// A cached route that will not dial is a route that has gone stale:
+ 		// the cell was paused, or moved to another host, inside the cache
+ 		// TTL. Throw the entry away and resolve it again -- which resumes the
+@@ -140,14 +174,27 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+ 	defer func() { _ = upstream.Close() }()
+ 
+ 	if err := writeAll(upstream, forward); err != nil {
++		outcome = "forward_failed"
  		g.log.Warn("forwarding startup packet failed", "cell", r.CellID, "error", err)
  		return
  	}
@@ -754,6 +836,7 @@ index e828f06..f86d538 100644
 +		// The client already gave its password to the gateway, so the
 +		// gateway is the one that logs in.
 +		if err := loginUpstream(client, upstream, params["user"], password, notice); err != nil {
++			outcome = "login_failed"
 +			g.log.Warn("logging in to a created database failed", "cell", r.CellID, "error", err)
 +			return
 +		}
@@ -765,11 +848,12 @@ index e828f06..f86d538 100644
 +	// so a password that does not match can say why it might not.
  	_ = raw.SetDeadline(time.Time{})
 -	g.splice(r.CellID, client, upstream)
++	outcome = "spliced"
 +	g.splice(r.CellID, client, upstream, !creating && r.CellID != cellID)
  }
  
  // negotiateTLS answers the PostgreSQL pre-TLS handshake and upgrades. Plain
-@@ -258,7 +281,8 @@ func (g *gateway) route(ctx context.Context, host, cellID string) (*route, error
+@@ -258,7 +305,8 @@ func (g *gateway) route(ctx context.Context, host, cellID string) (*route, error
  	}
  	resumeCtx, cancel := context.WithTimeout(ctx, g.cfg.resumeWait)
  	defer cancel()
@@ -779,7 +863,7 @@ index e828f06..f86d538 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -278,7 +302,7 @@ func (g *gateway) writeRouteError(client io.Writer, cellID string, err error) {
+@@ -278,7 +326,7 @@ func (g *gateway) writeRouteError(client io.Writer, cellID string, err error) {
  			"cell "+cellID+" is starting up", "retry in a moment"))
  	case errors.As(err, &missing):
  		_ = writeAll(client, errorResponse(sqlStateConnectionFailure,
@@ -788,7 +872,7 @@ index e828f06..f86d538 100644
  	default:
  		g.log.Warn("routing failed", "cell", cellID, "error", err)
  		_ = writeAll(client, errorResponse(sqlStateConnectionFailure,
-@@ -396,7 +420,7 @@ func sslRequestPacket() []byte {
+@@ -396,7 +444,7 @@ func sslRequestPacket() []byte {
  
  // splice moves bytes both ways until either side finishes, counting them for
  // idle detection.
@@ -797,7 +881,7 @@ index e828f06..f86d538 100644
  	done := make(chan struct{}, 2)
  	go func() {
  		g.copyCounting(cellID, upstream, client)
-@@ -404,7 +428,9 @@ func (g *gateway) splice(cellID string, client, upstream net.Conn) {
+@@ -404,7 +452,9 @@ func (g *gateway) splice(cellID string, client, upstream net.Conn) {
  		done <- struct{}{}
  	}()
  	go func() {
@@ -809,10 +893,22 @@ index e828f06..f86d538 100644
  		done <- struct{}{}
  	}()
 diff --git a/gateway_test.go b/gateway_test.go
-index 79a3058..c768140 100644
+index 79a3058..6622427 100644
 --- a/gateway_test.go
 +++ b/gateway_test.go
-@@ -126,21 +126,22 @@ func TestGSSEncRequestIsDeclinedThenTLSProceeds(t *testing.T) {
+@@ -3,8 +3,11 @@ package main
+ import (
+ 	"bytes"
+ 	"context"
++	"encoding/json"
+ 	"io"
++	"log/slog"
+ 	"net"
++	"strings"
+ 	"sync"
+ 	"testing"
+ 	"time"
+@@ -126,21 +129,22 @@ func TestGSSEncRequestIsDeclinedThenTLSProceeds(t *testing.T) {
  
  func TestUnknownCellIsReported(t *testing.T) {
  	ca := newTestCA(t)
@@ -839,6 +935,69 @@ index 79a3058..c768140 100644
  		t.Errorf("message = %q", fields['M'])
  	}
  }
+@@ -605,3 +609,62 @@ func TestStaleCachedRouteIsReResolved(t *testing.T) {
+ 		t.Errorf("expected the re-resolve to resume the cell once, got %d", got)
+ 	}
+ }
++
++// syncBuffer collects log output written from the gateway's goroutines.
++type syncBuffer struct {
++	mu  sync.Mutex
++	buf bytes.Buffer
++}
++
++func (b *syncBuffer) Write(p []byte) (int, error) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.buf.Write(p)
++}
++
++func (b *syncBuffer) String() string {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.buf.String()
++}
++
++func TestEveryConnectionLeavesARecord(t *testing.T) {
++	ca := newTestCA(t)
++	cp := &fakeControlPlane{lookupErr: &errNoSuchCell{host: "nope"}}
++	logs := &syncBuffer{}
++	addr := startGateway(t, cp, ca, func(g *gateway) {
++		g.log = slog.New(slog.NewJSONHandler(logs, nil))
++	})
++
++	conn, err := dialClient(t, addr, "", ca)
++	if err != nil {
++		t.Fatalf("dial: %v", err)
++	}
++	if err := writeAll(conn, startupFor("postgres@nope", "shop")); err != nil {
++		t.Fatal(err)
++	}
++	readErrorResponse(t, conn)
++	_ = conn.Close()
++
++	deadline := time.Now().Add(5 * time.Second)
++	for !strings.Contains(logs.String(), `"msg":"connection"`) && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	var record map[string]any
++	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
++		if strings.Contains(line, `"msg":"connection"`) {
++			if err := json.Unmarshal([]byte(line), &record); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	if record == nil {
++		t.Fatalf("no connection record in %q", logs.String())
++	}
++	if record["outcome"] != "route_failed" || record["cell"] != "nope" || record["database"] != "shop" {
++		t.Errorf("record = %v", record)
++	}
++	if remote, _ := record["remote"].(string); !strings.HasPrefix(remote, "127.0.0.1:") {
++		t.Errorf("remote = %q", record["remote"])
++	}
++}
 diff --git a/pgwire_test.go b/pgwire_test.go
 index 27244f0..e117048 100644
 --- a/pgwire_test.go

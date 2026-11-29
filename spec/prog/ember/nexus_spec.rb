@@ -176,6 +176,8 @@ RSpec.describe Prog::Ember::Nexus do
         expect([cmd, JSON.parse(kw[:stdin])["delete_volume"]]).to eq(["destroy", false])
         {"destroyed" => true}
       }
+      allow(Clog).to receive(:emit)
+      expect(Clog).to receive(:emit).with("ember destroyed", {ember_destroyed: hash_including(ember: ember.ubid, name: ember.name)})
       expect { nx.destroy }.to exit({"msg" => "ember destroyed"})
       expect(Ember[ember.id]).to be_nil
       expect(DetachableVolume[volume_id].destroy_set?(cached: false)).to be true
