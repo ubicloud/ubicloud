@@ -333,6 +333,24 @@ RSpec.describe Clover, "billing" do
       expect(page).to have_field("Country", with: "US")
     end
 
+    it "shows error when checkout session does not exist" do
+      expect(checkout_sessions_service).to receive(:retrieve).with("cs_invalid").and_raise(Stripe::InvalidRequestError.new("No such checkout.session: cs_invalid", "id"))
+
+      visit "#{project.path}/billing/success?session_id=cs_invalid"
+
+      expect(page.status_code).to eq(400)
+      expect(page.title).to eq("Ubicloud - Project Billing")
+      expect(page).to have_flash_error("We couldn't add your payment method. Please try again or contact our support team at support@ubicloud.com.")
+    end
+
+    it "shows error when checkout session id is empty" do
+      visit "#{project.path}/billing/success?session_id="
+
+      expect(page.status_code).to eq(400)
+      expect(page.title).to eq("Ubicloud - Project Billing")
+      expect(page).to have_flash_error("empty string provided for parameter session_id")
+    end
+
     it "can't add fraud payment method" do
       fraud_payment_method = PaymentMethod.create(billing_info_id: billing_info.id, stripe_id: "pmi_1234567890", fraud: true, card_fingerprint: "cfg1234")
       expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "ACME Inc.", "address" => {"country" => "NL"}, "metadata" => {"company_name" => "Foo Company Name"}}).exactly(3)
