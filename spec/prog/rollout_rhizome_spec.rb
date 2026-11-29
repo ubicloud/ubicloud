@@ -50,6 +50,7 @@ RSpec.describe Prog::RolloutRhizome do
       expect(frame["vm_project_id"]).to eq(project_id)
       expect(frame["initial_host_ids"]).to eq([fsn1_host.id, wdc2_host.id])
       expect(frame["completed"]).to eq([])
+      expect(frame["gap"]).to eq 30
       expect(frame["auto_exit"]).to be false
       expect(frame["started_by"]).to be_nil
 
@@ -280,6 +281,13 @@ RSpec.describe Prog::RolloutRhizome do
       expect { nx.wait }.to hop("rollout_next")
       expect(st.stack[0]["next_runner_time"]).to be_within(5).of(Time.now.to_i + 30)
       expect(st.stack[0]["completed"]).to eq [vm_host_id]
+    end
+
+    it "uses the gap from the frame for the next runner time" do
+      refresh_frame(nx, new_values: {"gap" => 5})
+      Strand.create(prog: "InstallRhizome", label: "start", parent_id: st.id, exitval: {msg: "installed rhizome"}, stack: [{"subject_id" => VmHost.generate_uuid}])
+      expect { nx.wait }.to hop("rollout_next")
+      expect(st.stack[0]["next_runner_time"]).to be_within(2).of(Time.now.to_i + 5)
     end
   end
 
