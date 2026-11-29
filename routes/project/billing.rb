@@ -54,7 +54,11 @@ class Clover
 
       r.get "success" do
         handle_validation_failure("project/billing")
-        checkout_session = StripeClient.checkout.sessions.retrieve(typecast_params.str!("session_id"))
+        begin
+          checkout_session = StripeClient.checkout.sessions.retrieve(typecast_params.nonempty_str!("session_id"))
+        rescue Stripe::InvalidRequestError
+          raise_web_error("We couldn't add your payment method. Please try again or contact our support team at support@ubicloud.com.")
+        end
         setup_intent = StripeClient.setup_intents.retrieve(checkout_session["setup_intent"])
 
         stripe_id = setup_intent["payment_method"]
