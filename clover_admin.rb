@@ -146,8 +146,12 @@ class CloverAdmin < Roda
 
     raise e if Config.test? && !ENV["DONT_RAISE_ADMIN_ERRORS"]
 
-    @page_title = if e.is_a?(CloverError)
+    @page_title = case e
+    when CloverError
       "#{e.type}: #{e.message}"
+    when Roda::RodaPlugins::DisallowMultipartParsing::Error
+      response.status = 400
+      "Invalid Request: #{e.message}"
     else
       Clog.emit("admin route exception", Util.exception_to_hash(e, into: {request: request.inspect}))
       "Internal Server Error"
