@@ -1250,6 +1250,15 @@ RSpec.describe CloverAdmin do
     end
   end
 
+  it "returns 400 for multipart request bodies" do
+    dont_raise_admin_errors do
+      expect(Clog).not_to receive(:emit).with("admin route exception", anything)
+      page.driver.post "/login", "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nb\r\n--x--\r\n", "CONTENT_TYPE" => "multipart/form-data; boundary=x"
+      expect(page.status_code).to eq 400
+      expect(page.driver.response.body).to include "<title>Ubicloud Admin - Invalid Request: multipart request body submitted</title>"
+    end
+  end
+
   it "handles incorrect/missing CSRF tokens" do
     schedule = Time.now + 10
     st = Strand.create(prog: "Test", label: "hop_entry", schedule:)
