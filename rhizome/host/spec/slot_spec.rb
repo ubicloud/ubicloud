@@ -65,7 +65,7 @@ RSpec.describe Slot do
   describe "#create" do
     it "builds the namespace, the links and the tap, routes the slot address, and marks the slot ready" do
       expect(slot).to receive(:create_user).ordered
-      expect(slot).to receive(:exists?).and_return(false).ordered
+      expect(slot).to receive(:destroy_network).ordered
       [
         [:host, "ip", "netns", "add", "emslot0002"],
         [:host, "ip", "link", "add", "emo2", "type", "veth", "peer", "name", "emi2"],
@@ -92,14 +92,6 @@ RSpec.describe Slot do
       expect(FileUtils).to receive(:chown_R).with("emslot0002", "emslot0002", "/vm/emslot0002").ordered
       expect(FileUtils).to receive(:mkdir_p).with("/run/ember").ordered
       expect(FileUtils).to receive(:touch).with("/run/ember/emslot0002").ordered
-      slot.create
-    end
-
-    it "tears down what was there first, so setup can be re-run" do
-      allow(slot).to receive_messages(create_user: nil, r: nil, ns: nil, apply_nftables: nil)
-      allow(FileUtils).to receive_messages(mkdir_p: nil, chown_R: nil, touch: nil)
-      expect(slot).to receive(:exists?).and_return(true)
-      expect(slot).to receive(:destroy_network)
       slot.create
     end
   end
@@ -143,16 +135,33 @@ RSpec.describe Slot do
   end
 
   describe "#destroy_network" do
-    it "removes the namespace and the host-side link a create left behind" do
-      expect(slot).to receive(:_run_command).with("ip", "netns", "del", "emslot0002")
-      expect(slot).to receive(:_run_command).with("ip", "link", "del", "emo2")
+    it "removes the host-side link, then the namespace" do
+      expect(File).to receive(:exist?).with("/sys/class/net/emo2").and_return(true)
+      expect(slot).to receive(:_run_command).with("ip", "link", "del", "emo2").ordered
+      expect(slot).to receive(:exists?).and_return(true)
+      expect(slot).to receive(:_run_command).with("ip", "netns", "del", "emslot0002").ordered
       slot.destroy_network
     end
 
-    it "does not mind the link having gone with the namespace" do
-      expect(slot).to receive(:_run_command).with("ip", "netns", "del", "emslot0002")
-      expect(slot).to receive(:_run_command).with("ip", "link", "del", "emo2").and_raise(CommandFail.new("no", "", ""))
-      expect { slot.destroy_network }.not_to raise_error
+    it "removes only what is left" do
+      expect(File).to receive(:exist?).with("/sys/class/net/emo2").and_return(true)
+      expect(slot).to receive(:_run_command).with("ip", "link", "del", "emo2")
+      expect(slot).to receive(:exists?).and_return(false)
+      slot.destroy_network
+    end
+
+    it "does nothing for a slot that has no network" do
+      expect(File).to receive(:exist?).with("/sys/class/net/emo2").and_return(false)
+      expect(slot).to receive(:exists?).and_return(false)
+      expect(slot).not_to receive(:_run_command)
+      slot.destroy_network
+    end
+
+    it "lets a failure to delete the namespace out" do
+      expect(File).to receive(:exist?).with("/sys/class/net/emo2").and_return(false)
+      expect(slot).to receive(:exists?).and_return(true)
+      expect(slot).to receive(:_run_command).with("ip", "netns", "del", "emslot0002").and_raise(CommandFail.new("busy", "", ""))
+      expect { slot.destroy_network }.to raise_error(CommandFail, /busy/)
     end
   end
 end
