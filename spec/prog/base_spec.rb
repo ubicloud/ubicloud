@@ -66,7 +66,7 @@ RSpec.describe Prog::Base do
 
     nap = parent.unsynchronized_run
     expect(nap).to be_a Prog::Base::Nap
-    expect(nap.seconds).to eq 11.9
+    expect(nap.seconds).to be_within(1).of(11.9)
 
     child1, child2 = parent.children
     child1.this.update(label: "napper", schedule: Sequel::CURRENT_TIMESTAMP + Sequel.cast("123 seconds", :interval))

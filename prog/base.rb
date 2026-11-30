@@ -267,8 +267,7 @@ end
     end
 
     def schedule
-      ts = Sequel::CURRENT_TIMESTAMP
-      nap ? (ts + Sequel.cast("1 seconds", :interval) * nap) : ts
+      nap ? (Sequel.function(:clock_timestamp) + Sequel.cast("1 seconds", :interval) * nap) : Sequel::CURRENT_TIMESTAMP
     end
 
     def allow_another_run?
