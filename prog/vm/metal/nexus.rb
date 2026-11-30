@@ -230,7 +230,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     # don't wait for ssh to come up.
     if (addr = vm.ip4_string) && !moving?
       begin
-        Socket.tcp(addr.to_s, 22, connect_timeout: 1) {}
+        Socket.tcp(addr.to_s, 22, connect_timeout: 0.5) {}
       rescue SystemCallError
         nap 1
       end

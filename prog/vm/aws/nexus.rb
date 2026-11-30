@@ -333,7 +333,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
       hop_create_billing_record unless addr
 
       begin
-        Socket.tcp(addr.to_s, 22, connect_timeout: 1) {}
+        Socket.tcp(addr.to_s, 22, connect_timeout: 0.5) {}
       rescue SystemCallError
         nap 1
       end

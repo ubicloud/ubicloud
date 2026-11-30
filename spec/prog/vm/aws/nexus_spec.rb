@@ -1148,20 +1148,20 @@ RSpec.describe Prog::Vm::Aws::Nexus do
 
     it "naps if the port is not open yet" do
       vm.incr_update_firewall_rules
-      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1).and_raise Errno::ECONNREFUSED
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).and_raise Errno::ECONNREFUSED
       expect { nx.wait_sshable }.to nap(1)
     end
 
     it "hops to create_billing_record if sshable" do
       vm.incr_update_firewall_rules
-      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
 
     it "naps and remembers the open port if the ssh key is not installed yet" do
       vm.incr_update_firewall_rules
-      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).and_raise Net::SSH::AuthenticationFailed.new("runneradmin")
       expect { nx.wait_sshable }.to nap(1)
       expect(nx.ssh_port_open).to be true
@@ -1177,7 +1177,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
 
     it "naps if the ssh command times out" do
       vm.incr_update_firewall_rules
-      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).and_raise Sshable::SshTimeout.new("true", "", "", nil, nil)
       expect { nx.wait_sshable }.to nap(1)
     end
@@ -1186,7 +1186,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       refresh_frame(nx, new_values: {"use_separate_management_nic" => true})
       nx.vm.sshable.host = "9.9.9.9"
       vm.incr_update_firewall_rules
-      expect(Socket).to receive(:tcp).with("9.9.9.9", 22, connect_timeout: 1)
+      expect(Socket).to receive(:tcp).with("9.9.9.9", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
@@ -1194,7 +1194,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
     it "does not check ssh access for a vm without an sshable" do
       vm.sshable.destroy
       vm.incr_update_firewall_rules
-      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
 
