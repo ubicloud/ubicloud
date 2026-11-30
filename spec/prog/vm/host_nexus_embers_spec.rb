@@ -1,0 +1,75 @@
+# frozen_string_literal: true
+
+require_relative "../../model/spec_helper"
+
+RSpec.describe Prog::Vm::HostNexus do
+  subject(:nx) { described_class.new(strand) }
+
+  let(:vm_host) { create_ember_host }
+  let(:strand) { Strand.create_with_id(vm_host, prog: "Vm::HostNexus", label: "wait") }
+  let(:sshable) { nx.sshable }
+
+  before { strand }
+
+  it "records at assembly that a host is for embers" do
+    expect(described_class.assemble("127.0.0.2", accepts_embers: true).subject.accepts_embers).to be true
+    expect(described_class.assemble("127.0.0.3").subject.accepts_embers).to be false
+  end
+
+  it "skips hugepages on an ember host" do
+    st = Strand.create_with_id(create_ember_host, prog: "Vm::HostNexus", label: "wait_prep")
+    expect { described_class.new(st).wait_prep }.to hop("setup_storage_backend")
+  end
+
+  describe "#prep_embers" do
+    it "starts the slot setup" do
+      expect(sshable).to receive(:d_check).with("ember_setup").and_return("NotStarted")
+      expect(sshable).to receive(:d_run).with("ember_setup", "sudo", "host/bin/ember", "setup",
+        stdin: {"host" => vm_host.ember.host_config}.to_json)
+      expect { nx.prep_embers }.to nap(5)
+    end
+
+    it "waits for the setup" do
+      expect(sshable).to receive(:d_check).with("ember_setup").and_return("InProgress")
+      expect { nx.prep_embers }.to nap(5)
+    end
+
+    it "learns the CPU signature once the slots are set up" do
+      expect(sshable).to receive(:d_check).with("ember_setup").and_return("Succeeded")
+      expect(sshable).to receive(:d_clean).with("ember_setup")
+      expect { nx.prep_embers }.to hop("learn_ember_signature")
+    end
+
+    it "fails when the setup fails" do
+      expect(sshable).to receive(:d_check).with("ember_setup").and_return("Failed")
+      expect { nx.prep_embers }.to raise_error(RuntimeError, "ember setup failed on #{vm_host.ubid}")
+    end
+  end
+
+  it "learns the CPU signature" do
+    expect(sshable).to receive(:_cmd).with("cat /proc/cpuinfo").and_return(<<~CPUINFO)
+      vendor_id\t: AuthenticAMD
+      cpu family\t: 25
+      model\t\t: 97
+      model name\t: AMD Ryzen 9 7950X3D
+      stepping\t: 2
+    CPUINFO
+    expect { nx.learn_ember_signature }.to hop("start_slices")
+    expect(vm_host.reload.ember_restore_signature).to eq("AuthenticAMD-25-97-2/#{Config.ember_ch_version}")
+  end
+
+  describe "after a reboot" do
+    it "sets the slots up again" do
+      expect(sshable).to receive(:available?).and_return(true)
+      vm_host.update(last_boot_id: "xyz")
+      expect(sshable).to receive(:_cmd).with("sudo host/bin/reboot-host xyz").and_return "pqr\n"
+      expect { nx.reboot }.to hop("prep_embers")
+    end
+
+    it "does so after SPDK is verified, too" do
+      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1.0", allocation_weight: 100)
+      expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-spdk verify v1.0")
+      expect { nx.verify_spdk }.to hop("prep_embers")
+    end
+  end
+end

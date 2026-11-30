@@ -11,14 +11,14 @@ class Prog::Vm::HostNexus < Prog::Base
     ["ubuntu-24.04", "x64", "6.8.0-151.151+ubi1"] => "829c338f147934268716946a81e256d2910aff6e017f589c063fed54170ce534",
   }.freeze
 
-  def self.assemble(sshable_hostname, location_id: Location::HETZNER_FSN1_ID, family: "standard", net6: nil, ndp_needed: false, ipv6_disabled: false, provider_name: nil, server_identifier: nil, vhost_block_backend_version: Config.vhost_block_backend_version, default_boot_images: [], install_os: false, id: VmHost.generate_uuid, set_server_name: true, ipv4_subnets: [])
+  def self.assemble(sshable_hostname, location_id: Location::HETZNER_FSN1_ID, family: "standard", net6: nil, ndp_needed: false, ipv6_disabled: false, provider_name: nil, server_identifier: nil, vhost_block_backend_version: Config.vhost_block_backend_version, default_boot_images: [], install_os: false, id: VmHost.generate_uuid, set_server_name: true, ipv4_subnets: [], accepts_embers: false)
     DB.transaction do
       unless Location[location_id]
         raise "No existing Location"
       end
 
       Sshable.create_with_id(id, host: sshable_hostname)
-      vmh = VmHost.create_with_id(id, location_id:, family:, net6:, ndp_needed:, ipv6_disabled:)
+      vmh = VmHost.create_with_id(id, location_id:, family:, net6:, ndp_needed:, ipv6_disabled:, accepts_embers:)
 
       if provider_name
         HostProvider.create do |hp|
@@ -162,7 +162,7 @@ class Prog::Vm::HostNexus < Prog::Base
       end
     end
 
-    reap(:setup_hugepages, reaper:)
+    reap(vm_host.accepts_embers ? :setup_storage_backend : :setup_hugepages, reaper:)
   end
 
   label def setup_hugepages
@@ -221,6 +221,7 @@ class Prog::Vm::HostNexus < Prog::Base
 
     vm_host.update(last_boot_id: new_boot_id)
     hop_verify_spdk unless vm_host.spdk_installations_dataset.empty?
+    hop_prep_embers if vm_host.accepts_embers
     hop_verify_hugepages
   end
 
@@ -261,6 +262,7 @@ class Prog::Vm::HostNexus < Prog::Base
       sshable.cmd("sudo host/bin/setup-spdk verify :version", version:)
     }
 
+    hop_prep_embers if vm_host.accepts_embers
     hop_verify_hugepages
   end
 
@@ -512,6 +514,29 @@ TIMER
 
   label def wait_upgrade_ubiblk
     reap(:wait)
+  end
+
+  label def prep_embers
+    case sshable.d_check("ember_setup")
+    when "Succeeded"
+      sshable.d_clean("ember_setup")
+      hop_learn_ember_signature
+    when "Failed"
+      fail "ember setup failed on #{vm_host.ubid}"
+    when "NotStarted"
+      sshable.d_run("ember_setup", "sudo", "host/bin/ember", "setup", stdin: {"host" => vm_host.ember.host_config}.to_json)
+    end
+
+    nap 5
+  end
+
+  # x86 snapshot restore checks CPUID, so templates only restore on hosts
+  # with the same signature.
+  label def learn_ember_signature
+    cpuinfo = sshable.cmd("cat /proc/cpuinfo")
+    fields = ["vendor_id", "cpu family", "model", "stepping"].map { cpuinfo[/^#{Regexp.escape(it)}\s*:\s*(.+)$/, 1].to_s.strip }
+    vm_host.update(ember_restore_signature: "#{fields.join("-")}/#{Config.ember_ch_version}")
+    hop_start_slices
   end
 
   label def unavailable
