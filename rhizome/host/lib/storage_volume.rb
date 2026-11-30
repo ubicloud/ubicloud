@@ -43,6 +43,7 @@ class StorageVolume
     @queue_size = params.fetch("queue_size", 256)
     @seg_count_max = Integer(params.fetch("seg_count_max", 4))
     @seg_size_max = Integer(params.fetch("seg_size_max", 64 * 1024))
+    @poll_timeout_us = Integer(params.fetch("poll_timeout_us", 1000))
     @copy_on_read = params.fetch("copy_on_read", false)
     @track_written = params.fetch("track_written", false)
     @stripe_sector_count_shift = Integer(params.fetch("stripe_sector_count_shift", 11))
@@ -295,7 +296,7 @@ class StorageVolume
       "seg_size_max" => @seg_size_max,
       "seg_count_max" => @seg_count_max,
       "copy_on_read" => @copy_on_read,
-      "poll_queue_timeout_us" => 1000,
+      "poll_queue_timeout_us" => @poll_timeout_us,
       "device_id" => @device_id,
       "write_through" => write_through_device?,
       "rpc_socket_path" => sp.rpc_socket_path,
@@ -354,7 +355,7 @@ class StorageVolume
       "queue_size" => @queue_size,
       "seg_size_max" => @seg_size_max,
       "seg_count_max" => @seg_count_max,
-      "poll_timeout_us" => 1000,
+      "poll_timeout_us" => @poll_timeout_us,
       "write_through" => write_through_device?,
     }
   end
