@@ -158,6 +158,13 @@ RSpec.describe Project do
       expect(project.default_location).to eq("github-runners")
     end
 
+    it "ignores ember hosts, which take no VMs" do
+      create_vm_host(allocation_state: "accepting", location_id: Location::HETZNER_FSN1_ID, total_cores: 10, used_cores: 3)
+      create_vm_host(allocation_state: "accepting", location_id: Location::HETZNER_HEL1_ID, total_cores: 100, used_cores: 0, accepts_embers: true)
+
+      expect(project.default_location).to eq("eu-central-h1")
+    end
+
     it "provides first location when location with highest available core capacity cannot be determined" do
       expect(project.default_location).to eq "eu-central-h1"
     end

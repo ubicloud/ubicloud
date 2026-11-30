@@ -299,6 +299,7 @@ module Scheduling::Allocator
         else
           apply_filter(:host) { ds = ds.where(Sequel[:vm_host][:id] => request.host_filter) }
         end
+        apply_filter(:no_embers) { ds = ds.where(Sequel[:vm_host][:accepts_embers] => false) }
         unless request.host_exclusion_filter.empty?
           apply_filter(:exclude_host) { ds = ds.exclude(Sequel[:vm_host][:id] => request.host_exclusion_filter) }
         end
