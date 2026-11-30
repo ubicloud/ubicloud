@@ -517,6 +517,7 @@ RSpec.describe VmHost do
       allow(ssh_session).to receive(:_exec!).with("readlink -f /dev/disk/by-id/wwn-random-id1").and_return("sda")
       allow(ssh_session).to receive(:_exec!).with(dns_probe_cmd("8.8.8.8")).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       allow(ssh_session).to receive(:_exec!).with(dns_probe_cmd("2606:4700:4700::1111")).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
+      allow(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("0\n", 0))
     end
 
     it "checks pulse" do
@@ -743,6 +744,73 @@ RSpec.describe VmHost do
     it "reraises connection errors from the dns probe" do
       stub_health_checks_pass
       expect(ssh_session).to receive(:_exec!).with(dns_probe_cmd("8.8.8.8")).and_raise(IOError.new("closed stream"))
+      expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
+    end
+
+    def stub_smartctl_sda_fails(times: 1)
+      expect(ssh_session).to receive(:_exec!).with("sudo smartctl -j -H /dev/sda -d scsi | jq .smart_status.passed").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("false\n", 0)).exactly(times).times
+    end
+
+    def stub_kernel_taint(value, times: 1)
+      expect(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("#{value}\n", 0)).exactly(times).times
+    end
+
+    def assemble_kernel_taint_page
+      Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
+      Page.from_tag_parts("VmHostKernelTainted", vm_host.id)
+    end
+
+    it "resolves an active kernel taint page when no paged flag is set" do
+      page = assemble_kernel_taint_page
+      stub_smartctl_sda_fails
+      stub_kernel_taint(4096)
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse[:kernel_taint_flags]).to eq([])
+      expect(page.resolve_set?(cached: false)).to be true
+    end
+
+    it "pages with the names of the paged kernel taint flags" do
+      stub_smartctl_sda_fails
+      stub_kernel_taint(16 | 32 | 128 | 4096 | 16384)
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse[:kernel_taint_flags]).to eq(["machine check", "bad page", "oops", "soft lockup"])
+      page = Page.from_tag_parts("VmHostKernelTainted", vm_host.id)
+      expect(page.severity).to eq("warning")
+      expect(page.summary).to eq("#{vm_host.ubid} kernel tainted (machine check, bad page, oops, soft lockup): investigate")
+      expect(page.details["taint"]).to eq(20656)
+      expect(page.resource_id).to eq(vm_host.id)
+    end
+
+    it "keeps an operator's resolve of the kernel taint page while the paged flags stay the same" do
+      page = assemble_kernel_taint_page
+      page.incr_resolve
+      stub_smartctl_sda_fails
+      stub_kernel_taint(128 | 512)
+      pulse = vm_host.check_pulse(session:, previous_pulse: {kernel_taint_flags: ["oops"]})
+      expect(pulse[:kernel_taint_flags]).to eq(["oops"])
+      expect(page.resolve_set?(cached: false)).to be true
+    end
+
+    it "updates the kernel taint page when a paged flag is added" do
+      page = assemble_kernel_taint_page
+      stub_smartctl_sda_fails
+      stub_kernel_taint(128 | 16384)
+      vm_host.check_pulse(session:, previous_pulse: {kernel_taint_flags: ["oops"]})
+      expect(page.reload.summary).to eq("#{vm_host.ubid} kernel tainted (oops, soft lockup): investigate")
+    end
+
+    it "keeps the previous kernel taint flags when the taint cannot be read" do
+      stub_health_checks_pass
+      expect(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_raise(Sshable::SshError.new("cmd", "", "", nil, nil))
+      expect(Clog).to receive(:emit).with("Kernel taint read exception on VmHost #{vm_host.ubid}", instance_of(Hash)).and_call_original
+      pulse = vm_host.check_pulse(session:, previous_pulse: {kernel_taint_flags: ["oops"]})
+      expect(pulse[:kernel_taint_flags]).to eq(["oops"])
+      expect(Page.count).to eq(0)
+    end
+
+    it "reraises connection errors from the kernel taint read" do
+      stub_smartctl_sda_fails
+      expect(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_raise(IOError.new("closed stream"))
       expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
     end
   end

@@ -472,8 +472,35 @@ class VmHost < Sequel::Model
 
     pulse.merge!(dns_egress_pulse(session, previous_pulse, "4"))
     pulse.merge!(dns_egress_pulse(session, previous_pulse, "6")) if net6 && !ipv6_disabled
+    pulse.merge!(kernel_taint_pulse(session, previous_pulse))
 
     pulse
+  end
+
+  KERNEL_TAINT_PAGE_FLAGS = {"machine check" => 1 << 4, "bad page" => 1 << 5, "oops" => 1 << 7, "soft lockup" => 1 << 14}.freeze
+
+  # The flags stay set until reboot, so act only when they change: paging
+  # on every pulse would cancel an operator's resolve of the page.
+  def kernel_taint_pulse(session, previous_pulse)
+    taint = begin
+      Integer(session[:ssh_session].exec!("cat /proc/sys/kernel/tainted").strip, 10)
+    rescue IOError, Errno::ECONNRESET
+      raise
+    rescue => e
+      Clog.emit("Kernel taint read exception on VmHost #{ubid}", Util.exception_to_hash(e))
+      return previous_pulse.slice(:kernel_taint_flags)
+    end
+
+    flags = KERNEL_TAINT_PAGE_FLAGS.filter_map { |name, bit| name if taint.anybits?(bit) }
+    unless flags == previous_pulse[:kernel_taint_flags]
+      if flags.empty?
+        Page.from_tag_parts("VmHostKernelTainted", id)&.incr_resolve
+      else
+        Prog::PageNexus.assemble("#{ubid} kernel tainted (#{flags.join(", ")}): investigate", ["VmHostKernelTainted", id], ubid, resource_id: id, severity: "warning", extra_data: {"taint" => taint})
+      end
+    end
+
+    {kernel_taint_flags: flags}
   end
 
   # DNS egress failures page (severity warning) instead of feeding the

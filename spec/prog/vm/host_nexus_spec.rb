@@ -910,14 +910,15 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.destroy }.to nap(15)
     end
 
-    it "deletes and exits, resolving dns egress pages" do
+    it "deletes and exits, resolving dns egress and kernel taint pages" do
       vm_host.update(allocation_state: "draining")
       Prog::PageNexus.assemble("#{vm_host.ubid} IPv6 DNS egress failing", ["VmHostDnsEgressIpv6", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
-      page = Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id)
+      Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
+      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id)]
       expect(vm_host).to receive(:destroy)
       expect(sshable).to receive(:destroy)
       expect { nx.destroy }.to exit({"msg" => "vm host deleted"})
-      expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true])
     end
   end
 
