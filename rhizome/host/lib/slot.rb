@@ -43,7 +43,7 @@ class Slot
 
   def create
     create_user
-    destroy_network if exists?
+    destroy_network
 
     r("ip", "netns", "add", netns)
     r("ip", "link", "add", veth_host, "type", "veth", "peer", "name", veth_ns)
@@ -120,10 +120,9 @@ class Slot
     r("ip", "netns", "exec", netns, "nft", "-f", "-", stdin: ruleset)
   end
 
+  # Deleting the namespace takes the veth with it, but asynchronously.
   def destroy_network
-    r("ip", "netns", "del", netns)
-    r("ip", "link", "del", veth_host)
-  rescue CommandFail
-    nil
+    r("ip", "link", "del", veth_host) if File.exist?("/sys/class/net/#{veth_host}")
+    r("ip", "netns", "del", netns) if exists?
   end
 end
