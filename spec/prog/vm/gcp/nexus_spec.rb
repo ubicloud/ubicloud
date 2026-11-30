@@ -1631,19 +1631,19 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       before { AssignedVmAddress.create(dst_vm_id: vm.id, ip: "10.0.0.1/32") }
 
       it "naps if the port is not open yet" do
-        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1).and_raise Errno::ECONNREFUSED
+        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).and_raise Errno::ECONNREFUSED
         expect { nx.wait_sshable }.to nap(1)
         expect(nx.ssh_port_open).to be_nil
       end
 
       it "hops to create_billing_record if sshable" do
-        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
         expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
         expect { nx.wait_sshable }.to hop("create_billing_record")
       end
 
       it "naps and remembers the open port if the ssh key is not installed yet" do
-        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
         expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5).and_raise Net::SSH::AuthenticationFailed.new("runneradmin")
         expect { nx.wait_sshable }.to nap(1)
         expect(nx.ssh_port_open).to be true
@@ -1657,7 +1657,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       end
 
       it "naps if the ssh command times out" do
-        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 1)
+        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
         expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5).and_raise Sshable::SshTimeout.new("true", "", "", nil, nil)
         expect { nx.wait_sshable }.to nap(1)
         expect(nx.ssh_port_open).to be true
@@ -1690,7 +1690,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       before do
         mgmt_nic
         vm.sshable.update(host: "35.212.0.9")
-        expect(Socket).to receive(:tcp).with("35.212.0.9", 22, connect_timeout: 1)
+        expect(Socket).to receive(:tcp).with("35.212.0.9", 22, connect_timeout: 0.5)
         expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
       end
 
