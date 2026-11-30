@@ -23,9 +23,13 @@ class CloverAdmin < Roda
     TableFormButton.new(text, attributes)
   end
 
-  TableCost = Data.define(:cost) do
+  TableCost = Data.define(:cost, :digits) do
+    def initialize(cost:, digits: 2)
+      super
+    end
+
     def to_s
-      cost ? format("$%.2f", cost).gsub(/(\d)(?=(\d{3})+\.)/, '\1,') : "-"
+      cost ? format("$%.#{digits}f", cost).gsub(/(\d)(?=(\d{3})+(?:\.|\z))/, '\1,') : "-"
     end
   end
 
@@ -2237,16 +2241,18 @@ class CloverAdmin < Roda
     end
 
     r.get "github-runner-revenue" do
-      if typecast_params.str("period") == "day"
-        @period = "day"
-        period_days = 1
-      else
+      today = Date.today
+      if typecast_params.str("period") == "week"
         @period = "week"
         period_days = 7
+        end_date = today - today.cwday + 8
+      else
+        @period = "day"
+        period_days = 1
+        end_date = today + 1
       end
       runner_rates = BillingRate.from_resource_type("GitHubRunnerMinutes").to_h { [it["id"], it] }
       @first_day = Date.new(2026, 11, 24)
-      end_date = Date.today
       billed_since = runner_rates.each_value.map { it["active_from"] }.min.to_date
       max_count = (end_date - billed_since).to_i / period_days
       @count = [typecast_params.pos_int("count") || 8, max_count].min
@@ -2282,7 +2288,7 @@ class CloverAdmin < Roda
         end
       end
 
-      split_cost = ->(bucket, key) { bucket[:split_recorded] ? table_cost(bucket[key]) : "-" }
+      split_cost = ->(bucket, key) { bucket[:split_recorded] ? table_cost(bucket[key], 0) : "-" }
       @data = buckets.map do |bucket|
         spilled = bucket[:spilled_standard] + bucket[:spilled_premium]
         total = bucket[:metal_standard] + bucket[:metal_premium] + spilled
@@ -2293,7 +2299,7 @@ class CloverAdmin < Roda
           "Spilled Standard" => split_cost.call(bucket, :spilled_standard),
           "Metal Premium" => split_cost.call(bucket, :metal_premium),
           "Spilled Premium" => split_cost.call(bucket, :spilled_premium),
-          "Total" => table_cost(total),
+          "Total" => table_cost(total, 0),
           "Spilled Share" => spilled_share,
         }
       end
