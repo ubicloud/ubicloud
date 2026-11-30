@@ -530,6 +530,7 @@ RSpec.describe VmHost do
       expect(ssh_session).to receive(:_exec!).with("sudo rm #{file_path}").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       expect(ssh_session).to receive(:_exec!).with("journalctl -kS -1min --no-pager").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("random ok logs", 0))
       expect(ssh_session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc hpet acpi_pm \n", 0))
+      expect(ssh_session).to receive(:_exec!).with("timeout 10 sudo systemctl show --property=SystemState --value").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("running\n", 0))
       expect(vm_host.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("up")
 
       expect(ssh_session).to receive(:_exec!).with("readlink -f /dev/disk/by-id/wwn-random-id1").and_raise Sshable::SshError
@@ -595,6 +596,7 @@ RSpec.describe VmHost do
       stub_empty_lsblk
       expect(ssh_session).to receive(:_exec!).with("journalctl -kS -1min --no-pager").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       expect(ssh_session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc\n", 0))
+      expect(ssh_session).to receive(:_exec!).with("timeout 10 sudo systemctl show --property=SystemState --value").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("running\n", 0))
     end
 
     it "checks pulse with nvme errors" do
@@ -831,6 +833,19 @@ RSpec.describe VmHost do
       expect(ssh_session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("hpet acpi_pm \n", 0))
       expect(Clog).to receive(:emit).with("unexpected clock source", Hash).and_call_original
       expect(vm_host.check_clock_source(ssh_session)).to be false
+    end
+  end
+
+  describe "#check_systemd_responds" do
+    it "succeeds if systemctl answers" do
+      expect(ssh_session).to receive(:_exec!).with("timeout 10 sudo systemctl show --property=SystemState --value").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("running\n", 0))
+      expect(vm_host.check_systemd_responds(ssh_session)).to be true
+    end
+
+    it "fails if systemctl times out" do
+      expect(ssh_session).to receive(:_exec!).with("timeout 10 sudo systemctl show --property=SystemState --value").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 124))
+      expect(Clog).to receive(:emit).with("systemd does not respond", {systemd_not_responding: {vm_host_ubid: vm_host.ubid}}).and_call_original
+      expect(vm_host.check_systemd_responds(ssh_session)).to be false
     end
   end
 
