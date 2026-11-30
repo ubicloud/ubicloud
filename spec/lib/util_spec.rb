@@ -1,8 +1,31 @@
 # frozen_string_literal: true
 
 require_relative "../spec_helper"
+require "tmpdir"
 
 RSpec.describe Util do
+  describe "#safe_write_to_file" do
+    it "creates the directory, writes the file and leaves no other file behind" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "sub", "bundle.crt")
+        described_class.safe_write_to_file(path, "certs")
+        expect(File.read(path)).to eq("certs")
+        expect(Dir.children(File.join(dir, "sub"))).to eq(["bundle.crt"])
+      end
+    end
+
+    it "removes the temp file and keeps the old file when the rename fails" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "bundle.crt")
+        File.write(path, "old")
+        expect(File).to receive(:rename).and_raise(Errno::EACCES)
+        expect { described_class.safe_write_to_file(path, "certs") }.to raise_error(Errno::EACCES)
+        expect(File.read(path)).to eq("old")
+        expect(Dir.children(dir)).to eq(["bundle.crt"])
+      end
+    end
+  end
+
   describe "#rootish_ssh" do
     it "can execute a command" do
       expected_options = Sshable::COMMON_SSH_ARGS.merge(key_data: ["key1", "key2"])
