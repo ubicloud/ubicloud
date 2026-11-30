@@ -401,7 +401,7 @@ module Scheduling::Allocator
     end
 
     def is_valid
-      @allocations.all? { it.is_valid }
+      (!@request.ip4_enabled || @candidate_host[:ipv4_available]) && @allocations.all? { it.is_valid }
     end
 
     def allocate(vm)
@@ -430,6 +430,10 @@ module Scheduling::Allocator
         available_storage_gib: storage_devices.sum { it[:available_storage_gib] },
         total_storage_gib: storage_devices.sum { it[:total_storage_gib] },
         storage_devices: storage_devices.map { it.transform_keys(&:to_s) },
+        ipv4_available: !DB[:ipv4_address]
+          .where(cidr: vm_host.assigned_subnets_dataset.select(:cidr))
+          .exclude(vm_host.assigned_vm_addresses_dataset.where(ip: Sequel[:ipv4_address][:ip]).select(1).exists)
+          .empty?,
       )
 
       allocation = Allocation.new(candidate_host, @request)

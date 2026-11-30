@@ -603,6 +603,7 @@ RSpec.describe Scheduling::Allocator do
        used_cores: 3,
        total_hugepages_1g: 32,
        used_hugepages_1g: 9,
+       ipv4_available: true,
        num_gpus: 0,
        available_gpus: 0,
        vm_host_id: "15e11815-3d4f-8771-9cac-ce4cdcbda5c1",
@@ -1206,6 +1207,24 @@ RSpec.describe Scheduling::Allocator do
       expect(al1.allocate(vm1)).not_to be_nil
       expect(al2.allocate(vm2)).to be_nil
       expect(vm2.reload.vm_host_id).to be_nil
+    end
+
+    it "skips a host whose last IPv4 address a concurrent allocation took" do
+      address = VmHost.first.assigned_subnets.first
+      other_vm = create_vm
+      3.times { AssignedVmAddress.create(dst_vm_id: other_vm.id, ip: address.cidr.nth(it).to_s, address_id: address.id) }
+      vm1 = create_vm(ip4_enabled: true)
+      vm2 = create_vm(ip4_enabled: true)
+      vm3 = create_vm
+      ip6_req = create_req(vm, vol)
+      ip6_req.ip4_enabled = false
+      al1 = Al::Allocation.ranked_allocations(create_req(vm, vol)).first
+      al2 = Al::Allocation.ranked_allocations(create_req(vm, vol)).first
+      al3 = Al::Allocation.ranked_allocations(ip6_req).first
+      expect(al1.allocate(vm1)).not_to be_nil
+      expect(al2.allocate(vm2)).to be_nil
+      expect(vm2.reload.vm_host_id).to be_nil
+      expect(al3.allocate(vm3)).not_to be_nil
     end
 
     it "succeeds allocation when track_written is set and host has vhost block backend v0.4.1+" do
