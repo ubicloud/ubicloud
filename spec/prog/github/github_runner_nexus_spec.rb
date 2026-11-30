@@ -2039,7 +2039,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(runner.destroy_set?).to be(true)
     end
 
-    it "naps if the runner-script is running" do
+    it "naps for five minutes if the runner-script is running a job" do
+      expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
+
+      expect { nx.wait }.to nap(300)
+    end
+
+    it "naps for a minute if the runner-script is running but has not picked a job" do
+      runner.update(workflow_job: nil)
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
 
       expect { nx.wait }.to nap(60)

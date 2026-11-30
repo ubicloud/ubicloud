@@ -883,7 +883,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     end
 
     check_workflow_job
-    nap 60
+    nap(github_runner.has_workflow_job_info? ? 5 * 60 : 60)
   end
 
   def check_workflow_job
