@@ -38,6 +38,10 @@ class VmHost < Sequel::Model
 
   PACKET_LOSS_PROBE_PEER_COUNT = 4
 
+  def ember
+    @ember ||= VmHostEmber.new(self) if accepts_embers
+  end
+
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
   end
