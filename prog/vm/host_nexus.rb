@@ -162,7 +162,11 @@ class Prog::Vm::HostNexus < Prog::Base
       end
     end
 
-    reap(:setup_hugepages, reaper:)
+    reap(:setup_veth_gro, reaper:)
+  end
+
+  label def setup_veth_gro
+    hop_push :setup_hugepages, Prog::SetupVethGro, new_frame: {"enable" => true}
   end
 
   label def setup_hugepages
