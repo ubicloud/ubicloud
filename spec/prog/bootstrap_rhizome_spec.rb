@@ -93,6 +93,9 @@ echo \#\ Supported\ HostKey\ algorithms\ by\ order\ of\ preference.'
 '\#\ Reduce\ the\ time\ allowed\ for\ login.'
 'LoginGraceTime\ 20s'
 ' | sudo tee /etc/ssh/sshd_config.d/10-clover.conf > /dev/null
+if [ -f /etc/pam.d/sshd ] && ! grep -q 'pam_succeed_if.so quiet user = rhizome' /etc/pam.d/sshd; then
+  sudo sed -i -E '/^session[[:blank:]]+optional[[:blank:]]+pam_motd[.]so/i session [success=1 default=ignore] pam_succeed_if.so quiet user = rhizome' /etc/pam.d/sshd
+fi
 echo ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop | sudo tee /home/rhizome/.ssh/authorized_keys > /dev/null
 sync
 FIXTURE
