@@ -76,7 +76,7 @@ class Slot
   def create_user
     return if user_exists?
     r("useradd", "--uid", uid.to_s, "--no-create-home", "--home-dir", dir,
-      "--shell", "/usr/sbin/nologin", "--groups", "kvm", @name)
+      "--shell", "/usr/sbin/nologin", "--groups", "kvm,#{EmberConfig::GROUP}", @name)
   end
 
   def user_exists?

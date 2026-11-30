@@ -40,10 +40,10 @@ RSpec.describe Slot do
   end
 
   describe "#create_user" do
-    it "creates the slot user in the kvm group" do
+    it "creates the slot user in the kvm and ember groups" do
       expect(slot).to receive(:user_exists?).and_return(false)
       expect(slot).to receive(:r).with("useradd", "--uid", slot.uid.to_s, "--no-create-home",
-        "--home-dir", slot.dir, "--shell", "/usr/sbin/nologin", "--groups", "kvm", "emslot0002")
+        "--home-dir", slot.dir, "--shell", "/usr/sbin/nologin", "--groups", "kvm,ember", "emslot0002")
       slot.create_user
     end
 
