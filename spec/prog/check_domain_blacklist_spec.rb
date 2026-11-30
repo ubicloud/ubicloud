@@ -13,6 +13,15 @@ RSpec.describe Prog::CheckDomainBlacklist do
   end
 
   describe "#start" do
+    it "suspends account without checking SURBL if domain is blocked" do
+      DB[:blocked_email_domain].insert(domain: "Suspicious-Domain.com")
+      expect(surbl_dns).not_to receive(:getaddress)
+      expect(Clog).to receive(:emit).with("Account email domain blocked", {account_email_domain_blocked: {account_ubid: account.ubid, domain: "suspicious-domain.com"}}).and_call_original
+
+      expect { prog.start }.to exit({"msg" => "domain is blocked"})
+      expect(account.reload.suspended_at).not_to be_nil
+    end
+
     it "pops if domain is not listed" do
       expect(surbl_dns).to receive(:getaddress).with("suspicious-domain.com.multi.surbl.org").and_raise(Resolv::ResolvError)
 
