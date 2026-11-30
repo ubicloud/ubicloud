@@ -316,7 +316,7 @@ RETURNING *",
           # lease-time value. A concurrent wake wrote through
           # SCHEDULE_NO_LATER_THAN_NOW, guaranteed to differ from it, so
           # the wake-up schedule survives the nap.
-          values[:schedule] = Sequel.lit("CASE WHEN schedule = ? THEN now() + (? * '1 second'::interval) ELSE schedule END", schedule, seconds)
+          values[:schedule] = Sequel.lit("CASE WHEN schedule = ? THEN clock_timestamp() + (? * '1 second'::interval) ELSE schedule END", schedule, seconds)
           modified!(:schedule)
 
           self.try = 0
