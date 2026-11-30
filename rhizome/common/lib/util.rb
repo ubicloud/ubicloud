@@ -7,6 +7,7 @@ require "fileutils"
 require "open3"
 require "shellwords"
 require "openssl"
+require "securerandom"
 require_relative "command"
 
 class CommandFail < RuntimeError
@@ -112,27 +113,19 @@ end
 def safe_write_to_file(filename, content = nil, perm: nil, owner: nil)
   raise ArgumentError, "must provide either content or block" if content.nil? ^ block_given?
 
-  temp_filename = filename + ".tmp"
-  lock_filename = "#{temp_filename}.lock"
-  File.open(lock_filename, File::RDWR | File::CREAT) do |lock_file|
-    lock_file.flock(File::LOCK_EX)
-    # Create the temp at its final mode so content is never written through the
-    # default 0644 nor left there on a mid-write crash. A mode only lands on a
-    # freshly created file, so unlink a temp a crashed run left behind first;
-    # else our content inherits its stale mode. nil perm keeps prior behavior.
-    File.unlink(temp_filename) if perm && File.exist?(temp_filename)
-    if block_given?
-      open_args = perm ? [File::RDWR | File::CREAT, perm] : ["w"]
-      File.open(temp_filename, *open_args) do |f|
-        yield f
-      end
-    else
-      File.write(temp_filename, content, perm: perm)
+  # Concurrent writers each get their own temp file, so no lock is needed.
+  temp_filename = "#{filename}.tmp.#{SecureRandom.hex(8)}"
+  begin
+    File.open(temp_filename, File::WRONLY | File::CREAT | File::EXCL, perm || 0o666) do |f|
+      block_given? ? yield(f) : f.write(content)
+      fsync_or_fail(f)
     end
     # Creation masks the mode by umask; force the exact perm before publishing.
     File.chmod(perm, temp_filename) if perm
     FileUtils.chown(owner, owner, temp_filename) if owner
     File.rename(temp_filename, filename)
+  ensure
+    rm_if_exists(temp_filename)
   end
 end
 

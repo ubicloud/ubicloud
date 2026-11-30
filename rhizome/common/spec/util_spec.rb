@@ -41,22 +41,54 @@ RSpec.describe "util" do
       expect { safe_write_to_file("test", "content") {} }.to raise_error(ArgumentError, /must provide either content or block/)
     end
 
-    it "locks next to the target instead of leaking a digest-named file into /tmp" do
-      Dir.mktmpdir do |dir|
-        path = "#{dir}/test.txt"
-        safe_write_to_file(path, "string content")
-        expect(File.exist?("#{path}.tmp.lock")).to be true
-        # The old scheme keyed on a digest of the temp path, so every distinct
-        # target left a permanent inode in /tmp. Nothing lands there now.
-        expect(File.exist?("/tmp/#{OpenSSL::Digest::SHA256.hexdigest("#{path}.tmp")}.lock")).to be false
-      end
-    end
-
-    it "supports passing a string for file content" do
+    it "supports passing a string for file content and leaves no other file behind" do
       Dir.mktmpdir do |dir|
         path = "#{dir}/test.txt"
         safe_write_to_file(path, "string content")
         expect(File.read(path)).to eq("string content")
+        expect(Dir.children(dir)).to eq(["test.txt"])
+      end
+    end
+
+    it "fsyncs the content before publishing it" do
+      Dir.mktmpdir do |dir|
+        path = "#{dir}/test.txt"
+        expect(self).to receive(:fsync_or_fail).and_wrap_original do |orig, f|
+          expect(File.exist?(path)).to be false
+          orig.call(f)
+        end
+        safe_write_to_file(path, "string content")
+        expect(File.read(path)).to eq("string content")
+      end
+    end
+
+    it "gives a concurrent writer of the same file its own temp file" do
+      Dir.mktmpdir do |dir|
+        path = "#{dir}/test.txt"
+        safe_write_to_file(path) do |outer|
+          outer.write("outer")
+          safe_write_to_file(path) do |inner|
+            expect(inner.path).not_to eq(outer.path)
+            inner.write("inner")
+          end
+        end
+        expect(File.read(path)).to eq("outer")
+        expect(Dir.children(dir)).to eq(["test.txt"])
+      end
+    end
+
+    it "removes the temp file and keeps the old file when the write fails" do
+      Dir.mktmpdir do |dir|
+        path = "#{dir}/test.txt"
+        File.write(path, "old")
+        expect {
+          safe_write_to_file(path) do |f|
+            f.write("partial")
+            raise "write failed"
+          end
+        }.to raise_error(RuntimeError, "write failed")
+        expect(File.read(path)).to eq("old")
+        expect(Dir.children(dir)).to eq(["test.txt"])
       end
     end
 
@@ -67,17 +99,6 @@ RSpec.describe "util" do
           f.write("block content")
         end
         expect(File.read(path)).to eq("block content")
-      end
-    end
-
-    it "drops a stale temp so the block path never publishes an old tail" do
-      Dir.mktmpdir do |dir|
-        path = "#{dir}/test.txt"
-        File.write("#{path}.tmp", "stale-and-longer-than-the-new-content")
-        safe_write_to_file(path) do |f|
-          f.write("fresh")
-        end
-        expect(File.read(path)).to eq("fresh")
       end
     end
 
@@ -101,44 +122,29 @@ RSpec.describe "util" do
       end
     end
 
-    it "writes string content into a fresh perm-mode temp when a crashed run left a stale one" do
+    it "writes the content through a temp file that is already at the requested perm" do
       Dir.mktmpdir do |dir|
         path = "#{dir}/test.txt"
-        File.write("#{path}.tmp", "stale")
-        File.chmod(0o644, "#{path}.tmp")
-        mode_at_finalize = nil
-        expect(File).to receive(:chmod).and_wrap_original do |orig, mode, file|
-          mode_at_finalize = File.stat(file).mode & 0o777
-          orig.call(mode, file)
+        safe_write_to_file(path, perm: 0o600) do |f|
+          expect(File.stat(f.path).mode & 0o777).to eq(0o600)
+          f.write("block content")
         end
-        safe_write_to_file(path, "string content", perm: 0o600)
-        # Content was written into a fresh 0600 temp, never the stale 0644 one.
-        expect(mode_at_finalize).to eq(0o600)
-        expect(File.read(path)).to eq("string content")
-        expect(File.stat(path).mode & 0o777).to eq(0o600)
+        expect(File.read(path)).to eq("block content")
       end
     end
 
-    it "writes block content into a fresh perm-mode temp when a crashed run left a stale one" do
+    it "creates the file with the default mode when no perm is given" do
       Dir.mktmpdir do |dir|
         path = "#{dir}/test.txt"
-        File.write("#{path}.tmp", "stale-and-longer-than-the-new-content")
-        File.chmod(0o644, "#{path}.tmp")
-        safe_write_to_file(path, perm: 0o600) do |f|
-          # The block writes into a temp that is already at perm, not the stale one.
-          expect(File.stat("#{path}.tmp").mode & 0o777).to eq(0o600)
-          f.write("fresh")
-        end
-        # The stale temp was dropped, so none of its content survives.
-        expect(File.read(path)).to eq("fresh")
-        expect(File.stat(path).mode & 0o777).to eq(0o600)
+        safe_write_to_file(path, "string content")
+        expect(File.stat(path).mode & 0o777).to eq(0o666 & ~File.umask)
       end
     end
 
     it "chowns the file to the owner before publishing it" do
       Dir.mktmpdir do |dir|
         path = "#{dir}/test.txt"
-        expect(FileUtils).to receive(:chown).with("vmuser", "vmuser", "#{path}.tmp")
+        expect(FileUtils).to receive(:chown).with("vmuser", "vmuser", a_string_starting_with("#{path}.tmp."))
         safe_write_to_file(path, "string content", perm: 0o600, owner: "vmuser")
         expect(File.read(path)).to eq("string content")
         expect(File.stat(path).mode & 0o777).to eq(0o600)
