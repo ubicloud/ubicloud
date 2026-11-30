@@ -27,8 +27,8 @@ class VmHost < Sequel::Model
 
   plugin ResourceMethods
   plugin SemaphoreMethods, :checkup, :reboot, :hardware_reset, :destroy, :graceful_reboot, :configure_metrics, :patch,
-    :enable_csum_guard, :disable_csum_guard, :upgrade_ubiblk, :configure_storage_trim,
-    :configure_log_limits
+    :enable_csum_guard, :disable_csum_guard, :enable_veth_gro, :disable_veth_gro,
+    :upgrade_ubiblk, :configure_storage_trim, :configure_log_limits
   include HealthMonitorMethods
   include MetricsTargetMethods
 

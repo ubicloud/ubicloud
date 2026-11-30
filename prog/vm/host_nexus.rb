@@ -451,6 +451,14 @@ TIMER
       hop_disable_csum_guard
     end
 
+    when_enable_veth_gro_set? do
+      hop_enable_veth_gro
+    end
+
+    when_disable_veth_gro_set? do
+      hop_disable_veth_gro
+    end
+
     when_upgrade_ubiblk_set? do
       hop_upgrade_ubiblk
     end
@@ -500,6 +508,24 @@ TIMER
     end
 
     push Prog::SetupCsumGuard, {"enable" => false}
+  end
+
+  label def enable_veth_gro
+    if retval
+      decr_enable_veth_gro
+      hop_wait
+    end
+
+    push Prog::SetupVethGro, {"enable" => true}
+  end
+
+  label def disable_veth_gro
+    if retval
+      decr_disable_veth_gro
+      hop_wait
+    end
+
+    push Prog::SetupVethGro, {"enable" => false}
   end
 
   label def upgrade_ubiblk

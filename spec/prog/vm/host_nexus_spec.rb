@@ -447,6 +447,43 @@ RSpec.describe Prog::Vm::HostNexus do
     end
   end
 
+  describe "#enable_veth_gro" do
+    it "pushes the setup program to enable veth GRO" do
+      expect { nx.enable_veth_gro }.to hop("start", "SetupVethGro") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => true)
+      }
+    end
+
+    it "decrements the semaphore and hops to wait once veth GRO is installed" do
+      nx.incr_enable_veth_gro
+      nx.strand.retval = {"msg" => "veth gro installed"}
+      expect { nx.enable_veth_gro }.to hop("wait")
+      expect(vm_host.enable_veth_gro_set?).to be false
+    end
+
+    it "decrements the semaphore and hops to wait after a failed install, which paged" do
+      nx.incr_enable_veth_gro
+      nx.strand.retval = {"msg" => "veth gro install failed"}
+      expect { nx.enable_veth_gro }.to hop("wait")
+      expect(vm_host.enable_veth_gro_set?).to be false
+    end
+  end
+
+  describe "#disable_veth_gro" do
+    it "pushes the setup program to disable veth GRO" do
+      expect { nx.disable_veth_gro }.to hop("start", "SetupVethGro") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => false)
+      }
+    end
+
+    it "decrements the semaphore and hops to wait once veth GRO is uninstalled" do
+      nx.incr_disable_veth_gro
+      nx.strand.retval = {"msg" => "veth gro uninstalled"}
+      expect { nx.disable_veth_gro }.to hop("wait")
+      expect(vm_host.disable_veth_gro_set?).to be false
+    end
+  end
+
   describe "#upgrade_ubiblk" do
     let(:version) { Config.vhost_block_backend_version }
 
@@ -788,6 +825,22 @@ RSpec.describe Prog::Vm::HostNexus do
       nx.incr_enable_csum_guard
       nx.incr_disable_csum_guard
       expect { nx.wait }.to hop("enable_csum_guard")
+    end
+
+    it "hops to enable_veth_gro when needed" do
+      nx.incr_enable_veth_gro
+      expect { nx.wait }.to hop("enable_veth_gro")
+    end
+
+    it "hops to disable_veth_gro when needed" do
+      nx.incr_disable_veth_gro
+      expect { nx.wait }.to hop("disable_veth_gro")
+    end
+
+    it "enables veth GRO before disabling it when both are set" do
+      nx.incr_enable_veth_gro
+      nx.incr_disable_veth_gro
+      expect { nx.wait }.to hop("enable_veth_gro")
     end
 
     it "hops to unavailable based on the host's available status" do
