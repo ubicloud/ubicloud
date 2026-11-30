@@ -626,6 +626,26 @@ RSpec.describe StorageVolume do
       sv.vhost_backend_create_config(encryption_key, key_wrapping_secrets)
     end
 
+    [[nil, 1000], [50, 50]].each do |param, expected|
+      it "writes a poll timeout of #{expected} us to the v2 config when given #{param.inspect}" do
+        params = {
+          "disk_index" => 2,
+          "device_id" => "xyz01",
+          "encrypted" => true,
+          "size_gib" => 12,
+          "vhost_block_backend_version" => "v0.4.0",
+        }
+        params["poll_timeout_us"] = param if param
+        sv = described_class.new("test", params)
+        expect(sv).to receive(:write_through_device?).and_return(false)
+        expect(sv).to receive(:write_config_file).with("/var/storage/test/2/vhost-backend-secrets.conf", anything)
+        expect(sv).to receive(:write_config_file).with("/var/storage/test/2/vhost-backend.conf", satisfy { |content|
+          content.split("\n").include?("poll_timeout_us = #{expected}")
+        })
+        sv.vhost_backend_create_config(encryption_key, key_wrapping_secrets)
+      end
+    end
+
     it "enables disposable volume optimizations in the v2 config when asked" do
       sv = described_class.new("test", {
         "disk_index" => 2,
