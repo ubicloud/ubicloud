@@ -592,7 +592,7 @@ RSpec.describe Prog::Vm::HostNexus do
       Strand.create(parent_id: st.id, prog: "LearnCpu", label: "start", exitval: {"arch" => "arm64", "total_sockets" => 2, "total_dies" => 3, "total_cores" => 4, "total_cpus" => 5, "cpu_numa_nodes" => [0, 0, 1, 1, nil], "cpu_cores" => [0, 1, 2, 3, 0]})
       Strand.create(parent_id: st.id, prog: "ArbitraryOtherProg", label: "start", exitval: {})
 
-      expect { nx.wait_prep }.to hop("setup_hugepages")
+      expect { nx.wait_prep }.to hop("setup_veth_gro")
 
       vm_host.reload
       expect(vm_host.total_mem_gib).to eq 1
@@ -609,7 +609,7 @@ RSpec.describe Prog::Vm::HostNexus do
     it "makes the io cpus whole cores when a core's hyperthreads are not numbered next to each other" do
       Strand.create(parent_id: st.id, prog: "LearnCpu", label: "start", exitval: {"arch" => "x64", "total_sockets" => 1, "total_dies" => 1, "total_cores" => 4, "total_cpus" => 8, "cpu_numa_nodes" => [0] * 8, "cpu_cores" => [0, 1, 2, 3, 0, 1, 2, 3]})
 
-      expect { nx.wait_prep }.to hop("setup_hugepages")
+      expect { nx.wait_prep }.to hop("setup_veth_gro")
 
       expect(VmHostCpu.where(vm_host_id: vm_host.id, io: true).select_order_map(:cpu_number)).to eq [0, 4]
       expect(vm_host.reload.used_cores).to eq 1
@@ -628,6 +628,14 @@ RSpec.describe Prog::Vm::HostNexus do
     it "donates to children if they are not exited yet" do
       Strand.create(parent_id: st.id, prog: "LearnCpu", label: "start", lease: Time.now + 10)
       expect { nx.wait_prep }.to nap(120)
+    end
+  end
+
+  describe "#setup_veth_gro" do
+    it "pushes the setup program, returning to setup_hugepages" do
+      expect { nx.setup_veth_gro }.to hop("start", "SetupVethGro") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => true, "link" => ["Vm::HostNexus", "setup_hugepages"])
+      }
     end
   end
 
