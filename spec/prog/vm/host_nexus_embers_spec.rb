@@ -58,6 +58,12 @@ RSpec.describe Prog::Vm::HostNexus do
     expect(vm_host.reload.ember_restore_signature).to eq("AuthenticAMD-25-97-2/#{Config.ember_ch_version}")
   end
 
+  it "refuses a CPU it cannot identify" do
+    expect(sshable).to receive(:_cmd).with("cat /proc/cpuinfo").and_return("CPU implementer\t: 0x41\nCPU part\t: 0xd0c\n")
+    expect { nx.learn_ember_signature }.to raise_error(RuntimeError, "no vendor_id in /proc/cpuinfo of #{vm_host.ubid}")
+    expect(vm_host.reload.ember_restore_signature).to be_nil
+  end
+
   describe "after a reboot" do
     it "sets the slots up again" do
       expect(sshable).to receive(:available?).and_return(true)

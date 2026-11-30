@@ -534,7 +534,9 @@ TIMER
   # with the same signature.
   label def learn_ember_signature
     cpuinfo = sshable.cmd("cat /proc/cpuinfo")
-    fields = ["vendor_id", "cpu family", "model", "stepping"].map { cpuinfo[/^#{Regexp.escape(it)}\s*:\s*(.+)$/, 1].to_s.strip }
+    fields = ["vendor_id", "cpu family", "model", "stepping"].map do |field|
+      cpuinfo[/^#{Regexp.escape(field)}\s*:\s*(.+)$/, 1]&.strip || fail("no #{field} in /proc/cpuinfo of #{vm_host.ubid}")
+    end
     vm_host.update(ember_restore_signature: "#{fields.join("-")}/#{Config.ember_ch_version}")
     hop_start_slices
   end
