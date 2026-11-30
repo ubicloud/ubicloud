@@ -142,6 +142,14 @@ class Clover
     end
   end
 
+  # An address caught misusing the lab is told so, and where to write if
+  # that is wrong, rather than given an error that invites retrying.
+  def postgres_ember_check_ban(ip)
+    if PostgresEmberBan.banned?(ip)
+      fail CloverError.new(403, "AccessPaused", PostgresEmberBan::MESSAGE)
+    end
+  end
+
   # A name a database can be created under: a hostname label, and not one
   # shaped like an ember id, which is what a lookup tries first.
   def postgres_ember_check_name(name)
@@ -345,6 +353,8 @@ class Clover
   # only. A name already taken answers with its route, so a race between two
   # first connections leaves one database and a failed login for the loser.
   def postgres_ember_create_on_connect
+    ip = typecast_params.nonempty_str!("client_ip")
+    postgres_ember_check_ban(ip)
     label = typecast_params.nonempty_str!("host").split(".").first.to_s
     if (existing = postgres_ember_from_hostname(label))
       return postgres_ember_route_response(existing)
@@ -359,7 +369,6 @@ class Clover
       fail CloverError.new(400, "InvalidRequest", "Database names are lowercase letters, digits and underscores")
     end
 
-    ip = typecast_params.nonempty_str!("client_ip")
     postgres_ember_check_anonymous_limit(ip, "databases")
 
     token = SecureRandom.urlsafe_base64(32)

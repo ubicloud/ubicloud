@@ -243,6 +243,15 @@ section {
   color: var(--orange-700);
 }
 
+.notice.banned {
+  margin: 0 0 1.5rem;
+  border-color: var(--red-700);
+}
+
+.notice.banned strong {
+  color: var(--red-700);
+}
+
 /* Cards; the labs index lists labs as cards */
 
 .card {

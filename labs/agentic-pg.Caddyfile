@@ -30,6 +30,29 @@ agentic-pg.labs.ubicloud.app {
 		}
 	}
 
+	# The page itself is only for addresses that are not banned. The control
+	# plane says which; a banned one gets the ban page in its place, and the
+	# page is never cached, so a ban takes effect on the next visit.
+	@page path / /index.html
+	handle @page {
+		root * /srv/labs/agentic-pg.labs.ubicloud.app
+		header Cache-Control "no-cache"
+		forward_auth 127.0.0.1:9292 {
+			uri /postgres-ember/access
+			header_up Host api.agentic-pg.labs.ubicloud.app
+			header_up -X-Forwarded-Host
+			header_up X-Real-IP {remote_host}
+			@banned status 403
+			handle_response @banned {
+				rewrite * /banned.html
+				file_server {
+					status 403
+				}
+			}
+		}
+		file_server
+	}
+
 	handle {
 		root * /srv/labs/agentic-pg.labs.ubicloud.app
 		file_server

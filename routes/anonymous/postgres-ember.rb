@@ -18,6 +18,14 @@ class Clover
       fail CloverError.new(501, "NotImplemented", "Anonymous embers are not enabled")
     end
     postgres_ember_record_request
+    postgres_ember_check_ban(request.ip)
+
+    # Asked by the web server before it serves the lab's page, so a banned
+    # address gets the ban page instead; getting this far means it is not.
+    r.get "access" do
+      no_audit_log
+      204
+    end
 
     r.post true do
       anonymous_postgres_ember_create

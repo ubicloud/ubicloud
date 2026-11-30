@@ -55,6 +55,22 @@
 
   const visitPassword = random(ALPHANUMERIC, 20);
 
+  // An address caught misusing the lab is turned away from all of it, and
+  // the page says so once, at the top, instead of failing piece by piece.
+  let banned = false;
+  const checkBanned = async (response) => {
+    if (response.status !== 403) return false;
+    const body = await response.clone().json().catch(() => ({}));
+    if (body.error?.type !== "AccessPaused") return false;
+    if (!banned) {
+      banned = true;
+      $("banned").replaceChildren(el("strong", {}, "Access paused. "), body.error.message);
+      $("banned").hidden = false;
+      document.querySelectorAll("form input, form textarea, form button").forEach((node) => (node.disabled = true));
+    }
+    return true;
+  };
+
   const credentials = () => {
     const name = nameInput.value.trim().toLowerCase();
     const saved = remembered()[name];
@@ -370,7 +386,7 @@
 
   const poll = async (myGeneration) => {
     const { name, password, valid } = credentials();
-    if (!valid || myGeneration !== generation || inFlight === myGeneration) return;
+    if (banned || !valid || myGeneration !== generation || inFlight === myGeneration) return;
     clearTimeout(pollTimer);
     inFlight = myGeneration;
     try {
@@ -379,7 +395,7 @@
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ name, password }),
       });
-      if (myGeneration !== generation) return;
+      if (myGeneration !== generation || await checkBanned(response)) return;
       if (response.ok) {
         remember(name, password);
         latest = await response.json();
@@ -466,6 +482,10 @@
         feedbackForm.replaceChildren(el("p", { class: "thanks" }, el("strong", {}, "Thank you."), " We read every message."));
         return;
       }
+      if (await checkBanned(response)) {
+        status.textContent = "";
+        return;
+      }
       const body = await response.json().catch(() => ({}));
       status.textContent = body.error?.message || "That did not go through. Please try again.";
     } catch {
@@ -478,7 +498,7 @@
   const showSocial = async () => {
     try {
       const response = await fetch("/postgres-ember/stats", { headers: { Accept: "application/json" } });
-      if (!response.ok) return;
+      if (await checkBanned(response) || !response.ok) return;
       const { running } = await response.json();
       $("social").hidden = running < SOCIAL_FROM;
       $("social-text").textContent = `${running.toLocaleString()} databases running right now`;

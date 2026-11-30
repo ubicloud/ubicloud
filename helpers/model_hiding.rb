@@ -36,6 +36,7 @@ class Clover < Roda
         ::ParseableResource => [:client_for_project],
         ::PaymentMethod => [:fraud?],
         ::PostgresEmber => [:[], :anonymous_count_for, :anonymous_totals, :first, :where],
+        ::PostgresEmberBan => [:ban, :banned?],
         ::PostgresEmberFeedback => [:create, :recent_count_for],
         ::PostgresLogDestination => [:url_prefix],
         ::PostgresResource => [:default_version, :ha_type_none, :generate_postgres_options, :maintenance_hour_options, :maintenance_window_days_mask],
