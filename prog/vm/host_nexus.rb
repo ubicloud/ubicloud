@@ -522,12 +522,18 @@ TIMER
       sshable.d_clean("ember_setup")
       hop_learn_ember_signature
     when "Failed"
-      fail "ember setup failed on #{vm_host.ubid}"
+      Clog.emit("Retrying ember setup", ember_setup_failed: {vm_host_ubid: vm_host.ubid, logs: sshable.d_logs("ember_setup", lines: 20)})
+      start_ember_setup
+      nap 60
     when "NotStarted"
-      sshable.d_run("ember_setup", "sudo", "host/bin/ember", "setup", stdin: {"host" => vm_host.ember.host_config}.to_json)
+      start_ember_setup
     end
 
     nap 5
+  end
+
+  def start_ember_setup
+    sshable.d_run("ember_setup", "sudo", "timeout", "10m", "host/bin/ember", "setup", stdin: {"host" => vm_host.ember.host_config}.to_json)
   end
 
   # x86 snapshot restore checks CPUID, so templates only restore on hosts

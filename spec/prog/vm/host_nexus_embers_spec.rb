@@ -24,7 +24,7 @@ RSpec.describe Prog::Vm::HostNexus do
   describe "#prep_embers" do
     it "starts the slot setup" do
       expect(sshable).to receive(:d_check).with("ember_setup").and_return("NotStarted")
-      expect(sshable).to receive(:d_run).with("ember_setup", "sudo", "host/bin/ember", "setup",
+      expect(sshable).to receive(:d_run).with("ember_setup", "sudo", "timeout", "10m", "host/bin/ember", "setup",
         stdin: {"host" => vm_host.ember.host_config}.to_json)
       expect { nx.prep_embers }.to nap(5)
     end
@@ -40,9 +40,13 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.prep_embers }.to hop("learn_ember_signature")
     end
 
-    it "fails when the setup fails" do
+    it "logs a failed setup and runs it again" do
       expect(sshable).to receive(:d_check).with("ember_setup").and_return("Failed")
-      expect { nx.prep_embers }.to raise_error(RuntimeError, "ember setup failed on #{vm_host.ubid}")
+      expect(sshable).to receive(:d_logs).with("ember_setup", lines: 20).and_return("boom")
+      expect(Clog).to receive(:emit).with("Retrying ember setup", ember_setup_failed: {vm_host_ubid: vm_host.ubid, logs: "boom"}).and_call_original
+      expect(sshable).to receive(:d_run).with("ember_setup", "sudo", "timeout", "10m", "host/bin/ember", "setup",
+        stdin: {"host" => vm_host.ember.host_config}.to_json)
+      expect { nx.prep_embers }.to nap(60)
     end
   end
 
