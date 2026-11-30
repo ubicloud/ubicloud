@@ -92,9 +92,12 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
           size = Option.aws_instance_type_name("m8i", vcpus)
           alternative_families = ["m7i"]
           nested_virtualization = true
-        elsif x64?
+        elsif runner_family == "premium"
           size = Option.aws_instance_type_name("m8a", vcpus)
-          alternative_families = ["m8i", "m7a", "m7i", "m6a"]
+          alternative_families = ["m7a"]
+        elsif x64?
+          size = Option.aws_instance_type_name("m8i", vcpus)
+          alternative_families = ["m7i"]
         else
           size = Option.aws_instance_type_name("m9g", vcpus)
           alternative_families = ["m8g", "m7g"]
@@ -204,7 +207,6 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     observe_duration("job", duration)
     github_runner.log_duration("runner_completed", duration)
 
-    runner_family = (x64? && installation.premium_runner_enabled?) ? "premium" : label_data["family"]
     alien_minutes_key = "#{vm.location.provider}_#{runner_family}_minutes"
     retries = 0
     begin
@@ -394,6 +396,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   def x64?
     arch == "x64"
+  end
+
+  def runner_family
+    (x64? && installation.premium_runner_enabled?) ? "premium" : label_data["family"]
   end
 
   def runners_path(suffix = nil)
