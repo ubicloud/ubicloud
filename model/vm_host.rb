@@ -441,7 +441,14 @@ class VmHost < Sequel::Model
     check_storage_smart(ssh_session, device_names) &&
       check_storage_read_write(ssh_session, device_names, test_file_suffix:) &&
       check_storage_kernel_logs(ssh_session, device_names) &&
-      check_clock_source(ssh_session)
+      check_clock_source(ssh_session) &&
+      check_systemd_responds(ssh_session)
+  end
+
+  def check_systemd_responds(ssh_session)
+    responds = ssh_session.exec!("timeout 10 sudo systemctl show --property=SystemState --value").exitstatus == 0
+    Clog.emit("systemd does not respond", {systemd_not_responding: {vm_host_ubid: ubid}}) unless responds
+    responds
   end
 
   # The same upstream resolvers the per-VM dnsmasq forwards to (see
