@@ -136,7 +136,6 @@ class Vm < Sequel::Model
 
     def runner_storage_tuning?(volume)
       location_id == Location::GITHUB_RUNNERS_ID &&
-        !volume.two_layer_boot? &&
         !!volume.vhost_block_backend&.supports_disposable_volume_optimizations?
     end
 
@@ -146,8 +145,8 @@ class Vm < Sequel::Model
           vm_host.cpus.filter_map { |cpu| cpu.cpu_number if cpu.io }).sort!.uniq
       end
 
-      vm_storage_volumes.flat_map { |s|
-        volume = {
+      vm_storage_volumes.map { |s|
+        {
           "boot" => s.boot,
           "image" => s.boot_image&.name,
           "image_version" => s.boot_image&.version,
@@ -176,11 +175,6 @@ class Vm < Sequel::Model
           v["boost_io_until_caught_up"] = true if s.boost_io_until_caught_up?
           v.merge!(RUNNER_STORAGE_TUNING) if runner_storage_tuning?(s)
         }
-
-        next [volume] unless s.two_layer_boot?
-
-        [volume.merge("size_gib" => 0, "read_only" => true, "encrypted" => false),
-          volume.merge("image" => nil, "image_version" => nil)]
       }
     end
 
