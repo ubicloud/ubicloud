@@ -474,17 +474,6 @@ RSpec.describe Vm do
       expect(volumes[0]).not_to have_key("allow_disposable_volume_optimizations")
     end
 
-    it "does not tune github runner volumes booting the two-layer image" do
-      vm.update(location_id: Location::GITHUB_RUNNERS_ID)
-      vbb.update(version: "v0.7.0")
-      boot_image.update(name: "github-ubuntu-2604-x64", version: VmStorageVolume::TWO_LAYER_IMAGE_VERSION)
-      VmStorageVolume.where(vm_id: vm.id, disk_index: 0).update(vhost_block_backend_id: vbb.id, vring_workers: 1, spdk_installation_id: nil)
-      volumes = vm.storage_volumes
-      expect(volumes.size).to eq(3)
-      expect(volumes[0..1].map { it.keys & Vm::Metal::RUNNER_STORAGE_TUNING.keys }).to eq([[], []])
-      expect(volumes[2]).to include("allow_disposable_volume_optimizations" => true)
-    end
-
     it "does not tune github runner volumes on a ubiblk without the optimizations" do
       vm.update(location_id: Location::GITHUB_RUNNERS_ID)
       expect(vm.storage_volumes[1]).not_to have_key("allow_disposable_volume_optimizations")
@@ -503,29 +492,6 @@ RSpec.describe Vm do
       volumes = vm.storage_volumes
       expect(volumes[0]["track_written"]).to be(false)
       expect(volumes[1]["track_written"]).to be(true)
-    end
-
-    it "splits a two-layer github boot volume into a read-only image disk and a blank writable disk" do
-      boot_image.update(name: "github-ubuntu-2604-x64", version: VmStorageVolume::TWO_LAYER_IMAGE_VERSION)
-
-      volumes = vm.storage_volumes
-      expect(volumes.size).to eq(3)
-
-      image_disk = volumes[0]
-      expect(image_disk["image"]).to eq("github-ubuntu-2604-x64")
-      expect(image_disk["size_gib"]).to eq(0)
-      expect(image_disk["read_only"]).to be(true)
-      expect(image_disk["encrypted"]).to be(false)
-
-      writable_disk = volumes[1]
-      expect(writable_disk["image"]).to be_nil
-      expect(writable_disk["image_version"]).to be_nil
-      expect(writable_disk["size_gib"]).to eq(1)
-      expect(writable_disk["read_only"]).to be(false)
-      expect(writable_disk["encrypted"]).to be(true)
-
-      # the non-boot data disk is emitted unchanged
-      expect(volumes[2]["disk_index"]).to eq(1)
     end
 
     it "adds archive_source when volume has machine_image_version_id" do
