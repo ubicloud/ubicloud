@@ -333,6 +333,19 @@ class Clover < Roda
     raise e if Config.test? && e.is_a?(Committee::Error)
 
     response.status = code
+
+    # A malformed request on the anonymous ember surface is a strike against
+    # its address; enough of them in a short window ban it. This never runs
+    # for the gateway's own calls, whose path is under /internal, so a client
+    # creating a bad database by connecting cannot ban the gateway.
+    if code == 400 && api? && request.path.start_with?("/postgres-ember")
+      begin
+        postgres_ember_autoban_strike
+      rescue => autoban_error
+        Clog.emit("ember autoban strike failed", Util.exception_to_hash(autoban_error))
+      end
+    end
+
     next if code == 204
 
     error = {code:, type:, message:, details:}

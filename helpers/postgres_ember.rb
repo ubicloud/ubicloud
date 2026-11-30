@@ -290,6 +290,22 @@ class Clover
     fail CloverError.new(400, "InvalidRequest", "Text must be valid UTF-8") if invalid
   end
 
+  # Called from the error handler when the anonymous surface turns a request
+  # away as malformed. A few such requests are nothing; a burst of them from
+  # one address is probing, and tips it into an automatic ban. The ban is of
+  # the exact address, never a network, so one caller cannot take out a whole
+  # IPv6 block of bystanders. Anything going wrong here must never turn an
+  # ordinary error response into a failure, so the caller keeps it from doing
+  # so.
+  def postgres_ember_autoban_strike
+    ip = request.ip
+    return if PostgresEmberBan.banned?(ip)
+    return unless PostgresEmberStrike.note(ip)
+    PostgresEmberBan.ban(ip, hours: PostgresEmberStrike::BAN_HOURS,
+      reason: "auto: #{PostgresEmberStrike::LIMIT}+ malformed requests within #{PostgresEmberStrike::WINDOW_SECONDS / 60} minutes")
+    Clog.emit("ember address auto-banned", {ember_autoban: {ip:, hours: PostgresEmberStrike::BAN_HOURS}})
+  end
+
   def anonymous_postgres_ember_feedback
     no_audit_log
     name = typecast_params.str("name")&.strip

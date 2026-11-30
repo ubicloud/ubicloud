@@ -38,6 +38,7 @@ class Clover < Roda
         ::PostgresEmber => [:[], :anonymous_count_for, :anonymous_totals, :first, :where],
         ::PostgresEmberBan => [:ban, :banned?],
         ::PostgresEmberFeedback => [:create, :recent_count_for],
+        ::PostgresEmberStrike => [:note],
         ::PostgresLogDestination => [:url_prefix],
         ::PostgresResource => [:default_version, :ha_type_none, :generate_postgres_options, :maintenance_hour_options, :maintenance_window_days_mask],
         ::PostgresServer => [:victoria_metrics_client, :restart_sensitive_params],
