@@ -198,14 +198,16 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
 
   EMPTY_RESULT = {"safe" => 0, "rebuild" => [], "reindex" => [], "large" => [], "failed" => [], "refresh" => [], "unresolved" => []}.freeze
 
-  frame_reader :max_table_gib
+  frame_reader :max_table_gib, :min_table_mib
   frame_accessor :databases, :targets, :step, :results, :log_reads
 
   # A table larger than max_table_gib is not scanned, but listed as "large"
-  # for a scan on a fork. nil scans every table, as on a fork.
-  def self.assemble(postgres_resource_id, max_table_gib: 10)
+  # for a scan on a fork. A table smaller than min_table_mib whose objects are
+  # all indexes is not scanned either, but its indexes are rebuilt. nil scans
+  # every table, as on a fork.
+  def self.assemble(postgres_resource_id, max_table_gib: 10, min_table_mib: 100)
     Strand.create(prog: "Postgres::ScanResourceCtype", label: "start",
-      stack: [{"subject_id" => postgres_resource_id, "max_table_gib" => max_table_gib}])
+      stack: [{"subject_id" => postgres_resource_id, "max_table_gib" => max_table_gib, "min_table_mib" => min_table_mib}])
   end
 
   def before_run
@@ -237,7 +239,10 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
     end
     scans, others = rows.partition { it["query"] }
     large, scans = scans.partition { max_table_gib && it["size_bytes"] > max_table_gib * 2**30 }
-    outcome = others.group_by { it["action"] }.transform_values { it.flat_map { it["objects"] } }
+    small, scans = scans.partition do |scan|
+      min_table_mib && scan["size_bytes"] < min_table_mib * 2**20 && scan["objects"].all? { INDEX_KINDS.include?(it.split(": ", 2).first) }
+    end
+    outcome = (others + small.map { it.merge("action" => "reindex") }).group_by { it["action"] }.transform_values { it.flat_map { it["objects"] } }
     start_database(database, scans, outcome.merge("large" => large.map { it.slice("relation", "objects", "size_bytes") }))
   rescue Sshable::SshError => e
     start_database(database, [], {"failed" => [{"error" => e.stderr.lines.first.to_s.strip}]})

@@ -9,7 +9,7 @@ RSpec.describe Prog::Postgres::ScanResourceCtype do
   let(:postgres_resource) { create_postgres_resource(project:, location_id: Location::HETZNER_FSN1_ID) }
   let(:st) { described_class.assemble(postgres_resource.id) }
   let(:unit) { "ctype_scan_#{st.ubid}_0" }
-  let(:target) { {"action" => "scan", "relation" => "users", "objects" => ["citext: users_email_key"], "size_bytes" => 8192, "query" => counts_query("email::text ~ '[^\\x01-\\x7f]'", "users")} }
+  let(:target) { {"action" => "scan", "relation" => "users", "objects" => ["citext: users_email_key"], "size_bytes" => 200 * 2**20, "query" => counts_query("email::text ~ '[^\\x01-\\x7f]'", "users")} }
   let(:empty_result) { described_class::EMPTY_RESULT }
 
   # Returns the sshable of the server the prog reads, loaded through the
@@ -33,10 +33,13 @@ RSpec.describe Prog::Postgres::ScanResourceCtype do
       expect(st.label).to eq("start")
       expect(st.stack[0]["subject_id"]).to eq(postgres_resource.id)
       expect(st.stack[0]["max_table_gib"]).to eq(10)
+      expect(st.stack[0]["min_table_mib"]).to eq(100)
     end
 
-    it "takes no size limit for a scan on a fork" do
-      expect(described_class.assemble(postgres_resource.id, max_table_gib: nil).stack[0]["max_table_gib"]).to be_nil
+    it "takes no size limits for a scan on a fork" do
+      stack = described_class.assemble(postgres_resource.id, max_table_gib: nil, min_table_mib: nil).stack[0]
+      expect(stack["max_table_gib"]).to be_nil
+      expect(stack["min_table_mib"]).to be_nil
     end
   end
 
@@ -114,31 +117,38 @@ RSpec.describe Prog::Postgres::ScanResourceCtype do
     before { refresh_frame(nx, new_values: {"databases" => ["app"], "results" => {}, "step" => 0}) }
 
     let(:large_query) { counts_query("body::text ~ '[^\\x01-\\x7f]'", "events") }
+    let(:tags_query) { counts_query("name::text ~ '[^\\x01-\\x7f]'", "tags") }
+    let(:notes_query) { counts_query("body::text ~ '[^\\x01-\\x7f]'", "notes") }
+    let(:notes) { {"action" => "scan", "relation" => "notes", "objects" => ["check_constraint: notes.body_check"], "size_bytes" => 8192, "query" => notes_query} }
 
     def stub_targets(sshable)
       expect(sshable).to receive(:_cmd).with(psql_cmd("dbname\\=\\'app\\'"), stdin: described_class::TARGETS_SQL).and_return(<<~CSV)
         refresh,mv,"[{""kind"": ""materialized_view"", ""object"": ""mv""}]",,
         reindex,users_name_idx,"[{""kind"": ""sort_order"", ""object"": ""users_name_idx""}]",,
         scan,events,"[{""kind"": ""pg_trgm"", ""object"": ""events_body_trgm""}]",#{11 * 2**30},"#{large_query}"
-        scan,users,"[{""kind"": ""citext"", ""object"": ""users_email_key""}]",8192,"#{target["query"]}"
+        scan,tags,"[{""kind"": ""citext"", ""object"": ""tags_name_key""}, {""kind"": ""expression"", ""object"": ""tags_lower_name""}]",8192,"#{tags_query}"
+        scan,notes,"[{""kind"": ""check_constraint"", ""object"": ""notes.body_check""}]",8192,"#{notes_query}"
+        scan,users,"[{""kind"": ""citext"", ""object"": ""users_email_key""}]",#{200 * 2**20},"#{target["query"]}"
         unresolved,parted,"[{""kind"": ""partition_key"", ""object"": ""parted""}]",,
       CSV
     end
 
-    it "keeps the tables to scan, and records the objects that need no scan and the tables over the size limit" do
+    it "keeps the tables to scan, and records the objects that need no scan, the tables over the size limit, and the indexes of small tables" do
       stub_targets(prime_sshable)
       expect { nx.list_targets }.to hop("wait_table_scan")
-      expect(frame_value(nx, "targets")).to eq([target])
+      expect(frame_value(nx, "targets")).to eq([notes, target])
       expect(frame_value(nx, "results")).to eq({"app" => empty_result.merge("refresh" => ["materialized_view: mv"], "unresolved" => ["partition_key: parted"],
-        "reindex" => ["sort_order: users_name_idx"], "large" => [{"relation" => "events", "objects" => ["pg_trgm: events_body_trgm"], "size_bytes" => 11 * 2**30}])})
+        "reindex" => ["sort_order: users_name_idx", "citext: tags_name_key", "expression: tags_lower_name"],
+        "large" => [{"relation" => "events", "objects" => ["pg_trgm: events_body_trgm"], "size_bytes" => 11 * 2**30}])})
     end
 
-    it "scans every table when there is no size limit" do
-      refresh_frame(nx, new_values: {"max_table_gib" => nil})
+    it "scans every table when there are no size limits" do
+      refresh_frame(nx, new_values: {"max_table_gib" => nil, "min_table_mib" => nil})
       stub_targets(prime_sshable)
       expect { nx.list_targets }.to hop("wait_table_scan")
-      expect(frame_value(nx, "targets").map { it["relation"] }).to eq(["events", "users"])
+      expect(frame_value(nx, "targets").map { it["relation"] }).to eq(["events", "tags", "notes", "users"])
       expect(frame_value(nx, "results")["app"]["large"]).to eq([])
+      expect(frame_value(nx, "results")["app"]["reindex"]).to eq(["sort_order: users_name_idx"])
     end
 
     it "records a failed database and scans nothing in it" do
@@ -214,7 +224,7 @@ RSpec.describe Prog::Postgres::ScanResourceCtype do
       expect_log(sshable, scan_log("3,12"))
       expect_cleanup(sshable)
       expect { nx.wait_table_scan }.to nap(5)
-      expect(frame_value(nx, "results")).to eq({"app" => empty_result.merge("rebuild" => [{"relation" => "users", "objects" => ["citext: users_email_key"], "size_bytes" => 8192, "nonascii" => 3, "total" => 12}])})
+      expect(frame_value(nx, "results")).to eq({"app" => empty_result.merge("rebuild" => [{"relation" => "users", "objects" => ["citext: users_email_key"], "size_bytes" => 200 * 2**20, "nonascii" => 3, "total" => 12}])})
     end
 
     it "reads the log again while journald has not received the counts" do
