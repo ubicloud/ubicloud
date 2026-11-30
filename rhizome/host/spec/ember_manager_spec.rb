@@ -7,11 +7,23 @@ RSpec.describe EmberManager do
     described_class.new(max_slots: 3, ip6_block: "2a01:4f8:120:9208:2::/79", ch_version: "53.0")
   }
 
+  def expect_userfaultfd(gid:, mode:)
+    expect(File).to receive(:stat).with("/dev/userfaultfd").and_return(instance_double(File::Stat, gid: gid, mode: mode))
+    allow(Etc).to receive(:getgrnam).with("ember").and_return(Etc::Group.new("ember", "x", 990))
+  end
+
   def expect_host_prepared
     expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/cloud-hypervisor").and_return(true)
     expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/ch-remote").and_return(true)
+    expect(File).to receive(:exist?).with("/dev/userfaultfd").and_return(true)
     expect(FileUtils).to receive(:mkdir_p).with([EmberConfig::VM_ROOT, EmberConfig::STATE_DIR])
-    expect(manager).to receive(:_run_command).with("sysctl", "-q", "-w", "vm.unprivileged_userfaultfd=1")
+    expect(manager).to receive(:_run_command).with("groupadd", "--force", "--system", "ember")
+    expect(manager).to receive(:safe_write_to_file).with("/etc/udev/rules.d/90-ember-userfaultfd.rules", %(KERNEL=="userfaultfd", GROUP="ember", MODE="0660"\n))
+    expect(manager).to receive(:_run_command).with("udevadm", "control", "--reload")
+    expect(manager).to receive(:_run_command).with("udevadm", "trigger", "--name-match=userfaultfd")
+    expect(manager).to receive(:_run_command).with("udevadm", "settle")
+    expect(manager).to receive(:_run_command).with("sysctl", "-q", "-w", "vm.unprivileged_userfaultfd=0")
+    expect_userfaultfd(gid: 990, mode: 0o20660)
     expect(manager).to receive(:safe_write_to_file).with("/etc/systemd/system/ember.slice", /MemoryAccounting=true/)
     expect(manager).to receive(:_run_command).with("systemctl", "daemon-reload")
   end
@@ -36,6 +48,31 @@ RSpec.describe EmberManager do
       expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/cloud-hypervisor").and_return(false)
       expect(FileUtils).not_to receive(:mkdir_p)
       expect { manager.setup }.to raise_error(RuntimeError, "cloud-hypervisor 53.0 is not installed")
+    end
+
+    it "refuses a kernel without /dev/userfaultfd" do
+      expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/cloud-hypervisor").and_return(true)
+      expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/ch-remote").and_return(true)
+      expect(File).to receive(:exist?).with("/dev/userfaultfd").and_return(false)
+      expect(FileUtils).not_to receive(:mkdir_p)
+      expect { manager.setup }.to raise_error(RuntimeError, "/dev/userfaultfd is missing; embers need kernel 6.1 or later")
+    end
+  end
+
+  describe "#restrict_userfaultfd" do
+    before do
+      allow(manager).to receive(:_run_command)
+      allow(manager).to receive(:safe_write_to_file)
+    end
+
+    it "fails when the device did not end up with the ember group" do
+      expect_userfaultfd(gid: 0, mode: 0o20660)
+      expect { manager.restrict_userfaultfd }.to raise_error(RuntimeError, "/dev/userfaultfd is not group ember with mode 0660")
+    end
+
+    it "fails when the device is open to others" do
+      expect_userfaultfd(gid: 990, mode: 0o20666)
+      expect { manager.restrict_userfaultfd }.to raise_error(RuntimeError, "/dev/userfaultfd is not group ember with mode 0660")
     end
   end
 end

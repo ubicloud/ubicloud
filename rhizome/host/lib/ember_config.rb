@@ -9,6 +9,7 @@ module EmberConfig
   VM_ROOT = "/vm"
   STATE_DIR = "/var/lib/ember"
   RUN_DIR = "/run/ember"
+  GROUP = "ember"
 
   def self.slot_name(index)
     format("emslot%04d", index)
