@@ -35,6 +35,10 @@ class VmHost < Sequel::Model
   # Vm::HostNexus labels in which the host may be down
   DOWN_STRAND_LABELS = %w[unavailable prep_reboot reboot prep_hardware_reset hardware_reset].freeze
 
+  def ember
+    @ember ||= VmHostEmber.new(self) if accepts_embers
+  end
+
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
   end
