@@ -744,6 +744,27 @@ LOCK
       expect(sa.cmd("echo hello", timeout: nil, session:, _skip_command_checking: true)).to eq("hello")
     end
 
+    it "returns output of up to max_output bytes" do
+      expect(sa).not_to receive(:connect)
+      simulate_on(session, cmd: "echo hello", exit_status: 0, stdout: "hello")
+      expect(sa.cmd("echo hello", timeout: nil, session:, max_output: 5, _skip_command_checking: true)).to eq("hello")
+    end
+
+    it "stops reading once there are more than max_output bytes of output" do
+      expect(sa).not_to receive(:connect)
+      expect(session).to receive(:open_channel) do |&blk|
+        chan = instance_spy(Net::SSH::Connection::Channel)
+        expect(chan).to receive(:exec).with("echo hello") do |&eblk|
+          chan2 = instance_spy(Net::SSH::Connection::Channel)
+          expect(chan2).to receive(:on_data).and_yield(chan2, "hello")
+          expect(chan2).to receive(:on_extended_data).and_yield(chan2, 1, "!")
+          eblk.call(chan2, true)
+        end
+        blk.call(chan)
+      end
+      expect { sa.cmd("echo hello", timeout: nil, session:, max_output: 5, _skip_command_checking: true) }.to raise_error(Sshable::SshOutputTooLarge, "command output is larger than 5 bytes")
+    end
+
     it "does not invalidate the connection cache when the supplied session fails" do
       err = IOError.new("the party is over")
       expect(sa).not_to receive(:connect)
