@@ -183,6 +183,76 @@ RSpec.describe Prog::LocationNexus do
     end
   end
 
+  describe "#check_aws_keys" do
+    subject(:nx) { described_class.new(Strand.create_with_id(location, prog: "LocationNexus", label: "check_aws_keys")) }
+
+    let(:location) {
+      Location.create(name: "us-west-2", provider: "aws", project_id: project.id, display_name: "aws-us-west-2", ui_name: "aws-us-west-2", visible: true, state: "checking", byoc: true)
+    }
+    let(:credential) { LocationCredentialAws.create_with_id(location, access_key: "AKIATESTTESTTESTTEST", secret_key: "test-secret-key") }
+
+    before { credential }
+
+    it "hops from wait to check_aws_keys when the semaphore is set" do
+      nx.incr_check_aws_keys
+      expect(Aws::EC2::Client).not_to receive(:new)
+      expect { nx.wait }.to hop("check_aws_keys")
+    end
+
+    it "clears the semaphore without checking a non-BYOC location" do
+      metal = Location.create(name: "test-metal", provider: "hetzner", project_id: project.id, display_name: "test-metal", ui_name: "test-metal", visible: true)
+      other_nx = described_class.new(Strand.create_with_id(metal, prog: "LocationNexus", label: "wait"))
+      other_nx.incr_check_aws_keys
+      expect(Aws::EC2::Client).not_to receive(:new)
+      expect { other_nx.wait }.to nap(3600)
+      expect(Semaphore.where(strand_id: other_nx.strand.id, name: "check_aws_keys").count).to eq(0)
+    end
+
+    it "marks the location ready when the keys pass" do
+      nx.incr_check_aws_keys
+      expect_valid_aws_byoc_keys(location.name)
+      expect { nx.check_aws_keys }.to hop("wait")
+      expect(location.reload.state).to eq("ready")
+      expect(location.state_message).to be_nil
+      expect(Semaphore.where(strand_id: nx.strand.id, name: "check_aws_keys").count).to eq(0)
+      expect(nx.strand.stack.first["deadline_target"]).to eq("wait")
+    end
+
+    it "marks the location failed when AWS does not accept the keys" do
+      sts = expect_aws_byoc_client(Aws::STS::Client, "us-east-1")
+      sts.stub_responses(:get_caller_identity, "InvalidClientTokenId")
+      expect { nx.check_aws_keys }.to hop("wait")
+      expect(location.reload.state).to eq("failed")
+      expect(location.state_message).to eq("AWS did not accept this access key and secret key. Check both values and that the access key is active.")
+    end
+
+    it "replaces a failure with ready when the keys now pass" do
+      location.update(state: "failed", state_message: "not allowed")
+      expect_valid_aws_byoc_keys(location.name)
+      expect { nx.check_aws_keys }.to hop("wait")
+      expect(location.reload.state).to eq("ready")
+      expect(location.state_message).to be_nil
+    end
+
+    it "naps and keeps checking when AWS cannot be reached" do
+      sts = expect_aws_byoc_client(Aws::STS::Client, "us-east-1")
+      sts.stub_responses(:get_caller_identity, Seahorse::Client::NetworkingError.new(SocketError.new("boom")))
+      expect(Clog).to receive(:emit).with("could not check BYOC AWS keys", hash_including(location_id: location.id)).and_call_original
+      expect { nx.check_aws_keys }.to nap(60)
+      expect(location.reload.state).to eq("checking")
+    end
+
+    it "naps and keeps checking when IAM throttles the simulation" do
+      sts = expect_aws_byoc_client(Aws::STS::Client, "us-east-1")
+      sts.stub_responses(:get_caller_identity, arn: "arn:aws:iam::123456789012:user/ubicloud")
+      iam = expect_aws_byoc_client(Aws::IAM::Client, "us-east-1")
+      iam.stub_responses(:simulate_principal_policy, "Throttling")
+      expect(Clog).to receive(:emit).with("could not check BYOC AWS keys", hash_including(location_id: location.id)).and_call_original
+      expect { nx.check_aws_keys }.to nap(60)
+      expect(location.reload.state).to eq("checking")
+    end
+  end
+
   describe "#refresh_provider_ip_ranges" do
     let(:aws_ranges_v1) do
       {

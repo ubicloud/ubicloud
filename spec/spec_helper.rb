@@ -438,6 +438,21 @@ RSpec.configure do |config|
       sshable
     end
 
+    def expect_aws_byoc_client(klass, region, access_key: "AKIATESTTESTTESTTEST", secret_key: "test-secret-key")
+      client = klass.new(stub_responses: true)
+      expect(klass).to receive(:new).with(region:, credentials: have_attributes(access_key_id: access_key, secret_access_key: secret_key), http_open_timeout: 2, http_read_timeout: 7, retry_limit: 0, max_attempts: 1).and_return(client)
+      client
+    end
+
+    def expect_valid_aws_byoc_keys(region, **keys)
+      sts = expect_aws_byoc_client(Aws::STS::Client, "us-east-1", **keys)
+      sts.stub_responses(:get_caller_identity, arn: "arn:aws:iam::123456789012:user/ubicloud")
+      iam = expect_aws_byoc_client(Aws::IAM::Client, "us-east-1", **keys)
+      iam.stub_responses(:simulate_principal_policy, evaluation_results: LocationCredentialAws::BYOC_REQUIRED_ACTIONS.map { {eval_action_name: it, eval_decision: "allowed"} })
+      ec2 = expect_aws_byoc_client(Aws::EC2::Client, region, **keys)
+      [sts, iam, ec2]
+    end
+
     # Wraps kubernetes mesh status file contents in the "<now> <mtime>" line the node emits before them.
     def kubernetes_mesh_status(content, age: 0)
       now = Time.now.to_i
