@@ -75,7 +75,8 @@ RSpec.describe Prog::CheckUsageAlerts do
 
     it "skips alerts already triggered this month" do
       create_billing_record(project, 1_000_000)
-      triggered_at = Time.utc(Time.now.year, Time.now.month)
+      now = Time.now.utc
+      triggered_at = Time.utc(now.year, now.month)
       alert = create_alert(alert_id(1), project, user_id, limit: 100, last_triggered_at: triggered_at)
 
       expect { prog.process_alerts }.to hop("wait", nap: 5 * 60)
