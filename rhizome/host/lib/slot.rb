@@ -3,6 +3,7 @@
 require_relative "../../common/lib/util"
 require_relative "ember_config"
 require_relative "csum_guard_setup"
+require "etc"
 require "fileutils"
 require "netaddr"
 
@@ -85,16 +86,20 @@ class Slot
   end
 
   def create_user
-    return if user_exists?
-    r("useradd", "--uid", uid.to_s, "--no-create-home", "--home-dir", dir,
-      "--shell", "/usr/sbin/nologin", "--groups", "kvm,#{EmberConfig::GROUP}", @name)
+    unless (user = existing_user)
+      r("useradd", "--uid", uid.to_s, "--user-group", "--no-create-home", "--home-dir", dir,
+        "--shell", "/usr/sbin/nologin", "--groups", "kvm,#{EmberConfig::GROUP}", @name)
+      return
+    end
+
+    fail "#{@name} has uid #{user.uid}, not #{uid}" unless user.uid == uid
+    fail "#{@name} is not in its own group" unless Etc.getgrgid(user.gid).name == @name
+    r("usermod", "--append", "--groups", "kvm,#{EmberConfig::GROUP}", @name)
   end
 
-  def user_exists?
-    r("id", "-u", @name)
-    true
-  rescue CommandFail
-    false
+  def existing_user
+    Etc.getpwnam(@name)
+  rescue ArgumentError
   end
 
   def apply_nftables(ingress_sources)

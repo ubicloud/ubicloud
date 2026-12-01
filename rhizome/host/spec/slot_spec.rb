@@ -50,29 +50,34 @@ RSpec.describe Slot do
   end
 
   describe "#create_user" do
-    it "creates the slot user in the kvm and ember groups" do
-      expect(slot).to receive(:user_exists?).and_return(false)
-      expect(slot).to receive(:r).with("useradd", "--uid", slot.uid.to_s, "--no-create-home",
+    let(:user) { Etc::Passwd.new("emslot0002", "x", 60_002, 1234) }
+
+    it "creates the slot user with its own group, in the kvm and ember groups" do
+      expect(Etc).to receive(:getpwnam).with("emslot0002").and_raise(ArgumentError)
+      expect(slot).to receive(:r).with("useradd", "--uid", "60002", "--user-group", "--no-create-home",
         "--home-dir", slot.dir, "--shell", "/usr/sbin/nologin", "--groups", "kvm,ember", "emslot0002")
       slot.create_user
     end
 
-    it "leaves an existing user alone, because setup is re-run" do
-      expect(slot).to receive(:user_exists?).and_return(true)
-      expect(slot).not_to receive(:r)
+    it "makes sure an existing slot user is in the kvm and ember groups" do
+      expect(Etc).to receive(:getpwnam).with("emslot0002").and_return(user)
+      expect(Etc).to receive(:getgrgid).with(1234).and_return(Etc::Group.new("emslot0002"))
+      expect(slot).to receive(:r).with("usermod", "--append", "--groups", "kvm,ember", "emslot0002")
       slot.create_user
     end
-  end
 
-  describe "#user_exists?" do
-    it "asks id" do
-      expect(slot).to receive(:r).with("id", "-u", "emslot0002")
-      expect(slot.user_exists?).to be true
+    it "refuses an existing user with another uid, as the tap belongs to the slot's uid" do
+      user.uid = 1001
+      expect(Etc).to receive(:getpwnam).with("emslot0002").and_return(user)
+      expect(slot).not_to receive(:r)
+      expect { slot.create_user }.to raise_error(RuntimeError, "emslot0002 has uid 1001, not 60002")
     end
 
-    it "is false when id says no" do
-      expect(slot).to receive(:r).and_raise(CommandFail.new("no", "", ""))
-      expect(slot.user_exists?).to be false
+    it "refuses an existing user whose primary group is not its own" do
+      expect(Etc).to receive(:getpwnam).with("emslot0002").and_return(user)
+      expect(Etc).to receive(:getgrgid).with(1234).and_return(Etc::Group.new("users"))
+      expect(slot).not_to receive(:r)
+      expect { slot.create_user }.to raise_error(RuntimeError, "emslot0002 is not in its own group")
     end
   end
 
