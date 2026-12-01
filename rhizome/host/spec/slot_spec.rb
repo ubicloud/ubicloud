@@ -82,6 +82,9 @@ RSpec.describe Slot do
         [:ns, "ip", "addr", "add", "fd00:b1c:ffff:2::2/64", "dev", "emi2", "nodad"],
         [:ns, "ip", "link", "set", "emi2", "up"],
         [:ns, "ip", "tuntap", "add", "dev", "cltap", "mode", "tap", "user", "60002"],
+      ].each { |method, *args| expect(slot).to receive(method).with(*args).ordered }
+      expect(CsumGuardSetup).to receive(:maybe_attach_vm).with("emslot0002", ["cltap"]).ordered
+      [
         [:ns, "ip", "addr", "add", "fd00:b1c:5b0c::1/64", "dev", "cltap", "nodad"],
         [:ns, "ip", "addr", "add", "10.255.255.1/30", "dev", "cltap"],
         [:ns, "ip", "link", "set", "cltap", "up"],

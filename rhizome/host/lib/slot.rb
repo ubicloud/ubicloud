@@ -2,6 +2,7 @@
 
 require_relative "../../common/lib/util"
 require_relative "ember_config"
+require_relative "csum_guard_setup"
 require "fileutils"
 require "netaddr"
 
@@ -59,6 +60,7 @@ class Slot
     ns("ip", "link", "set", veth_ns, "up")
 
     ns("ip", "tuntap", "add", "dev", "cltap", "mode", "tap", "user", uid.to_s)
+    CsumGuardSetup.maybe_attach_vm(netns, ["cltap"])
     ns("ip", "addr", "add", "#{EmberConfig::GUEST_ROUTER_IP6}/64", "dev", "cltap", "nodad")
     ns("ip", "addr", "add", "#{EmberConfig::GUEST_ROUTER_IP4}/30", "dev", "cltap")
     ns("ip", "link", "set", "cltap", "up")
