@@ -1238,6 +1238,7 @@ class CloverAdmin < Roda
   ].freeze
 
   SETUP_VM_HOST_PROVIDERS = HostProvider::API_PROVIDER_NAMES
+  SETUP_VM_HOST_CUSTOM_KERNELS = Prog::Vm::HostNexus::CUSTOM_KERNELS.keys.map(&:last).uniq.freeze
 
   plugin :autoforme do
     # simplecov:disable
@@ -2090,6 +2091,7 @@ class CloverAdmin < Roda
         location_id = typecast_params.ubid_uuid!("location_id")
         default_boot_images = typecast_params.array(:nonempty_str, "default_boot_images") || []
         install_os = typecast_params.bool("install_os") || false
+        custom_kernel_version = typecast_params.nonempty_str("custom_kernel_version")
 
         hosts = hosts_input.lines.map(&:strip).reject(&:empty?).map do |line|
           unless /\A(?<server_identifier>[^,\s]+)\s*,\s*(?<host>[^,\s]+)\z/ =~ line
@@ -2118,7 +2120,7 @@ class CloverAdmin < Roda
             hosts.map do |server_identifier, host, id|
               st = Prog::Vm::HostNexus.assemble(host, location_id:, family:, provider_name:,
                 server_identifier:, vhost_block_backend_version:, default_boot_images:, install_os:,
-                id:, set_server_name: false)
+                id:, set_server_name: false, custom_kernel_version:)
               "#{st.ubid} (#{provider_name} #{server_identifier})"
             end
           end
