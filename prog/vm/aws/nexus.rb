@@ -316,18 +316,11 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     vm.update(cores: vm.vcpus / 2, allocated_at: Time.now, ephemeral_net6: public_ipv6)
     wakeup_waiting_strand("allocated_waiting_strand_id")
 
-    hop_wait_sshable
+    Semaphore.incr(vm.id, :update_firewall_rules, wake: false)
+    nap_hop(6, :wait_sshable)
   end
 
   label def wait_sshable
-    unless vm.update_firewall_rules_set?
-      vm.incr_update_firewall_rules
-      # This is the first time we get into this state and we know that
-      # wait_sshable will take definitely more than 6 seconds. So, we nap here
-      # to reduce the amount of load on the control plane unnecessarily.
-      nap 6
-    end
-
     unless ssh_port_open
       addr = use_separate_management_nic ? vm.sshable.host : vm.ip4
       hop_create_billing_record unless addr
