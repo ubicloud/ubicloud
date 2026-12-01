@@ -3705,12 +3705,25 @@ components:
         path:
           description: Path of the private location
           type: string
+        state:
+          description: 'State of the private location: checking, ready or failed'
+          type: string
+          enum:
+            - checking
+            - ready
+            - failed
+        state_message:
+          description: Failure reason when the location's AWS keys do not work
+          type: string
+          nullable: true
       additionalProperties: false
       required:
         - id
         - name
         - provider
         - path
+        - state
+        - state_message
         - ui_name
     GithubCacheEntry:
       type: object

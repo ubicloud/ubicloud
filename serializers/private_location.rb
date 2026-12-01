@@ -8,6 +8,8 @@ class Serializers::PrivateLocation < Serializers::Base
       ui_name: location.ui_name,
       provider: location.provider,
       path: location.path,
+      state: location.state,
+      state_message: location.state_message,
     }
   end
 end
