@@ -63,8 +63,8 @@ class Slot
     ns("ip", "link", "set", "cltap", "up")
     ns("ip", "-6", "route", "add", "default", "via", link_host_ip6, "dev", veth_ns)
 
-    r("ip", "-6", "route", "replace", "#{@public_ip6}/128", "via", link_ns_ip6, "dev", veth_host)
     apply_nftables([])
+    r("ip", "-6", "route", "replace", "#{@public_ip6}/128", "via", link_ns_ip6, "dev", veth_host)
 
     FileUtils.mkdir_p(dir)
     FileUtils.chown_R(@name, @name, dir)

@@ -63,7 +63,7 @@ RSpec.describe Slot do
   end
 
   describe "#create" do
-    it "builds the namespace, the links and the tap, routes the slot address, and marks the slot ready" do
+    it "builds the namespace, the links and the tap, firewalls and routes the slot address, and marks the slot ready" do
       expect(slot).to receive(:create_user).ordered
       expect(slot).to receive(:destroy_network).ordered
       [
@@ -82,12 +82,12 @@ RSpec.describe Slot do
         [:ns, "ip", "addr", "add", "10.255.255.1/30", "dev", "cltap"],
         [:ns, "ip", "link", "set", "cltap", "up"],
         [:ns, "ip", "-6", "route", "add", "default", "via", "fd00:b1c:ffff:2::1", "dev", "emi2"],
-        [:host, "ip", "-6", "route", "replace", "2a01:4f8:120:9208:2::4/128", "via", "fd00:b1c:ffff:2::2", "dev", "emo2"],
       ].each do |where, *args|
         args = ["ip", "netns", "exec", "emslot0002", *args] if where == :ns
         expect(slot).to receive(:_run_command).with(*args).ordered
       end
       expect(slot).to receive(:apply_nftables).with([]).ordered
+      expect(slot).to receive(:_run_command).with("ip", "-6", "route", "replace", "2a01:4f8:120:9208:2::4/128", "via", "fd00:b1c:ffff:2::2", "dev", "emo2").ordered
       expect(FileUtils).to receive(:mkdir_p).with("/vm/emslot0002").ordered
       expect(FileUtils).to receive(:chown_R).with("emslot0002", "emslot0002", "/vm/emslot0002").ordered
       expect(FileUtils).to receive(:mkdir_p).with("/run/ember").ordered
@@ -104,24 +104,48 @@ RSpec.describe Slot do
           written = stdin
         }
       slot.apply_nftables(sources)
-      written
+      written.gsub(/^ +/, "")
     end
 
-    it "admits only the given ingress sources, on whatever port the guest listens" do
+    it "lets new TCP connections reach the guest only from the ingress sources and the host's end of the veth" do
+      expect(ruleset_for(["2a01:4f8:10a:1:2::/80"])).to include(<<~NFT)
+        chain forward { type filter hook forward priority filter; policy drop;
+        ct state established,related accept
+        iifname "emi2" oifname "cltap" ip6 saddr @ingress_v6 ip6 daddr #{EmberConfig::GUEST_IP6} meta l4proto tcp ct state new accept
+        iifname "emi2" oifname "cltap" ip6 saddr fd00:b1c:ffff:2::1 ip6 daddr #{EmberConfig::GUEST_IP6} meta l4proto tcp ct state new accept
+        iifname "cltap" drop
+        }
+      NFT
+    end
+
+    it "fills the ingress set and sends the slot address to the guest" do
       ruleset = ruleset_for(["2a01:4f8:10a:1:2::/80"])
       expect(ruleset).to include("elements = { 2a01:4f8:10a:1:2::/80 }")
-      expect(ruleset).to include(%(ip6 daddr 2a01:4f8:120:9208:2::4 dnat ip6 to #{EmberConfig::GUEST_IP6}))
-      expect(ruleset).to include(%(ip6 saddr @ingress_v6 ip6 daddr #{EmberConfig::GUEST_IP6} meta l4proto tcp ct state new accept))
-      expect(ruleset).not_to include("dport")
-      # Nothing leaves the guest.
-      expect(ruleset).to include('iifname "cltap" drop')
-      # And nothing may pretend to be the guest.
-      expect(ruleset).to include("ether saddr != #{EmberConfig::GUEST_MAC} drop")
+      expect(ruleset).to include(<<~NFT)
+        chain prerouting { type nat hook prerouting priority dstnat; policy accept;
+        ip6 daddr 2a01:4f8:120:9208:2::4 dnat ip6 to #{EmberConfig::GUEST_IP6}
+        }
+      NFT
     end
 
-    it "lets the host's end of the veth in, so the host can tell the guest is up" do
-      ruleset = ruleset_for([])
-      expect(ruleset).to include(%(iifname "emi2" oifname "cltap" ip6 saddr fd00:b1c:ffff:2::1 ip6 daddr #{EmberConfig::GUEST_IP6} meta l4proto tcp ct state new accept))
+    it "drops traffic that pretends to be the guest" do
+      expect(ruleset_for([])).to include(<<~NFT)
+        chain raw_pre { type filter hook prerouting priority raw; policy accept;
+        iifname "cltap" ether saddr != #{EmberConfig::GUEST_MAC} drop
+        iifname "cltap" ip6 saddr != #{EmberConfig::GUEST_IP6} ip6 saddr != fe80::/64 drop
+        }
+      NFT
+    end
+
+    it "lets only neighbor discovery, loopback and the host's veth reach the namespace itself" do
+      expect(ruleset_for([])).to include(<<~NFT)
+        chain input { type filter hook input priority filter; policy drop;
+        ct state established,related accept
+        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert } accept
+        iifname "lo" accept
+        iifname "emi2" accept
+        }
+      NFT
     end
 
     it "writes an empty set when no ingress source is known yet" do
