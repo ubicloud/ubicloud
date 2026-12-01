@@ -2064,6 +2064,14 @@ RSpec.describe PostgresResource do
       )
     end
 
+    it "does not send an email for any promotion in staging" do
+      allow(Config).to receive_messages(staging: true, postgres_unplanned_failover_notification_enabled: true)
+      postgres_resource.send_failover_notification(mode: "planned")
+      postgres_resource.send_failover_notification(mode: "unplanned")
+
+      expect(Util).not_to have_received(:send_email)
+    end
+
     it "does not send an email for an unplanned promotion unless enabled" do
       postgres_resource.send_failover_notification(mode: "unplanned")
 

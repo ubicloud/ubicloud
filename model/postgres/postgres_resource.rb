@@ -754,6 +754,8 @@ class PostgresResource < Sequel::Model
   end
 
   def send_failover_notification(mode:)
+    return if Config.staging
+
     planned = mode == "planned"
     return unless planned || Config.postgres_unplanned_failover_notification_enabled
 
