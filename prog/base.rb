@@ -431,7 +431,7 @@ end
               # that isn't currently running. If all children are running, nap for 120 seconds
               strand.children_dataset
                 .where(Sequel[:lease] < Sequel::CURRENT_TIMESTAMP)
-                .min(Sequel.extract(:epoch, Sequel[:schedule] - Sequel::CURRENT_TIMESTAMP)) || 121
+                .min(Sequel.extract(:epoch, Sequel[:schedule] - Sequel.function(:clock_timestamp))) || 121
             end
 
             # Remove a 10th of a second so it is likely the parent will run the child.
