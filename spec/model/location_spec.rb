@@ -295,14 +295,17 @@ RSpec.describe Location do
   end
 
   describe "#scheduled_maintenance_events" do
+    let(:vm) { create_vm(location_id: p2_loc.id) }
+
     def event(not_before:, code: "system-reboot", description: "scheduled reboot")
       {code:, description:, not_before:, instance_event_id: "instance-event-1"}
     end
 
     def stub_client(events)
+      AwsInstance.create_with_id(vm, instance_id: "i-0123456789abcdefg")
       client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
       client.stub_responses(:describe_instance_status, instance_statuses: [{instance_id: "i-0123456789abcdefg", events:}])
-      expect(p2_loc.location_credential_aws).to receive(:client).and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "l2", credentials: anything).and_return(client)
     end
 
     before do
@@ -310,14 +313,23 @@ RSpec.describe Location do
     end
 
     it "maps instances with pertinent events to the earliest not_before by vm id" do
-      vm = create_vm(location_id: p2_loc.id)
-      AwsInstance.create_with_id(vm, instance_id: "i-0123456789abcdefg")
       soonest = Time.now + 10 * 3600
       stub_client([event(not_before: soonest + 3600), event(not_before: soonest)])
 
       events = p2_loc.scheduled_maintenance_events
       expect(events.keys).to eq([vm.id])
       expect(events[vm.id]).to be_within(1).of(soonest)
+    end
+
+    it "does not call AWS for a location without instances" do
+      expect(Aws::EC2::Client).not_to receive(:new)
+      expect(p2_loc.scheduled_maintenance_events).to eq({})
+    end
+
+    it "ignores instances in other locations" do
+      AwsInstance.create_with_id(create_vm(location_id: p1_loc.id), instance_id: "i-0123456789abcdefg")
+      expect(Aws::EC2::Client).not_to receive(:new)
+      expect(p2_loc.scheduled_maintenance_events).to eq({})
     end
 
     it "ignores completed events" do

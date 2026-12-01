@@ -35,6 +35,8 @@ class Location < Sequel::Model
     def aws_scheduled_maintenance_events
       # public regions without a credential can't host instances, nothing to scan
       return {} unless (credential = location_credential_aws)
+      # no instances, nothing to scan
+      return {} if AwsInstance.where(id: Vm.where(location_id: id).select(:id)).empty?
       soonest = {}
       credential.client.describe_instance_status(
         filters: [{name: "event.code", values: HANDLED_CODES}],
