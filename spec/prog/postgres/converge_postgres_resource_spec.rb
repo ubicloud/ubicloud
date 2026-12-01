@@ -42,7 +42,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     expect(nx.postgres_resource.servers.find { !it.is_representative }.vm.sshable).to receive(:_cmd)
       .with(psql, stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
     expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd)
-      .with(psql, stdin: "SELECT slot_name, confirmed_flush_lsn FROM pg_replication_slots WHERE slot_type = 'logical' AND failover").and_return("")
+      .with(psql, stdin: "SELECT slot_name, confirmed_flush_lsn, invalidation_reason FROM pg_replication_slots WHERE slot_type = 'logical' AND failover").and_return("")
   end
 
   def create_server(vm_host_data_center: "default-dc", timeline: self.timeline, resource: pg, is_representative: false, version: nil, image_family: nil, subnet_az: nil, zone_suffix: nil, upgrade_candidate: false)
@@ -80,6 +80,36 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
   end
 
   describe "#start" do
+    it "rejects invalidated slots before provisioning or requesting a backup" do
+      primary = create_server(is_representative: true, version: "17")
+      standby = create_server(version: "17")
+      pg.update(target_version: "18")
+      expect(nx.postgres_resource.representative_server).to receive(:invalidated_logical_slots).and_return({"slot1" => "wal_removed", "slot2" => "rows_removed"})
+
+      expect { nx.start }.to hop("upgrade_failed").and not_change(PostgresServer, :count)
+      strand.save_changes
+      expect(Strand[strand.id].stack.first["upgrade_error"]).to eq("Upgrade blocked by invalidated logical replication slots. Your database remains online at PostgreSQL 17.")
+      expect(Strand[strand.id].stack.first["upgrade_error_details"]).to eq([
+        {"Slot" => "slot1", "Reason" => "wal_removed"},
+        {"Slot" => "slot2", "Reason" => "rows_removed"},
+      ])
+      expect(Strand[strand.id].stack.first["upgrade_retryable"]).to be true
+      expect(timeline.take_backup_for_converge_set?(cached: false)).to be false
+      expect(primary.fence_set?(cached: false)).to be false
+      expect(standby.destroy_set?(cached: false)).to be false
+    end
+
+    it "continues upgrade preparation without querying an unavailable standby" do
+      create_server(is_representative: true, version: "17")
+      create_server(version: "17").strand.update(label: "unavailable")
+      pg.update(target_version: "18")
+      expect(nx.postgres_resource.representative_server).to receive(:invalidated_logical_slots).and_return({})
+      expect(nx.postgres_resource.servers.find { !it.is_representative }.vm.sshable).not_to receive(:_cmd)
+
+      expect { nx.start }.to nap(60)
+      expect(nx.postgres_resource.effective_timeline.take_backup_for_converge_set?(cached: false)).to be true
+    end
+
     it "naps if read replica parent is not ready" do
       parent = create_postgres_resource(project:, location_id:)
       create_server(resource: parent, is_representative: true)
@@ -548,6 +578,53 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(server.fence_set?(cached: false)).to be false
     end
 
+    %w[aws gcp hetzner].each do |provider|
+      context "with invalidated logical slots on #{provider}" do
+        let(:primary) { create_server(is_representative: true, version: "17") }
+        let(:candidate) { create_server(version: "17", upgrade_candidate: true) }
+
+        before do
+          pg.update(target_version: "18")
+          primary
+          candidate
+          location.update(provider:)
+          # Candidate selection is provider-specific; the preflight is shared.
+          allow(nx.postgres_resource).to receive(:upgrade_candidate_server).and_return(candidate)
+        end
+
+        it "fails before fencing when a primary slot became invalid after the upgrade request" do
+          representative = nx.postgres_resource.representative_server
+          expect(representative).to receive(:unsynced_logical_failover_slots).with(candidate).and_return([])
+          expect(representative).to receive(:invalidated_logical_slots).and_return({"slot1" => "wal_removed"})
+          expect(candidate).to receive(:invalidated_logical_slots).and_return({})
+
+          expect { nx.wait_for_maintenance_window }.to hop("upgrade_failed")
+          expect(primary.fence_set?(cached: false)).to be false
+          expect(primary.unfence_set?(cached: false)).to be false
+        end
+
+        it "fails before fencing when only the standby retains an invalidated slot" do
+          representative = nx.postgres_resource.representative_server
+          expect(representative).to receive(:unsynced_logical_failover_slots).with(candidate).and_return(["slot1"])
+          expect(representative).to receive(:invalidated_logical_slots).and_return({})
+          expect(candidate).to receive(:invalidated_logical_slots).and_return({"slot1" => "rows_removed"})
+
+          expect { nx.wait_for_maintenance_window }.to hop("upgrade_failed")
+          expect(primary.fence_set?(cached: false)).to be false
+        end
+
+        it "fences the primary when neither server has invalidated slots" do
+          representative = nx.postgres_resource.representative_server
+          expect(representative).to receive(:unsynced_logical_failover_slots).with(candidate).and_return([])
+          expect(representative).to receive(:invalidated_logical_slots).and_return({})
+          expect(candidate).to receive(:invalidated_logical_slots).and_return({})
+
+          expect { nx.wait_for_maintenance_window }.to hop("wait_fence_primary")
+          expect(primary.fence_set?(cached: false)).to be true
+        end
+      end
+    end
+
     it "hops to recycle_representative_server if in maintenance window and upgrading for read replicas" do
       parent = create_postgres_resource(project:, location_id:)
       pg.update(parent_id: parent.id)
@@ -794,11 +871,49 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
   end
 
   describe "#upgrade_failed" do
-    let(:primary) { create_server(is_representative: true) }
+    let(:primary) { create_server(is_representative: true, version: "16") }
 
     before do
       strand.update(label: "upgrade_failed")
       primary.strand.update(label: "wait_in_fence")
+    end
+
+    it "consumes a retry request and clears the previous failure and deadline" do
+      primary.strand.update(label: "wait")
+      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true, "upgrade_error" => "old failure", "upgrade_error_details" => [{"Setting" => "old"}], "deadline_target" => "wait_for_maintenance_window", "deadline_at" => Time.now.iso8601, "deadline_notified" => true}])
+      Semaphore.incr(strand.id, :retry_upgrade)
+
+      expect { nx.upgrade_failed }.to hop("start")
+      expect(strand.stack.first).not_to include("upgrade_error", "upgrade_error_details", "upgrade_retryable", "deadline_at", "deadline_notified")
+      expect(strand.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
+      expect(primary.fence_set?(cached: false)).to be false
+    end
+
+    it "keeps a retry queued until the primary is ready" do
+      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true}])
+      Semaphore.incr(strand.id, :retry_upgrade)
+
+      expect { nx.upgrade_failed }.to nap(5)
+      expect(strand.semaphores_dataset.where(name: "retry_upgrade")).not_to be_empty
+    end
+
+    it "resolves the upgrade failure page when a retry starts" do
+      primary.strand.update(label: "wait")
+      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true}])
+      Prog::PageNexus.assemble("#{pg.ubid} upgrade failed", ["PostgresUpgradeFailed", pg.id], pg.ubid, resource_id: pg.id)
+      page = Page.from_tag_parts("PostgresUpgradeFailed", pg.id)
+      Semaphore.incr(strand.id, :retry_upgrade)
+
+      expect { nx.upgrade_failed }.to hop("start")
+      expect(page.resolve_set?(cached: false)).to be true
+    end
+
+    it "ignores retry signals for failures that are not marked retryable" do
+      primary.strand.update(label: "wait")
+      Semaphore.incr(strand.id, :retry_upgrade)
+
+      expect { nx.upgrade_failed }.to nap(6 * 60 * 60)
+      expect(strand.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
     end
 
     it "logs failure and keeps candidate server without raising a page" do
