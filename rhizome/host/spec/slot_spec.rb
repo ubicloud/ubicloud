@@ -33,9 +33,19 @@ RSpec.describe Slot do
   end
 
   describe "#ready?" do
-    it "is whether a create finished since the last reboot" do
-      expect(File).to receive(:exist?).with("/run/ember/emslot0002").and_return(true)
+    it "is whether a create for this address finished since the last reboot" do
+      expect(File).to receive(:read).with("/run/ember/emslot0002").and_return("2a01:4f8:120:9208:2::4")
       expect(slot).to be_ready
+    end
+
+    it "is not when the slot was built for another address" do
+      expect(File).to receive(:read).with("/run/ember/emslot0002").and_return("2a01:4f8:120:9208:4::4")
+      expect(slot).not_to be_ready
+    end
+
+    it "is not when no create finished" do
+      expect(File).to receive(:read).with("/run/ember/emslot0002").and_raise(Errno::ENOENT)
+      expect(slot).not_to be_ready
     end
   end
 
@@ -68,6 +78,7 @@ RSpec.describe Slot do
 
   describe "#create" do
     it "builds the namespace, the links and the tap, firewalls and routes the slot address, and marks the slot ready" do
+      expect(FileUtils).to receive(:rm_f).with("/run/ember/emslot0002").ordered
       expect(slot).to receive(:create_user).ordered
       expect(slot).to receive(:destroy_network).ordered
       [
@@ -96,7 +107,7 @@ RSpec.describe Slot do
       expect(FileUtils).to receive(:chown).with("emslot0002", "emslot0002", "/vm/emslot0002").ordered
       expect(File).to receive(:chmod).with(0o700, "/vm/emslot0002").ordered
       expect(FileUtils).to receive(:mkdir_p).with("/run/ember").ordered
-      expect(FileUtils).to receive(:touch).with("/run/ember/emslot0002").ordered
+      expect(File).to receive(:write).with("/run/ember/emslot0002", "2a01:4f8:120:9208:2::4").ordered
       slot.create
     end
   end

@@ -19,7 +19,13 @@ class EmberManager
     fail "/dev/userfaultfd is missing; embers need kernel 6.1 or later" unless File.exist?("/dev/userfaultfd")
 
     FileUtils.mkdir_p([EmberConfig::VM_ROOT, EmberConfig::STATE_DIR])
+    File.open(File.join(EmberConfig::STATE_DIR, "setup.lock"), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      setup_locked
+    end
+  end
 
+  def setup_locked
     r("sysctl", "-q", "-w", "net.ipv6.conf.all.forwarding=1")
     restrict_userfaultfd
 

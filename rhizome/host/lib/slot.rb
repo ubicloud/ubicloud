@@ -38,12 +38,18 @@ class Slot
 
   def ready_file = File.join(EmberConfig::RUN_DIR, @name)
 
-  # A create cut short leaves the namespace but not this file.
-  def ready? = File.exist?(ready_file)
+  # A create cut short leaves the namespace but not this file. The file
+  # holds the slot's address, so a slot built for another block is redone.
+  def ready?
+    File.read(ready_file) == @public_ip6
+  rescue Errno::ENOENT
+    false
+  end
 
   def ns(*cmd) = r("ip", "netns", "exec", netns, *cmd)
 
   def create
+    FileUtils.rm_f(ready_file)
     create_user
     destroy_network
 
@@ -75,7 +81,7 @@ class Slot
     FileUtils.chown(@name, @name, dir)
     File.chmod(0o700, dir)
     FileUtils.mkdir_p(EmberConfig::RUN_DIR)
-    FileUtils.touch(ready_file)
+    File.write(ready_file, @public_ip6)
   end
 
   def create_user
