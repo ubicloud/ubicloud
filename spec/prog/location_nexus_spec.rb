@@ -20,6 +20,20 @@ RSpec.describe Prog::LocationNexus do
   end
 
   describe "#wait" do
+    it "does not call AWS when the location has no instances" do
+      expect(Aws::EC2::Client).not_to receive(:new)
+      expect { nx.wait }.to nap(3600)
+    end
+
+    it "scans a location with instances and recycles the affected server" do
+      AwsInstance.create_with_id(server.vm, instance_id: "i-0123456789abcdefg")
+      client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
+      client.stub_responses(:describe_instance_status, instance_statuses: [{instance_id: "i-0123456789abcdefg", events: [{code: "system-reboot", description: "scheduled reboot", not_before: Time.now + 10 * 3600, instance_event_id: "instance-event-1"}]}])
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).and_return(client)
+      expect { nx.wait }.to nap(3600)
+      expect(server.recycle_set?(cached: false)).to be true
+    end
+
     it "recycles the server and bypasses the maintenance window when the event is within 24h" do
       stub_events({server.vm_id => Time.now + 10 * 3600})
       expect { nx.wait }.to nap(3600)
