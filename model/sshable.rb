@@ -62,6 +62,8 @@ class Sshable < Sequel::Model
     end
   end
 
+  class SshOutputTooLarge < StandardError; end
+
   def keys
     [raw_private_key_1, raw_private_key_2].compact.map {
       SshKey.from_binary(it)
@@ -97,7 +99,7 @@ class Sshable < Sequel::Model
     JSON.parse(cmd(cmd, **args))
   end
 
-  def cmd(cmd, stdin: nil, log: true, timeout: :default, session: nil, observe: true)
+  def cmd(cmd, stdin: nil, log: true, timeout: :default, session: nil, observe: true, max_output: nil)
     start = Time.now
     stdout = StringIO.new
     stderr = StringIO.new
@@ -127,11 +129,13 @@ class Sshable < Sequel::Model
           ch.on_data do |ch, data|
             $stderr.write(data) if repl?
             stdout.write(data)
+            check_output_size(stdout, stderr, max_output)
           end
 
           ch.on_extended_data do |ch, type, data|
             $stderr.write(data) if repl?
             stderr.write(data)
+            check_output_size(stdout, stderr, max_output)
           end
 
           ch.on_request("exit-status") do |ch2, data|
@@ -432,6 +436,12 @@ LOCK
       end
 
       false
+    end
+  end
+
+  def check_output_size(stdout, stderr, max_output)
+    if max_output && stdout.size + stderr.size > max_output
+      fail SshOutputTooLarge, "command output is larger than #{max_output} bytes"
     end
   end
 
