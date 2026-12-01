@@ -19,8 +19,24 @@ RSpec.describe Prog::Vm::HostNexus do
   it "skips hugepages on an ember host" do
     st = Strand.create_with_id(create_ember_host, prog: "Vm::HostNexus", label: "setup_veth_gro")
     expect { described_class.new(st).setup_veth_gro }.to hop("start", "SetupVethGro") {
-      expect(it.strand_update_args[:stack].first["link"]).to eq(["Vm::HostNexus", "setup_storage_backend"])
+      expect(it.strand_update_args[:stack].first["link"]).to eq(["Vm::HostNexus", "check_ember_host"])
     }
+  end
+
+  describe "#check_ember_host" do
+    it "goes on when the host can hold embers" do
+      expect { nx.check_ember_host }.to hop("setup_storage_backend")
+    end
+
+    it "refuses a host without an IPv6 /64 before rebooting it" do
+      vm_host.update(net6: "2a01:4f8:173:1ed3::/112")
+      expect { nx.check_ember_host }.to raise_error(RuntimeError, "#{vm_host.ubid} has no IPv6 /64 or larger for embers")
+    end
+
+    it "refuses a host with no memory to spare for slots" do
+      vm_host.update(total_mem_gib: 8)
+      expect { nx.check_ember_host }.to raise_error(RuntimeError, "#{vm_host.ubid} has too little memory for embers")
+    end
   end
 
   describe "#prep_embers" do
