@@ -8,8 +8,9 @@ class VmHostEmber
   end
 
   def ip6_block
+    return unless (net6 = vm_host.net6) && net6.netmask.prefix_len <= 64
     reserved = vm_host.ip6_reserved_network
-    [0, 1].map { NetAddr::IPv6Net.new(vm_host.net6.nth(it * 2**49), NetAddr::Mask128.new(79)) }
+    [0, 1].map { NetAddr::IPv6Net.new(net6.nth(it * 2**49), NetAddr::Mask128.new(79)) }
       .find { reserved.nil? || it.network.cmp(reserved.network) != 0 }
   end
 

@@ -20,6 +20,13 @@ RSpec.describe VmHostEmber do
       host.update(ip6: "fd00:1::2")
       expect(ember.ip6_block.to_s).to eq("fd00:1::2:0:0:0/79")
     end
+
+    it "is nil on a host without an IPv6 network of at least a /64" do
+      host.update(net6: "fd00:1::/112")
+      expect(ember.ip6_block).to be_nil
+      host.update(net6: nil)
+      expect(ember.ip6_block).to be_nil
+    end
   end
 
   describe "#max_slots" do
