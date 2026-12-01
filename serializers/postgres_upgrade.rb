@@ -10,6 +10,7 @@ class Serializers::PostgresUpgrade < Serializers::Base
       upgrade_stage: postgres_resource.upgrade_stage,
       upgrade_error: failure["upgrade_error"],
       upgrade_error_details: failure["upgrade_error_details"] || [],
+      upgrade_retryable: postgres_resource.upgrade_retryable?(failure:),
     }
   end
 end

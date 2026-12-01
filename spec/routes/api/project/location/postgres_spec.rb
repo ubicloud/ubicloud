@@ -1745,6 +1745,30 @@ RSpec.describe Clover, "postgres" do
         expect(last_response.status).to eq(200)
         expect(JSON.parse(last_response.body)).to include("upgrade_status" => "failed", "upgrade_error" => message, "upgrade_error_details" => details)
       end
+
+      it "retries an eligible failed upgrade without advancing its target version" do
+        pg.update(target_version: "17")
+        pg.representative_server.strand.update(label: "wait")
+        workflow = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to include("upgrade_status" => "running", "target_version" => "17", "upgrade_error" => nil, "upgrade_retryable" => false)
+        expect(workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "refuses to retry an upgrade failure that requires recovery" do
+        pg.update(target_version: "17")
+        workflow = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(last_response.status).to eq(400)
+        expect(workflow.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
+      end
     end
 
     describe "server" do

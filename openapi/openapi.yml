@@ -2267,7 +2267,8 @@ paths:
       - $ref: '#/components/parameters/postgres_database_reference'
     post:
       operationId: upgradePostgresDatabase
-      summary: Upgrade a PostgreSQL database to the next major version
+      summary: Start or retry a PostgreSQL major version upgrade
+      description: Retries eligible failed upgrades at the existing target version and reruns their preflight checks.
       responses:
         '200':
           $ref: '#/components/responses/PostgresDatabaseUpgradeStatus'
@@ -5434,6 +5435,9 @@ components:
                   type: object
                   additionalProperties:
                     type: string
+              upgrade_retryable:
+                description: Whether the failed upgrade can be retried using the upgrade endpoint.
+                type: boolean
             additionalProperties: false
             required:
               - current_version
