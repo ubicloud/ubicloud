@@ -34,6 +34,10 @@ class VmHost < Sequel::Model
   # Vm::HostNexus labels in which the host may be down
   DOWN_STRAND_LABELS = %w[unavailable prep_reboot reboot prep_hardware_reset hardware_reset].freeze
 
+  def ember
+    @ember ||= VmHostEmber.new(self) if accepts_embers
+  end
+
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
   end
@@ -579,31 +583,33 @@ end
 
 # Table: vm_host
 # Columns:
-#  id                 | uuid                     | PRIMARY KEY
-#  allocation_state   | allocation_state         | NOT NULL DEFAULT 'unprepared'::allocation_state
-#  ip6                | inet                     |
-#  net6               | cidr                     |
-#  total_mem_gib      | integer                  |
-#  total_sockets      | integer                  |
-#  total_cores        | integer                  |
-#  total_cpus         | integer                  |
-#  used_cores         | integer                  | NOT NULL DEFAULT 0
-#  ndp_needed         | boolean                  | NOT NULL DEFAULT false
-#  total_hugepages_1g | integer                  | NOT NULL DEFAULT 0
-#  used_hugepages_1g  | integer                  | NOT NULL DEFAULT 0
-#  last_boot_id       | text                     |
-#  created_at         | timestamp with time zone | NOT NULL DEFAULT now()
-#  data_center        | text                     |
-#  arch               | arch                     |
-#  total_dies         | integer                  |
-#  os_version         | text                     |
-#  accepts_slices     | boolean                  | NOT NULL DEFAULT false
-#  location_id        | uuid                     | NOT NULL
-#  family             | text                     | NOT NULL
-#  score_offset       | double precision         | NOT NULL DEFAULT 0
-#  project_id         | uuid                     |
-#  csum_guard_enabled | boolean                  | NOT NULL DEFAULT false
-#  ipv6_disabled      | boolean                  | NOT NULL DEFAULT false
+#  id                      | uuid                     | PRIMARY KEY
+#  allocation_state        | allocation_state         | NOT NULL DEFAULT 'unprepared'::allocation_state
+#  ip6                     | inet                     |
+#  net6                    | cidr                     |
+#  total_mem_gib           | integer                  |
+#  total_sockets           | integer                  |
+#  total_cores             | integer                  |
+#  total_cpus              | integer                  |
+#  used_cores              | integer                  | NOT NULL DEFAULT 0
+#  ndp_needed              | boolean                  | NOT NULL DEFAULT false
+#  total_hugepages_1g      | integer                  | NOT NULL DEFAULT 0
+#  used_hugepages_1g       | integer                  | NOT NULL DEFAULT 0
+#  last_boot_id            | text                     |
+#  created_at              | timestamp with time zone | NOT NULL DEFAULT now()
+#  data_center             | text                     |
+#  arch                    | arch                     |
+#  total_dies              | integer                  |
+#  os_version              | text                     |
+#  accepts_slices          | boolean                  | NOT NULL DEFAULT false
+#  location_id             | uuid                     | NOT NULL
+#  family                  | text                     | NOT NULL
+#  score_offset            | double precision         | NOT NULL DEFAULT 0
+#  project_id              | uuid                     |
+#  csum_guard_enabled      | boolean                  | NOT NULL DEFAULT false
+#  ipv6_disabled           | boolean                  | NOT NULL DEFAULT false
+#  accepts_embers          | boolean                  | NOT NULL DEFAULT false
+#  ember_restore_signature | text                     |
 # Indexes:
 #  vm_host_pkey             | PRIMARY KEY btree (id)
 #  vm_host_ip6_key          | UNIQUE btree (ip6)

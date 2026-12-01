@@ -211,6 +211,11 @@ module Config
   override :machine_image_max_size_gib, 40, int
   optional :machine_images_service_project_id, uuid
 
+  # Embers
+  override :ember_ch_version, "53.0", string
+  override :ember_default_memory_mib, 384, int
+  override :ember_max_slots, 128, int
+
   # Pagerduty
   optional :pagerduty_key, string, clear: true
   optional :pagerduty_log_link, string

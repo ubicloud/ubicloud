@@ -278,7 +278,7 @@ RSpec.describe Scheduling::Allocator do
 
       expect(req).to receive(:diagnostics).and_return(true).at_least(:once)
       expect(Clog).to receive(:emit).with("Allocator query for vm", instance_of(Hash)) do |_, b|
-        expect(b[:allocator_query][:counts]).to eq [[:base, 1], [:space, 1], [:boot_image, 1], [:ipv4, 1], [:owner, 1], [:allocation_state, 1], [:non_gpu, 1]]
+        expect(b[:allocator_query][:counts]).to eq [[:base, 1], [:space, 1], [:boot_image, 1], [:ipv4, 1], [:owner, 1], [:no_embers, 1], [:allocation_state, 1], [:non_gpu, 1]]
       end
       expect(Al::Allocation.candidate_hosts(req))
         .to eq([{location_id: vmh.location_id,
@@ -335,6 +335,20 @@ RSpec.describe Scheduling::Allocator do
 
       expect(cand.size).to eq(1)
       expect(cand.first[:vm_host_id]).to eq(vmh2.id)
+    end
+
+    it "never places a VM on an ember host, even one named in the host filter" do
+      vmh1 = create_vm_host(accepts_embers: true, total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2)
+      vmh2 = create_vm_host(total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2)
+      [vmh1, vmh2].each_with_index do |vmh, i|
+        StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 100, total_storage_gib: 100)
+        Address.create(cidr: "#{i + 1}.1.1.0/30", routed_to_host_id: vmh.id).populate_ipv4_addresses
+        BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
+      end
+
+      expect(Al::Allocation.candidate_hosts(req).map { it[:vm_host_id] }).to eq([vmh2.id])
+      req.host_filter = [vmh1.id]
+      expect(Al::Allocation.candidate_hosts(req)).to eq([])
     end
 
     it "applies data center exclusion filter" do
