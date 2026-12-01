@@ -177,7 +177,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(picked_vm.strand.stack.first["allocated_waiting_strand_id"]).to eq(runner.id)
     end
 
-    it "skips pool if the installation has location preferences even when the pool has a vm" do
+    it "skips pool if the location preferences of the installation exclude github-runners even when the pool has a vm" do
       installation.update(allocator_preferences: {"family_filter" => ["premium", "standard"], "location_filter" => [Location::LEASEWEB_WDC02_ID], "location_preference" => [Location::LEASEWEB_WDC02_ID]})
       pool = VmPool.create(size: 2, vm_size: "premium-4", boot_image: "github-ubuntu-2404", location_id: Location::GITHUB_RUNNERS_ID, storage_size_gib: 150, arch: "x64")
       vm = create_vm(pool_id: pool.id, display_state: "running", family: "premium")
@@ -185,6 +185,13 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       picked_vm = nx.pick_vm
       expect(vm.id).not_to eq(picked_vm.id)
       expect(picked_vm.pool_id).to be_nil
+    end
+
+    it "uses the pool if the location preferences of the installation include github-runners" do
+      installation.update(allocator_preferences: {"location_filter" => [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID]})
+      pool = VmPool.create(size: 2, vm_size: "standard-4", boot_image: "github-ubuntu-2404", location_id: Location::GITHUB_RUNNERS_ID, storage_size_gib: 150, arch: "x64")
+      vm = create_vm(pool_id: pool.id, display_state: "running")
+      expect(nx.pick_vm.id).to eq(vm.id)
     end
 
     it "uses alien vms by given ratio" do
