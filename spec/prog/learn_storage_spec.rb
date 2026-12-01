@@ -137,7 +137,9 @@ Filesystem     Mounted on                   1B-blocks        Avail
 EOS
       allow(ls.sshable).to receive(:_cmd).with("ls -l /dev/disk/by-id/ | grep sda\\$ | grep 'wwn-' | sed -E 's/.*(wwn[^ ]*).*/\\1/'").and_return("wwn-some-random-id1")
 
-      expect(ls.make_model_instances.map(&:name)).to eq(%w[DEFAULT].freeze)
+      sds = ls.make_model_instances
+      expect(sds.map(&:name)).to eq(%w[DEFAULT].freeze)
+      expect(sds.first.values.slice(:total_storage_gib, :available_storage_gib)).to eq(total_storage_gib: 421, available_storage_gib: 330)
     end
 
     it "can find underlying unix devices for raided disks" do

@@ -6,13 +6,15 @@ class Prog::LearnStorage < Prog::Base
   subject_is :sshable, :vm_host
   frame_reader :format_storage
 
+  HOST_RESERVED_GIB = 5
+  LOG_RESERVED_GIB = 20
+
   def make_model_instances
     devices = SystemParser.extract_disk_info_from_df(sshable.cmd("df -B1 --output=source,target,size,avail"))
     rec = SystemParser.extract_disk_info_from_df(sshable.cmd("df -B1 --output=source,target,size,avail /var/storage")).first
     sds = [StorageDevice.new(
       vm_host_id: vm_host.id, name: "DEFAULT",
-      # reserve 5G the host.
-      available_storage_gib: [rec.avail_gib - 5, 0].max,
+      available_storage_gib: [rec.avail_gib - HOST_RESERVED_GIB - LOG_RESERVED_GIB, 0].max,
       total_storage_gib: rec.size_gib,
       unix_device_list: find_underlying_unix_device_ids(rec.unix_device),
     )]
