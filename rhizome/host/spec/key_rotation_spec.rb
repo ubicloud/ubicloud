@@ -56,7 +56,7 @@ RSpec.describe KeyRotation do
 
   # Secret files are written 0600 and handed to the VM user; the runner can't chown, so assert the call.
   def expect_chown(path, times: 1)
-    expect(FileUtils).to receive(:chown).with(user, user, "#{path}.tmp").exactly(times).times
+    expect(FileUtils).to receive(:chown).with(user, user, a_string_matching(/\A#{Regexp.escape(path)}\.tmp\.\h{16}\z/)).exactly(times).times
   end
 
   # backup then rotate, as the strand does.

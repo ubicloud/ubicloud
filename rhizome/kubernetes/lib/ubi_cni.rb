@@ -11,6 +11,7 @@ require "logger"
 class UbiCNI
   MTU = 1400
   IPAM_STORE_FILE = "/opt/cni/bin/ubicni-ipam-store"
+  IPAM_LOCK_FILE = "#{IPAM_STORE_FILE}.tmp.lock"
   def initialize(input_data, logger)
     @input_data = input_data
     @logger = logger
@@ -109,15 +110,7 @@ options ndots:5
   end
 
   def allocate_ips_for_pod(container_id, subnet_ula_ipv6, subnet_ipv6, subnet_ipv4)
-    result = nil
-    safe_write_to_file(IPAM_STORE_FILE) do |file|
-      ipam_store = begin
-        content = File.read(IPAM_STORE_FILE)
-        content.empty? ? {"allocated_ips" => {}} : JSON.parse(content)
-      rescue Errno::ENOENT
-        {"allocated_ips" => {}}
-      end
-      allocated_ips = ipam_store["allocated_ips"]
+    update_ipam_store do |allocated_ips|
       subnet_ula_ipv6_obj = IPAddr.new(subnet_ula_ipv6)
       subnet_ipv6_obj = IPAddr.new(subnet_ipv6)
       subnet_ipv4_obj = IPAddr.new(subnet_ipv4)
@@ -133,12 +126,23 @@ options ndots:5
         container_ula_ipv6.to_s,
         container_ipv6.to_s,
       ]
-      file.write(JSON.pretty_generate(ipam_store))
-      file.flush
-      file.fsync
-      result = [ipv4_container_ip, ipv4_gateway_ip, container_ula_ipv6, container_ipv6]
+      [ipv4_container_ip, ipv4_gateway_ip, container_ula_ipv6, container_ipv6]
     end
-    result
+  end
+
+  def update_ipam_store
+    File.open(IPAM_LOCK_FILE, File::RDWR | File::CREAT) do |lock_file|
+      lock_file.flock(File::LOCK_EX)
+      ipam_store = begin
+        content = File.read(IPAM_STORE_FILE)
+        content.empty? ? {"allocated_ips" => {}} : JSON.parse(content)
+      rescue Errno::ENOENT
+        {"allocated_ips" => {}}
+      end
+      result = yield ipam_store["allocated_ips"]
+      safe_write_to_file(IPAM_STORE_FILE, JSON.pretty_generate(ipam_store))
+      result
+    end
   end
 
   def setup_ipv6(container_ip, inner_link_local, outer_link_local, cni_netns, inner_ifname, outer_ifname, setup_default_route: false)
@@ -168,19 +172,7 @@ options ndots:5
     check_required_env_vars(["CNI_CONTAINERID"])
     container_id = ENV["CNI_CONTAINERID"]
     @logger.info "Releasing IPs for container #{container_id}"
-    safe_write_to_file(IPAM_STORE_FILE) do |file|
-      ipam_store = begin
-        content = File.read(IPAM_STORE_FILE)
-        content.empty? ? {"allocated_ips" => {}} : JSON.parse(content)
-      rescue Errno::ENOENT
-        {"allocated_ips" => {}}
-      end
-
-      ipam_store["allocated_ips"].delete(container_id)
-      file.write(JSON.pretty_generate(ipam_store))
-      file.flush
-      file.fsync
-    end
+    update_ipam_store { |allocated_ips| allocated_ips.delete(container_id) }
 
     "{}"
   end

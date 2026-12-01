@@ -5,6 +5,7 @@ require "openssl"
 require "erubi"
 require "tilt"
 require "fileutils"
+require "securerandom"
 
 module Util
   # A minimal, non-cached SSH implementation.
@@ -103,13 +104,12 @@ module Util
   end
 
   def self.safe_write_to_file(filename, content)
+    temp_filename = "#{filename}.tmp.#{SecureRandom.hex(8)}"
     FileUtils.mkdir_p(File.dirname(filename))
-    temp_filename = filename + ".tmp"
-    File.open("#{temp_filename}.lock", File::RDWR | File::CREAT) do |lock_file|
-      lock_file.flock(File::LOCK_EX)
-      File.write(temp_filename, content)
-      File.rename(temp_filename, filename)
-    end
+    File.write(temp_filename, content, mode: File::WRONLY | File::CREAT | File::EXCL)
+    File.rename(temp_filename, filename)
+  ensure
+    FileUtils.rm_f(temp_filename)
   end
 
   def self.send_email(...)

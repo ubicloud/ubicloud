@@ -35,7 +35,7 @@ def clean(name)
     fail "Cleanup is only allowed when the service is in a Succeeded, Failed, or NotStarted state"
   end
 
-  [stdin_path(name), "#{stdin_path(name)}.tmp"].each { |path| rm_if_exists(path) }
+  [stdin_path(name), *Dir.glob("#{stdin_path(name)}.tmp*")].each { |path| rm_if_exists(path) }
   case state
   when "Succeeded"
     r "sudo", "systemctl", "stop", "#{name}.service"

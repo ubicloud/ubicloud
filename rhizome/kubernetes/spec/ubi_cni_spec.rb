@@ -2,17 +2,28 @@
 
 require_relative "../lib/ubi_cni"
 require "json"
-require "tempfile"
+require "tmpdir"
+require "fileutils"
 
 RSpec.describe UbiCNI do
   subject(:ubicni) { described_class.new(input, logger) }
 
   let(:logger) { Logger.new(IO::NULL) }
   let(:input) { {"ranges" => {"subnet_ipv4" => "192.168.1.0/24", "subnet_ipv6" => "fd00::/64", "subnet_ula_ipv6" => "fc00::/64"}} }
+  let(:ipam_dir) { Dir.mktmpdir }
+  let(:ipam_store_file) { File.join(ipam_dir, "ubicni-ipam-store") }
 
   before do
     allow(ENV).to receive(:[]).and_return(nil)
     allow(ENV).to receive(:[]).with("CNI_CONTAINERID").and_return("1234")
+    stub_const("UbiCNI::IPAM_STORE_FILE", ipam_store_file)
+    stub_const("UbiCNI::IPAM_LOCK_FILE", "#{ipam_store_file}.tmp.lock")
+  end
+
+  after { FileUtils.rm_rf(ipam_dir) }
+
+  def ipam_store
+    JSON.parse(File.read(ipam_store_file))
   end
 
   describe "#run" do
@@ -68,18 +79,6 @@ RSpec.describe UbiCNI do
     end
 
     it "sets up networking, assigns IPs, and updates the IPAM store" do
-      ipam_store = {"allocated_ips" => {}}
-      expect(ubicni).to receive(:safe_write_to_file) do |filename, &block|
-        expect(File).to receive(:read).with(filename).and_return(JSON.pretty_generate(ipam_store))
-        file = instance_double(File)
-        expect(file).to receive(:write) do |content|
-          ipam_store.replace(JSON.parse(content))
-        end
-        expect(file).to receive(:flush)
-        expect(file).to receive(:fsync)
-        block.call(file)
-      end
-
       expect(ubicni).to receive(:check_required_env_vars).with(["CNI_CONTAINERID", "CNI_NETNS", "CNI_IFNAME"])
       expect(ubicni).to receive(:validate_input_ranges)
 
@@ -146,9 +145,6 @@ RSpec.describe UbiCNI do
       let(:ipv4_gateway_ip) { IPAddr.new("192.168.1.2") }
 
       it "uses the correct /26 prefix for IPv4 commands" do
-        temp_file = Tempfile.new("ipam_store")
-        stub_const("UbiCNI::IPAM_STORE_FILE", temp_file.path)
-
         expect(ubicni).to receive(:check_required_env_vars).with(["CNI_CONTAINERID", "CNI_NETNS", "CNI_IFNAME"])
         expect(ubicni).to receive(:validate_input_ranges)
 
@@ -175,22 +171,17 @@ RSpec.describe UbiCNI do
 
         ubicni.handle_add
 
-        ipam_store = JSON.parse(File.read(temp_file.path))
         expect(ipam_store["allocated_ips"]["abcdef123456"]).to contain_exactly(
           "192.168.1.10",
           "192.168.1.2",
           "fd00::2",
           "2001:db8::2",
         )
-      ensure
-        temp_file.close
-        temp_file.unlink
       end
     end
   end
 
   describe "#handle_del" do
-    let(:ipam_store_file) { UbiCNI::IPAM_STORE_FILE }
     let(:container_id) { "1234" }
 
     before do
@@ -199,44 +190,32 @@ RSpec.describe UbiCNI do
     end
 
     it "handles an empty store when the file exists but is empty" do
-      expect(File).to receive(:read).with(ipam_store_file).and_return("")
-      file = instance_double(File)
-      expect(ubicni).to receive(:safe_write_to_file).with(ipam_store_file).and_yield(file)
-      expect(file).to receive(:write) do |written|
-        parsed = JSON.parse(written)
-        expect(parsed["allocated_ips"]).to eq({})
-      end
-      expect(file).to receive(:flush)
-      expect(file).to receive(:fsync)
+      File.write(ipam_store_file, "")
       expect(ubicni.handle_del).to eq("{}")
+      expect(ipam_store).to eq({"allocated_ips" => {}})
     end
 
     it "handles a non-empty store and removes the container IPs" do
-      initial_store = {"allocated_ips" => {container_id => ["192.168.1.2"], "other" => ["192.168.1.3"]}}
-      initial_content = JSON.pretty_generate(initial_store)
-      expect(File).to receive(:read).with(ipam_store_file).and_return(initial_content)
-      file = instance_double(File)
-      expect(ubicni).to receive(:safe_write_to_file).with(ipam_store_file).and_yield(file)
-      expect(file).to receive(:write) do |written|
-        parsed = JSON.parse(written)
-        expect(parsed["allocated_ips"]).to eq({"other" => ["192.168.1.3"]}) # container_id removed
-      end
-      expect(file).to receive(:flush)
-      expect(file).to receive(:fsync)
+      File.write(ipam_store_file, JSON.pretty_generate({"allocated_ips" => {container_id => ["192.168.1.2"], "other" => ["192.168.1.3"]}}))
       expect(ubicni.handle_del).to eq("{}")
+      expect(ipam_store).to eq({"allocated_ips" => {"other" => ["192.168.1.3"]}})
     end
 
     it "handles the case when the file does not exist" do
-      expect(File).to receive(:read).with(ipam_store_file).and_raise(Errno::ENOENT)
-      file = instance_double(File)
-      expect(ubicni).to receive(:safe_write_to_file).with(ipam_store_file).and_yield(file)
-      expect(file).to receive(:write) do |written|
-        parsed = JSON.parse(written)
-        expect(parsed["allocated_ips"]).to eq({})
-      end
-      expect(file).to receive(:flush)
-      expect(file).to receive(:fsync)
       expect(ubicni.handle_del).to eq("{}")
+      expect(ipam_store).to eq({"allocated_ips" => {}})
+    end
+
+    it "holds the IPAM lock while it reads and writes the store" do
+      File.write(ipam_store_file, JSON.generate({"allocated_ips" => {container_id => ["192.168.1.2"]}}))
+      expect(ubicni).to receive(:safe_write_to_file).and_wrap_original do |orig, *args|
+        File.open(UbiCNI::IPAM_LOCK_FILE) do |f|
+          expect(f.flock(File::LOCK_EX | File::LOCK_NB)).to be false
+        end
+        orig.call(*args)
+      end
+      ubicni.handle_del
+      expect(ipam_store).to eq({"allocated_ips" => {}})
     end
   end
 
@@ -245,7 +224,7 @@ RSpec.describe UbiCNI do
     let(:subnet_gua_ipv6) { "fd00::/64" }
     let(:subnet_ipv4) { "192.168.1.0/24" }
     let(:container_id) { "abc123" }
-    let(:ipam_store_file) { UbiCNI::IPAM_STORE_FILE }
+    let(:allocated) { ["192.168.1.100", "192.168.1.1", "fc00::2", "fd00::2"] }
 
     let(:ipv4_container_ip) { IPAddr.new("192.168.1.100") }
     let(:ipv4_gateway_ip) { IPAddr.new("192.168.1.1") }
@@ -259,40 +238,23 @@ RSpec.describe UbiCNI do
     end
 
     it "parses content when file exists and contains JSON" do
-      initial_store = {"allocated_ips" => {"existing" => ["192.168.1.99"]}}
-      expect(File).to receive(:read).with(ipam_store_file).and_return(JSON.generate(initial_store))
-      file = instance_double(File)
-      expect(file).to receive(:write)
-      expect(file).to receive(:flush)
-      expect(file).to receive(:fsync)
-      expect(ubicni).to receive(:safe_write_to_file).with(ipam_store_file).and_yield(file)
-
+      File.write(ipam_store_file, JSON.generate({"allocated_ips" => {"existing" => ["192.168.1.99"]}}))
       result = ubicni.allocate_ips_for_pod(container_id, subnet_ula_ipv6, subnet_gua_ipv6, subnet_ipv4)
       expect(result).to eq([ipv4_container_ip, ipv4_gateway_ip, ula_container_ip, ipv6_container_ip])
+      expect(ipam_store).to eq({"allocated_ips" => {"existing" => ["192.168.1.99"], container_id => allocated}})
     end
 
     it "uses default store when file exists but is empty" do
-      expect(File).to receive(:read).with(ipam_store_file).and_return("")
-      file = instance_double(File)
-      expect(file).to receive(:write)
-      expect(file).to receive(:flush)
-      expect(file).to receive(:fsync)
-      expect(ubicni).to receive(:safe_write_to_file).with(ipam_store_file).and_yield(file)
-
+      File.write(ipam_store_file, "")
       result = ubicni.allocate_ips_for_pod(container_id, subnet_ula_ipv6, subnet_gua_ipv6, subnet_ipv4)
       expect(result).to eq([ipv4_container_ip, ipv4_gateway_ip, ula_container_ip, ipv6_container_ip])
+      expect(ipam_store).to eq({"allocated_ips" => {container_id => allocated}})
     end
 
     it "initializes store when file does not exist" do
-      expect(File).to receive(:read).with(ipam_store_file).and_raise(Errno::ENOENT)
-      file = instance_double(File)
-      expect(file).to receive(:write)
-      expect(file).to receive(:flush)
-      expect(file).to receive(:fsync)
-      expect(ubicni).to receive(:safe_write_to_file).with(ipam_store_file).and_yield(file)
-
       result = ubicni.allocate_ips_for_pod(container_id, subnet_ula_ipv6, subnet_gua_ipv6, subnet_ipv4)
       expect(result).to eq([ipv4_container_ip, ipv4_gateway_ip, ula_container_ip, ipv6_container_ip])
+      expect(ipam_store).to eq({"allocated_ips" => {container_id => allocated}})
     end
   end
 
