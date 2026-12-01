@@ -78,8 +78,6 @@ class Prog::Vm::Metal::Nexus < Prog::Base
         if force_host_id
           [[], [], [], [force_host_id], []]
         elsif vm.location_id == Location::GITHUB_RUNNERS_ID
-          runner_location_filter = [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID]
-          runner_location_preference = [Location::GITHUB_RUNNERS_ID]
           installation = runner&.installation
           prefs = installation&.allocator_preferences || {}
           host_exclusion_filter |= prefs["host_exclusion_filter"] || []
@@ -93,8 +91,8 @@ class Prog::Vm::Metal::Nexus < Prog::Base
           end
           [
             ["accepting"],
-            prefs["location_filter"] || runner_location_filter,
-            prefs["location_preference"] || runner_location_preference,
+            prefs["location_filter"] || [Location::GITHUB_RUNNERS_ID],
+            prefs["location_preference"] || [Location::GITHUB_RUNNERS_ID],
             [],
             runner_family_filter,
           ]
