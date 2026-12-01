@@ -613,6 +613,7 @@ TIMER
 
     Prog::PageNexus.assemble("Recorded last_boot_id of #{vm_host.ubid} differs from the actual boot_id; treating as an out-of-band reboot and restarting its VMs", ["LastBootIDDiscrepancy", vm_host.ubid], vm_host.ubid, resource_id: vm_host.id, severity: "info")
     vm_host.update(last_boot_id: boot_id)
+    hop_prep_embers if vm_host.accepts_embers
     hop_start_slices
   end
 

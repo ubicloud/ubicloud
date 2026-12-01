@@ -76,6 +76,13 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.reboot }.to hop("prep_embers")
     end
 
+    it "sets the slots up again after a reboot it did not ask for" do
+      vm_host.update(last_boot_id: "xyz")
+      expect(nx).to receive(:get_boot_id).and_return("pqr")
+      expect { nx.check_boot_id }.to hop("prep_embers")
+      expect(vm_host.reload.last_boot_id).to eq("pqr")
+    end
+
     it "does so after SPDK is verified, too" do
       SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1.0", allocation_weight: 100)
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-spdk verify v1.0")
