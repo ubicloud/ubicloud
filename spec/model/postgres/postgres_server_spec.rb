@@ -801,6 +801,27 @@ RSpec.describe PostgresServer do
     end
   end
 
+  describe "#invalidated_logical_slots" do
+    it "does not query versions before 17" do
+      expect(postgres_server.vm.sshable).not_to receive(:_cmd)
+      expect(postgres_server.invalidated_logical_slots).to eq({})
+    end
+
+    it "queries all permanent invalidated logical slots, including slots without failover enabled" do
+      postgres_server.update(version: "17")
+      expect(postgres_server.vm.sshable).to receive(:_cmd)
+        .with("PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1'", stdin: "SELECT slot_name, invalidation_reason FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary AND invalidation_reason IS NOT NULL ORDER BY slot_name")
+        .and_return("slot1,wal_removed\nslot2,rows_removed\n")
+      expect(postgres_server.invalidated_logical_slots).to eq({"slot1" => "wal_removed", "slot2" => "rows_removed"})
+    end
+
+    it "returns empty when there are no invalidated slots" do
+      postgres_server.update(version: "18")
+      expect(postgres_server.vm.sshable).to receive(:_cmd).and_return("")
+      expect(postgres_server.invalidated_logical_slots).to eq({})
+    end
+  end
+
   describe "#unsynced_logical_failover_slots" do
     let(:standby) {
       described_class.create(
@@ -861,6 +882,26 @@ RSpec.describe PostgresServer do
       expect(postgres_server.vm.sshable).to receive(:_cmd).with(monitoring_psql_command, stdin: a_string_including("AND failover")).and_return("slot1,0/200")
       expect(standby.vm.sshable).to receive(:_cmd).with(monitoring_psql_command, stdin: a_string_including("synced AND NOT temporary")).and_return("slot1,0/100")
       expect(postgres_server.unsynced_logical_failover_slots(standby)).to eq(["slot1"])
+    end
+
+    it "skips invalidated primary slots and logs them" do
+      expect(postgres_server).to receive(:read_replica?).and_return(false)
+      postgres_server.update(version: "17")
+      Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait")
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with(monitoring_psql_command, stdin: a_string_including("AND failover")).and_return("slot1,0/100\nslot2,0/200,wal_removed\nslot3,0/300,rows_removed")
+      expect(standby.vm.sshable).to receive(:_cmd).with(monitoring_psql_command, stdin: a_string_including("synced AND NOT temporary")).and_return("slot1,0/100")
+      expect(Clog).to receive(:emit).with("Skipping invalidated logical failover slots", {ubid: postgres_server.ubid, invalid_slots: ["slot2", "slot3"]}).and_call_original
+      expect(postgres_server.unsynced_logical_failover_slots(standby)).to be_empty
+    end
+
+    it "returns empty without querying the standby when all primary slots are invalidated" do
+      expect(postgres_server).to receive(:read_replica?).and_return(false)
+      postgres_server.update(version: "17")
+      Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait")
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with(monitoring_psql_command, stdin: a_string_including("AND failover")).and_return("slot1,0/100,wal_removed")
+      expect(standby.vm.sshable).not_to receive(:_cmd)
+      expect(Clog).to receive(:emit).with("Skipping invalidated logical failover slots", {ubid: postgres_server.ubid, invalid_slots: ["slot1"]}).and_call_original
+      expect(postgres_server.unsynced_logical_failover_slots(standby)).to be_empty
     end
   end
 

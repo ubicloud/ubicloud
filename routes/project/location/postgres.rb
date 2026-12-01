@@ -1027,13 +1027,19 @@ class Clover
           authorize("Postgres:edit", pg)
           handle_validation_failure("postgres/show") { @page = "upgrade" }
 
-          Validation.validate_postgres_upgrade(pg)
+          retrying = pg.upgrade_retryable?
+          Validation.validate_postgres_upgrade(pg) unless retrying
 
           read_replica_count = DB.transaction do
-            pg.update(target_version: pg.version.to_i + 1)
+            if retrying
+              pg.retry_upgrade
+              count = pg.read_replicas_dataset.count
+            else
+              pg.update(target_version: pg.version.to_i + 1)
+              count = pg.read_replicas_dataset.update(target_version: pg.target_version)
+            end
             audit_log(pg, "upgrade")
-
-            pg.read_replicas_dataset.update(target_version: pg.target_version)
+            count
           end
 
           postgres_action_log(pg, :postgres_upgrade,
@@ -1042,7 +1048,7 @@ class Clover
           if api?
             Serializers::PostgresUpgrade.serialize(pg)
           else
-            flash["notice"] = "Database upgrade started successfully"
+            flash["notice"] = retrying ? "Database upgrade retry requested" : "Database upgrade started successfully"
             r.redirect pg, "/upgrade"
           end
         end

@@ -2,10 +2,15 @@
 
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
+  semaphore :retry_upgrade
   frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
+
+    # Only the primary is checked here. A standby may be unreachable and
+    # waiting for this convergence to replace it.
+    check_invalidated_logical_slots([postgres_resource.representative_server]) if upgrading?
 
     timeline = postgres_resource.effective_timeline
     nap 60 if timeline.take_backup_for_converge_set?
@@ -73,11 +78,14 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     # Read replicas skip the in-place upgrade process and directly
     # recycle servers, which are provisioned at the target version instead of
     # the current version.
-    if postgres_resource.version != postgres_resource.target_version && !postgres_resource.read_replica?
+    if upgrading?
       # Verify logical failover slots are synced to the upgrade candidate before
       # fencing. Once the primary is stopped we can no longer query its slot
       # list, so failover_target's planned-mode sync check becomes a no-op.
       missing = postgres_resource.representative_server.unsynced_logical_failover_slots(upgrade_candidate)
+      # Slots can become invalid after the upgrade request, including copies
+      # retained on the standby. Reject them before stopping the primary.
+      check_invalidated_logical_slots([postgres_resource.representative_server, upgrade_candidate])
       unless missing.empty?
         Clog.emit("Upgrade waiting for logical slot sync", {resource_id: postgres_resource.id, missing_slots: missing})
         nap 30
@@ -141,6 +149,17 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   end
 
   label def upgrade_failed
+    when_retry_upgrade_set? do
+      nap 5 if upgrade_retryable && !postgres_resource.ready_for_upgrade_retry?
+      decr_retry_upgrade
+      if upgrade_retryable
+        delete_from_stack("upgrade_error", "upgrade_error_details", "upgrade_retryable", "deadline_notified")
+        unregister_deadline(deadline_target)
+        Page.from_tag_parts("PostgresUpgradeFailed", postgres_resource.id)&.incr_resolve
+        hop_start
+      end
+    end
+
     if postgres_resource.representative_server.strand.label == "wait_in_fence" && !postgres_resource.representative_server.unfence_set?
       logs = upgrade_candidate.vm.sshable.cmd("sudo journalctl -u upgrade_postgres")
       logs.split("\n").each { |line| Clog.emit("Postgres resource upgrade failed", {resource_id: postgres_resource.id, log: line}) }
@@ -255,6 +274,20 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
 
   def upgrade_candidate
     @upgrade_candidate ||= postgres_resource.upgrade_candidate_server
+  end
+
+  # Read replicas skip the in-place upgrade, so they are never upgrading here.
+  def upgrading?
+    !postgres_resource.read_replica? && postgres_resource.version != postgres_resource.target_version
+  end
+
+  def check_invalidated_logical_slots(servers)
+    invalid_slots = servers.to_h { |server| [server.ubid, server.invalidated_logical_slots] }.reject { |_, slots| slots.empty? }
+    return if invalid_slots.empty?
+
+    Clog.emit("Postgres upgrade blocked by invalidated logical replication slots", {resource_id: postgres_resource.id, invalid_slots:})
+    fail_upgrade("Upgrade blocked by invalidated logical replication slots. Your database remains online at PostgreSQL #{postgres_resource.version}.",
+      details: invalid_slots.values.flat_map { |slots| slots.map { |name, reason| {"Slot" => name, "Reason" => reason} } }.uniq, retryable: true)
   end
 
   def fail_upgrade(message, details: [], retryable: false)
