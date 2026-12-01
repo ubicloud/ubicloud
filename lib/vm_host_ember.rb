@@ -8,7 +8,8 @@ class VmHostEmber
   end
 
   def ip6_block
-    first = vm_host.net6.resize(79)
+    return unless (net6 = vm_host.net6) && net6.netmask.prefix_len <= 64
+    first = net6.resize(79)
     (vm_host.ip6 && first.contains(vm_host.ip6)) ? first.next_sib : first
   end
 
