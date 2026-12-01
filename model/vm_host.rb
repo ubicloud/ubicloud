@@ -480,8 +480,41 @@ class VmHost < Sequel::Model
     pulse.merge!(dns_egress_pulse(session, previous_pulse, "4"))
     pulse.merge!(dns_egress_pulse(session, previous_pulse, "6")) if net6 && !ipv6_disabled
     pulse.merge!(kernel_taint_pulse(session, previous_pulse))
+    pulse.merge!(storage_slack_pulse(session, previous_pulse))
 
     pulse
+  end
+
+  STORAGE_SLACK_MIN_GIB = 10
+
+  def storage_slack_pulse(session, previous_pulse)
+    devices = storage_devices_dataset.where(enabled: true).order(:name).all
+    return {} if devices.empty?
+
+    reading = begin
+      out = session[:ssh_session].exec!("df -B1 --output=avail :shelljoin_paths", shelljoin_paths: devices.map(&:path))
+      df_avail = out.lines.drop(1).map { Integer(it.strip, 10) / 1073741824 }
+      fail "expected #{devices.size} df lines, got #{df_avail.size}" unless df_avail.size == devices.size
+      slack = devices.zip(df_avail).to_h { |sd, avail| [sd.name, avail - sd.available_storage_gib] }
+      (slack.values.all? { it >= STORAGE_SLACK_MIN_GIB }) ? "up" : "down"
+    rescue IOError, Errno::ECONNRESET
+      raise
+    rescue => e
+      Clog.emit("Storage slack read exception on VmHost #{ubid}", Util.exception_to_hash(e))
+      return previous_pulse.slice(:storage_slack, :storage_slack_rpt, :storage_slack_chg)
+    end
+
+    repeat = previous_pulse[:storage_slack] == reading
+    rpt = repeat ? previous_pulse[:storage_slack_rpt] + 1 : 1
+    chg = repeat ? previous_pulse[:storage_slack_chg] : Time.now
+
+    if reading == "up"
+      Page.from_tag_parts("VmHostStorageSlack", id)&.incr_resolve
+    elsif rpt >= 5 && Time.now - chg >= 600
+      Prog::PageNexus.assemble("#{ubid} storage slack below #{STORAGE_SLACK_MIN_GIB} GiB: investigate unaccounted disk usage", ["VmHostStorageSlack", id], ubid, resource_id: id, severity: "warning", extra_data: {"slack_gib" => slack})
+    end
+
+    {storage_slack: reading, storage_slack_rpt: rpt, storage_slack_chg: chg}
   end
 
   KERNEL_TAINT_PAGE_FLAGS = {"machine check" => 1 << 4, "bad page" => 1 << 5, "oops" => 1 << 7, "soft lockup" => 1 << 14}.freeze
