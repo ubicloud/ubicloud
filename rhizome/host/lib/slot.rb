@@ -69,8 +69,11 @@ class Slot
     apply_nftables([])
     r("ip", "-6", "route", "replace", "#{@public_ip6}/128", "via", link_ns_ip6, "dev", veth_host)
 
+    # The slot user owns what is in it, so ownership is changed on the
+    # directory only.
     FileUtils.mkdir_p(dir)
-    FileUtils.chown_R(@name, @name, dir)
+    FileUtils.chown(@name, @name, dir)
+    File.chmod(0o700, dir)
     FileUtils.mkdir_p(EmberConfig::RUN_DIR)
     FileUtils.touch(ready_file)
   end

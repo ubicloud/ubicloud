@@ -93,7 +93,8 @@ RSpec.describe Slot do
       expect(slot).to receive(:apply_nftables).with([]).ordered
       expect(slot).to receive(:r).with("ip", "-6", "route", "replace", "2a01:4f8:120:9208:2::4/128", "via", "fd00:b1c:ffff:2::2", "dev", "emo2").ordered
       expect(FileUtils).to receive(:mkdir_p).with("/vm/emslot0002").ordered
-      expect(FileUtils).to receive(:chown_R).with("emslot0002", "emslot0002", "/vm/emslot0002").ordered
+      expect(FileUtils).to receive(:chown).with("emslot0002", "emslot0002", "/vm/emslot0002").ordered
+      expect(File).to receive(:chmod).with(0o700, "/vm/emslot0002").ordered
       expect(FileUtils).to receive(:mkdir_p).with("/run/ember").ordered
       expect(FileUtils).to receive(:touch).with("/run/ember/emslot0002").ordered
       slot.create
