@@ -59,5 +59,12 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(sshable).to receive(:_cmd).with("sudo host/bin/reboot-host xyz").and_return "pqr\n"
       expect { nx.reboot }.to hop("prep_embers")
     end
+
+    it "sets the slots up again after a reboot it did not ask for" do
+      vm_host.update(last_boot_id: "xyz")
+      expect(nx).to receive(:get_boot_id).and_return("pqr")
+      expect { nx.check_boot_id }.to hop("prep_embers")
+      expect(vm_host.reload.last_boot_id).to eq("pqr")
+    end
   end
 end
