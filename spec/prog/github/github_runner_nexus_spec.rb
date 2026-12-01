@@ -884,7 +884,6 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
     before do
       [
-        [Location::HETZNER_FSN1_ID, "x64", "standard"],
         [Location::GITHUB_RUNNERS_ID, "x64", "standard"],
         [Location::GITHUB_RUNNERS_ID, "x64", "premium"],
         [Location::GITHUB_RUNNERS_ID, "arm64", "standard"],
@@ -1045,6 +1044,12 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
         expect { nx.wait_concurrency_limit }.to hop("wait_allocation_slot").and change { admissions("low_utilization") }.by(1)
+      end
+
+      it "waits if standard utilization is high in github-runners although other locations have capacity" do
+        create_vm_host(location_id: Location::HETZNER_FSN1_ID, arch: "x64", family: "standard", total_cores: 16, used_cores: 0)
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        expect { nx.wait_concurrency_limit }.to nap
       end
 
       it "allocates if standard utilization is low in the installation's locations" do
