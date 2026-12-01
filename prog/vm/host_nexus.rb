@@ -166,7 +166,13 @@ class Prog::Vm::HostNexus < Prog::Base
   end
 
   label def setup_veth_gro
-    hop_push vm_host.accepts_embers ? :setup_storage_backend : :setup_hugepages, Prog::SetupVethGro, new_frame: {"enable" => true}
+    hop_push vm_host.accepts_embers ? :check_ember_host : :setup_hugepages, Prog::SetupVethGro, new_frame: {"enable" => true}
+  end
+
+  label def check_ember_host
+    fail "#{vm_host.ubid} has no IPv6 /64 or larger for embers" unless vm_host.ember.ip6_block
+    fail "#{vm_host.ubid} has too little memory for embers" unless vm_host.ember.max_slots.positive?
+    hop_setup_storage_backend
   end
 
   label def setup_hugepages
