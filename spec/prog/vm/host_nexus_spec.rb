@@ -989,9 +989,50 @@ RSpec.describe Prog::Vm::HostNexus do
     end
 
     it "reboot naps if host sshable is not available" do
+      refresh_frame(nx, new_values: {"last_label_changed_at" => st.time_string(Time.now - 60)})
       expect(sshable).to receive(:available?).and_return(false)
 
       expect { nx.reboot }.to nap(30)
+    end
+
+    describe "when the host does not come back after the reboot" do
+      before do
+        refresh_frame(nx, new_values: {"last_label_changed_at" => st.time_string(Time.now - 11 * 60)})
+        HostProvider.create do |hp|
+          hp.id = vm_host.id
+          hp.provider_name = HostProvider::HETZNER_PROVIDER_NAME
+          hp.server_identifier = "1"
+        end
+        vm_host.update(allocation_state: "draining")
+        expect(sshable).to receive(:available?).and_return(false)
+      end
+
+      it "hops to prep_hardware_reset one time" do
+        expect(Clog).to receive(:emit).with("Hardware reset after failed reboot", {hardware_reset_after_failed_reboot: {vm_host: vm_host.ubid}}).and_call_original
+        expect { nx.reboot }.to hop("prep_hardware_reset")
+        expect(nx.hardware_reset_after_reboot).to be true
+      end
+
+      it "naps if the hardware reset was already done" do
+        refresh_frame(nx, new_values: {"hardware_reset_after_reboot" => true})
+        expect { nx.reboot }.to nap(30)
+      end
+
+      it "naps if the host has no provider api" do
+        vm_host.provider.destroy
+        vm_host.refresh
+        expect { nx.reboot }.to nap(30)
+      end
+
+      it "naps if the host is not draining" do
+        vm_host.update(allocation_state: "accepting")
+        expect { nx.reboot }.to nap(30)
+      end
+
+      it "naps if the host has vms" do
+        create_vm(vm_host_id: vm_host.id)
+        expect { nx.reboot }.to nap(30)
+      end
     end
 
     it "reboot naps if reboot-host returns empty string" do
@@ -1013,12 +1054,14 @@ RSpec.describe Prog::Vm::HostNexus do
     end
 
     it "reboot updates last_boot_id and hops to verify_hugepages when spdk is not installed" do
+      refresh_frame(nx, new_values: {"hardware_reset_after_reboot" => true})
       expect(sshable).to receive(:available?).and_return(true)
       vm_host.update(last_boot_id: "xyz")
       expect(sshable).to receive(:_cmd).with("sudo host/bin/reboot-host xyz").and_return "pqr\n"
 
       expect { nx.reboot }.to hop("verify_hugepages")
       expect(vm_host.reload.last_boot_id).to eq("pqr")
+      expect(nx.strand.stack.first).not_to have_key("hardware_reset_after_reboot")
     end
 
     it "brings VMs back up end-to-end after an out-of-band reboot" do
@@ -1126,6 +1169,13 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(vm1.reload.display_state).to eq("rebooting")
       expect(vm2.reload.display_state).to eq("rebooting")
       expect(vm3.reload.display_state).to eq("deleting")
+    end
+
+    it "prep_hardware_reset extends the reboot deadline" do
+      refresh_frame(nx, new_values: {"deadline_target" => "wait", "deadline_at" => st.time_string(Time.now + 60), "deadline_message" => "finish rebooting"})
+      expect { nx.prep_hardware_reset }.to hop("hardware_reset")
+      expect(Time.new(nx.strand.stack.first["deadline_at"])).to be_within(60).of(Time.now + 20 * 60)
+      expect(nx.strand.stack.first["deadline_message"]).to eq("finish hardware reset")
     end
 
     it "hardware_reset transitions to reboot if is in draining state" do

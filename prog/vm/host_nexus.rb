@@ -3,7 +3,7 @@
 class Prog::Vm::HostNexus < Prog::Base
   subject_is :sshable, :vm_host
   frame_reader :vhost_block_backend_version, :default_boot_images, :install_os, :custom_kernel_version
-  frame_accessor :accepting_before_patch
+  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot
 
   # Kernels from https://github.com/ubicloud/ubuntu-kernel-build, with the
   # SHA-256 digest of the tarball in the R2 images bucket.
@@ -209,7 +209,16 @@ class Prog::Vm::HostNexus < Prog::Base
       hop_prep_hardware_reset
     end
 
-    nap 30 unless sshable.available?
+    unless sshable.available?
+      if !hardware_reset_after_reboot && Time.now - Time.new(frame["last_label_changed_at"]) > 10 * 60 &&
+          vm_host.provider_api? && vm_host.allocation_state == "draining" && vm_host.vms_dataset.empty?
+        Clog.emit("Hardware reset after failed reboot", {hardware_reset_after_failed_reboot: {vm_host: vm_host.ubid}})
+        self.hardware_reset_after_reboot = true
+        hop_prep_hardware_reset
+      end
+
+      nap 30
+    end
 
     last_boot_id = vm_host.last_boot_id
     new_boot_id = sshable.cmd("sudo host/bin/reboot-host :last_boot_id", last_boot_id:).strip
@@ -219,12 +228,13 @@ class Prog::Vm::HostNexus < Prog::Base
     nap 30 if new_boot_id.length == 0
 
     vm_host.update(last_boot_id: new_boot_id)
+    delete_from_stack("hardware_reset_after_reboot")
     hop_verify_spdk unless vm_host.spdk_installations_dataset.empty?
     hop_verify_hugepages
   end
 
   label def prep_hardware_reset
-    register_deadline("wait", 20 * 60, message: "finish hardware reset")
+    register_deadline("wait", 20 * 60, message: "finish hardware reset", allow_extension: true)
     vm_host.active_vms_dataset.update(display_state: "rebooting")
     decr_hardware_reset
     hop_hardware_reset
