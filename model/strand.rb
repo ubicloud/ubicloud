@@ -111,7 +111,7 @@ class Strand < Sequel::Model
   # Finally, the LEAST expression prevents starvation: overwriting an
   # old schedule with now() would demote an overdue strand in dispatch
   # priority, e.g. when strand handling is running behind.
-  SCHEDULE_NO_LATER_THAN_NOW = Sequel.function(:least, Sequel[:schedule], Sequel::CURRENT_TIMESTAMP) - Sequel.cast("1 microsecond", :interval)
+  SCHEDULE_NO_LATER_THAN_NOW = Sequel.function(:least, Sequel[:schedule], Sequel.function(:clock_timestamp)) - Sequel.cast("1 microsecond", :interval)
 
   TAKE_LEASE = Sequel::Postgres::AutoParameterize::PlaceholderLiteralizer.loader(DB.dataset) do |pl, ds|
     ds.with_sql("UPDATE strand
