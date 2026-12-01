@@ -506,6 +506,7 @@ RSpec.describe Prog::Vm::HostNexus do
         "LearnPci",
         "LearnStorage",
         "SetupCsumGuard",
+        "SetupLogLimits",
         "SetupNftables",
         "SetupNodeExporter",
         "SetupStorageTrim",
