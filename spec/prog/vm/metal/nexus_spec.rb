@@ -787,6 +787,26 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.start }.to hop("create_unix_user")
     end
 
+    it "considers also the hetzner-fsn1 location for github-runners in e2e" do
+      vm.location_id = Location::GITHUB_RUNNERS_ID
+      expect(Config).to receive(:is_e2e).and_return(true)
+      expect(Scheduling::Allocator).to receive(:allocate).with(
+        vm, storage_volumes,
+        allocation_state_filter: ["accepting"],
+        distinct_storage_devices: false,
+        host_filter: [],
+        host_exclusion_filter: [],
+        data_center_exclusion_filter: [],
+        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID],
+        location_preference: [Location::GITHUB_RUNNERS_ID],
+        gpu_count: 0,
+        gpu_device: nil,
+        os_filter: nil,
+        family_filter: ["standard"],
+      )
+      expect { nx.start }.to hop("create_unix_user")
+    end
+
     it "considers standard family for burstable virtual machines" do
       vm.family = "burstable"
       expect(Scheduling::Allocator).to receive(:allocate).with(

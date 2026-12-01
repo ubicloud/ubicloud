@@ -80,6 +80,8 @@ class Prog::Vm::Metal::Nexus < Prog::Base
         elsif vm.location_id == Location::GITHUB_RUNNERS_ID
           installation = runner&.installation
           prefs = installation&.allocator_preferences || {}
+          # The e2e host is in hetzner-fsn1, and it runs the runners together with the other services.
+          runner_location_filter = Config.is_e2e ? [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID] : [Location::GITHUB_RUNNERS_ID]
           host_exclusion_filter |= prefs["host_exclusion_filter"] || []
 
           runner_family_filter = if runner&.not_upgrade_premium_set? || vm.family == "premium"
@@ -91,7 +93,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
           end
           [
             ["accepting"],
-            prefs["location_filter"] || [Location::GITHUB_RUNNERS_ID],
+            prefs["location_filter"] || runner_location_filter,
             prefs["location_preference"] || [Location::GITHUB_RUNNERS_ID],
             [],
             runner_family_filter,
