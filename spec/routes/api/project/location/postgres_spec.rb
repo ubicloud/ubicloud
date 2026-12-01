@@ -197,6 +197,28 @@ RSpec.describe Clover, "postgres" do
         expect(last_response).to have_api_error(404, "Validation failed for following path components: location")
       end
 
+      it "rejects a private location that is still checking its AWS keys" do
+        create_private_location(project:).update(state: "checking")
+        post "/project/#{project.ubid}/location/aws-us-west-2/postgres/test-postgres", {
+          size: "standard-2",
+          storage_size: 64,
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Location \"aws-us-west-2\" is not ready. Ubicloud is still checking its AWS keys.")
+        expect(PostgresResource.where(name: "test-postgres").count).to eq(0)
+      end
+
+      it "rejects a private location whose AWS keys failed" do
+        create_private_location(project:).update(state: "failed", state_message: "x")
+        post "/project/#{project.ubid}/location/aws-us-west-2/postgres/test-postgres", {
+          size: "standard-2",
+          storage_size: 64,
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Location \"aws-us-west-2\" is not ready. x")
+        expect(PostgresResource.where(name: "test-postgres").count).to eq(0)
+      end
+
       it "invalid size" do
         post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/test-postgres", {
           size: "invalid-size",

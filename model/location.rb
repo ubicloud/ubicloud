@@ -35,6 +35,10 @@ class Location < Sequel::Model
     def visible_or_for_project(project_id, visible_location_names)
       where(Sequel.|([project_id:], {project_id: nil, visible: true}, name: visible_location_names))
     end
+
+    def ready
+      where(state: "ready")
+    end
   end
 
   def self.postgres_locations(visible_gcp_names = nil)
@@ -47,6 +51,10 @@ class Location < Sequel::Model
 
   def visible_or_for_project?(proj_id, visible_location_names)
     (visible && project_id.nil?) || project_id == proj_id || visible_location_names.include?(name)
+  end
+
+  def ready?
+    state == "ready"
   end
 
   def path
