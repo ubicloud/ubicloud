@@ -210,6 +210,22 @@ RSpec.describe Clover, "auth" do
     expect(audit_log_hash).to eq({"create_account" => ip_hash, "verify_account" => ip_hash})
   end
 
+  it "can not create new account if account creation is not allowed" do
+    expect(Config).to receive(:clover_allow_account_creation).and_return(false)
+    visit "/create-account"
+    fill_in "Email Address", with: TEST_USER_EMAIL
+    fill_in "Full Name", with: "John Doe"
+    fill_in "Password", with: TEST_USER_PASSWORD
+    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
+    click_button "Create Account"
+
+    expect(page.title).to eq("Ubicloud - Login")
+    expect(page).to have_flash_error("Account creation is not enabled for this Ubicloud installation")
+    expect(Mail::TestMailer.deliveries.length).to eq 0
+    expect(Account.all).to eq []
+    expect(audit_log_hash).to eq({})
+  end
+
   it "can not create new account without cloudflare turnstile key if turnstile usage enabled" do
     expect(Config).to receive(:cloudflare_turnstile_site_key).and_return("cf_site_key").thrice
     visit "/create-account"
@@ -1273,6 +1289,20 @@ RSpec.describe Clover, "auth" do
 
       expect(page.title).to eq("Ubicloud - Login")
       expect(page).to have_flash_error(/Social login is only allowed if social login provider provides email/)
+      expect(audit_log_hash).to eq({})
+    end
+
+    it "can not create new account via social login if account creation is not allowed" do
+      expect(Config).to receive(:clover_allow_account_creation).and_return(false)
+      mock_provider(:github)
+
+      visit "/login"
+      click_button "GitHub"
+
+      expect(page.title).to eq("Ubicloud - Login")
+      expect(page).to have_flash_error("Account creation is not enabled for this Ubicloud installation")
+      expect(Account.all).to eq []
+      expect(AccountIdentity.all).to eq []
       expect(audit_log_hash).to eq({})
     end
 
