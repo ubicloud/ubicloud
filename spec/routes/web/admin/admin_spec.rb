@@ -3332,6 +3332,9 @@ RSpec.describe CloverAdmin do
       expect(location_options).to include("hetzner-fsn1", "leaseweb-wdc02")
       expect(location_options).not_to include("us-east-1")
       expect(find_by_id("provider_name").all("option").map(&:text)).to eq ["", "hetzner", "leaseweb", "leaseweb-eu"]
+      expect(find_by_id("custom_kernel_version").all("option").map(&:text)).to eq ["", "6.8.0-151.151+ubi1"]
+      expect(page).to have_select("Location", selected: "github-runners")
+      expect(page).to have_select("Provider", selected: "hetzner")
 
       create_vm_host
       st = Prog::Vm::HostNexus.assemble("127.0.0.1")
@@ -3355,6 +3358,7 @@ RSpec.describe CloverAdmin do
       select "hetzner", from: "Provider"
       check "ubuntu-jammy"
       check "github-ubuntu-2404"
+      select "6.8.0-151.151+ubi1", from: "Custom Kernel"
       check "Install OS"
       click_button "Setup VM Hosts"
 
@@ -3371,6 +3375,7 @@ RSpec.describe CloverAdmin do
       expect(frame["vhost_block_backend_version"]).to eq Config.vhost_block_backend_version
       expect(frame["default_boot_images"]).to contain_exactly("ubuntu-jammy", "github-ubuntu-2404")
       expect(frame["install_os"]).to be true
+      expect(frame["custom_kernel_version"]).to eq "6.8.0-151.151+ubi1"
 
       expect(page.all(".unprepared-vm-hosts-table td").map(&:text)).to eq [
         vmh.ubid, "1.2.3.4", "hetzner", "12345", "start", "", "", "0", "",
@@ -3391,18 +3396,13 @@ RSpec.describe CloverAdmin do
       expect(page).to have_flash_notice("VM host setup started: #{st.ubid} (hetzner 54321)")
       expect(VmHost[st.id].family).to eq "premium"
 
-      frame = st.stack.first
-      expect(frame["vhost_block_backend_version"]).to eq "v0.2.2"
-      expect(frame["default_boot_images"]).to eq []
-      expect(frame["install_os"]).to be false
+      expect(st.stack.first).to eq("vhost_block_backend_version" => "v0.2.2", "default_boot_images" => [], "install_os" => false)
     end
 
     it "allows setting up multiple vm hosts" do
       stub_hetzner_rename("12345", "54321")
 
       fill_in "Hosts", with: "12345,1.2.3.4\n\n 54321 , 1.2.3.5 \n"
-      select "hetzner-fsn1", from: "Location"
-      select "hetzner", from: "Provider"
       click_button "Setup VM Hosts"
 
       vmh1 = VmHost.first(sshable: Sshable.where(host: "1.2.3.4"))
@@ -3410,6 +3410,7 @@ RSpec.describe CloverAdmin do
       expect(page).to have_flash_notice("VM host setup started: #{vmh1.ubid} (hetzner 12345), #{vmh2.ubid} (hetzner 54321)")
       expect(vmh1.provider.server_identifier).to eq "12345"
       expect(vmh2.provider.server_identifier).to eq "54321"
+      expect([vmh1.location_id, vmh2.location_id]).to eq [Location::GITHUB_RUNNERS_ID] * 2
     end
 
     it "raises error for an address that is not IPv4" do
