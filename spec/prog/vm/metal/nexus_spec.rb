@@ -768,7 +768,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(st.stack.first["deadline_page"]).to be true
     end
 
-    it "considers EU locations for github-runners" do
+    it "considers only the github-runners location for github-runners" do
       vm.location_id = Location::GITHUB_RUNNERS_ID
       expect(Scheduling::Allocator).to receive(:allocate).with(
         vm, storage_volumes,
@@ -777,7 +777,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
@@ -866,7 +866,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [excluded_host_id],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
@@ -891,7 +891,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [called_host_id, excluded_host_id],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
@@ -913,7 +913,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
@@ -935,7 +935,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
@@ -958,7 +958,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
@@ -980,7 +980,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         host_filter: [],
         host_exclusion_filter: [],
         data_center_exclusion_filter: [],
-        location_filter: [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
         location_preference: [Location::GITHUB_RUNNERS_ID],
         gpu_count: 0,
         gpu_device: nil,
