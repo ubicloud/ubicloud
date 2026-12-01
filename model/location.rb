@@ -5,7 +5,7 @@ require_relative "../model"
 class Location < Sequel::Model
   plugin ResourceMethods
   plugin ProviderDispatcher, __FILE__
-  plugin SemaphoreMethods, :destroy, :refresh_provider_ip_ranges
+  plugin SemaphoreMethods, :destroy, :refresh_provider_ip_ranges, :check_aws_keys
   dataset_module Pagination
 
   one_to_one :location_credential_aws, key: :id, read_only: true
@@ -91,20 +91,25 @@ end
 
 # Table: location
 # Columns:
-#  id           | uuid    | PRIMARY KEY
-#  display_name | text    | NOT NULL
-#  name         | text    | NOT NULL
-#  ui_name      | text    | NOT NULL
-#  visible      | boolean | NOT NULL
-#  provider     | text    | NOT NULL
-#  project_id   | uuid    |
-#  dns_suffix   | text    |
-#  byoc         | boolean | NOT NULL DEFAULT false
-#  dedicated    | boolean | NOT NULL DEFAULT false
+#  id            | uuid    | PRIMARY KEY
+#  display_name  | text    | NOT NULL
+#  name          | text    | NOT NULL
+#  ui_name       | text    | NOT NULL
+#  visible       | boolean | NOT NULL
+#  provider      | text    | NOT NULL
+#  project_id    | uuid    |
+#  dns_suffix    | text    |
+#  byoc          | boolean | NOT NULL DEFAULT false
+#  dedicated     | boolean | NOT NULL DEFAULT false
+#  state         | text    | NOT NULL DEFAULT 'ready'::text
+#  state_message | text    |
 # Indexes:
 #  location_pkey                         | PRIMARY KEY btree (id)
 #  location_project_id_display_name_uidx | UNIQUE btree (project_id, display_name)
 #  location_project_id_ui_name_uidx      | UNIQUE btree (project_id, ui_name)
+# Check constraints:
+#  location_failed_message_check | (state <> 'failed'::text OR state_message IS NOT NULL)
+#  location_state_check          | (state = ANY (ARRAY['checking'::text, 'ready'::text, 'failed'::text]))
 # Foreign key constraints:
 #  location_project_id_fkey | (project_id) REFERENCES project(id)
 #  location_provider_fkey   | (provider) REFERENCES provider(name)
