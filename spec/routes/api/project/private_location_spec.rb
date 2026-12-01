@@ -83,17 +83,36 @@ RSpec.describe Clover, "private-location" do
 
     describe "create" do
       it "success" do
+        expect(Aws::STS::Client).not_to receive(:new)
         post "/project/#{project.ubid}/private-location", {
           name: "hello",
           provider_location_name: "us-west-2",
-          access_key: "access-key-id",
-          secret_key: "secret-access-key",
+          access_key: "AKIATESTTESTTESTTEST",
+          secret_key: "test-secret-key",
         }.to_json
 
         expect(last_response.status).to eq(200)
-        expect(JSON.parse(last_response.body)["ui_name"]).to eq("hello")
-        expect(JSON.parse(last_response.body)["name"]).to eq("us-west-2")
-        expect(Strand[Location[ui_name: "hello"].id].prog).to eq("LocationNexus")
+        body = JSON.parse(last_response.body)
+        expect(body["ui_name"]).to eq("hello")
+        expect(body["name"]).to eq("us-west-2")
+        expect(body["state"]).to eq("checking")
+        expect(body["state_message"]).to be_nil
+        location = Location[ui_name: "hello"]
+        expect(Strand[location.id].prog).to eq("LocationNexus")
+        expect(Semaphore.where(strand_id: location.id, name: "check_aws_keys").count).to eq(1)
+      end
+
+      it "rejects an access key with the wrong format" do
+        post "/project/#{project.ubid}/private-location", {
+          name: "hello",
+          provider_location_name: "us-west-2",
+          access_key: "short",
+          secret_key: "test-secret-key",
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: access_key", {"access_key" => "AWS access key ID must be 16 to 128 letters, digits or underscores"})
+        expect(Location.where(ui_name: "hello").count).to eq(0)
+        expect(LocationCredentialAws.count).to eq(0)
       end
     end
 
@@ -143,7 +162,20 @@ RSpec.describe Clover, "private-location" do
         get "/project/#{project.ubid}/private-location/#{private_location.ui_name}"
 
         expect(last_response.status).to eq(200)
-        expect(JSON.parse(last_response.body)["ui_name"]).to eq(private_location.ui_name)
+        body = JSON.parse(last_response.body)
+        expect(body["ui_name"]).to eq(private_location.ui_name)
+        expect(body["state"]).to eq("ready")
+        expect(body["state_message"]).to be_nil
+      end
+
+      it "shows the failure when the keys do not work" do
+        private_location.update(state: "failed", state_message: "keys do not work")
+        get "/project/#{project.ubid}/private-location/#{private_location.ui_name}"
+
+        expect(last_response.status).to eq(200)
+        body = JSON.parse(last_response.body)
+        expect(body["state"]).to eq("failed")
+        expect(body["state_message"]).to eq("keys do not work")
       end
 
       it "failure with unauthorized personal access token" do
