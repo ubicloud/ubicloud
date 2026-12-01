@@ -2983,6 +2983,7 @@ RSpec.describe CloverAdmin do
 
       select "ubuntu-noble", from: "Image Name"
       fill_in "Version", with: version
+      check "hetzner-fsn1"
       click_button "Start Boot Image Rollout"
 
       st = Strand.first(prog: "RolloutBootImage")
@@ -3002,6 +3003,7 @@ RSpec.describe CloverAdmin do
       vm_host1 = create_vm_host(arch: "arm64", created_at: Time.utc(2024, 1, 1))
       vm_host2 = create_vm_host(arch: "arm64", created_at: Time.utc(2024, 1, 2))
       minio_host = create_minio_vm_host(arch: "arm64", created_at: Time.utc(2024, 1, 3))
+      create_vm_host(arch: "arm64", location_id: Location::GITHUB_RUNNERS_ID)
       version = Prog::DownloadBootImage::BOOT_IMAGE_SHA256.dig("ubuntu-noble", "arm64").keys.max
 
       select "ubuntu-noble", from: "Image Name"
@@ -3011,6 +3013,7 @@ RSpec.describe CloverAdmin do
       uncheck "Exclude Minio Hosts"
       check "Pause Between Stages"
       fill_in "Exclude VM Host IDs (comma separated)", with: " #{vm_host1.ubid}, #{vm_host2.id},, "
+      check "hetzner-fsn1"
       click_button "Start Boot Image Rollout"
 
       st = Strand.first(prog: "RolloutBootImage")
@@ -3026,6 +3029,7 @@ RSpec.describe CloverAdmin do
     it "shows error when starting boot image rollout with invalid version" do
       select "ubuntu-noble", from: "Image Name"
       fill_in "Version", with: "20990101"
+      check "hetzner-fsn1"
       click_button "Start Boot Image Rollout"
 
       expect(page).to have_flash_error("invalid version for boot image")
@@ -3038,6 +3042,7 @@ RSpec.describe CloverAdmin do
       select "ubuntu-noble", from: "Image Name"
       fill_in "Version", with: version
       fill_in "Exclude VM Host IDs (comma separated)", with: "not-an-id"
+      check "hetzner-fsn1"
       click_button "Start Boot Image Rollout"
 
       expect(page).to have_flash_error("invalid vm host id: not-an-id")

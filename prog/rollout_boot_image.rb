@@ -13,7 +13,7 @@ class Prog::RolloutBootImage < Prog::Base
   ].freeze
 
   def self.assemble(image_name:, version:, concurrency:, arch: "x64",
-    exclude_minio_hosts: true, exclude_vm_host_ids: [], pause_stages: false, started_by: nil)
+    exclude_minio_hosts: true, exclude_vm_host_ids: [], location_ids: STAGE_LOCATION_IDS, pause_stages: false, started_by: nil)
     fail "Invalid arch: #{arch}" unless ["x64", "arm64"].include?(arch)
 
     ds = VmHost.where(arch:).exclude(id: exclude_vm_host_ids)
@@ -22,7 +22,7 @@ class Prog::RolloutBootImage < Prog::Base
     end
 
     stages = DB.ignore_duplicate_queries do
-      STAGE_LOCATION_IDS.map { |location_id| ds.where(location_id:).order(:created_at, :id).select_map(:id) }
+      (STAGE_LOCATION_IDS & location_ids).map { |location_id| ds.where(location_id:).order(:created_at, :id).select_map(:id) }
     end
     stages.reject!(&:empty?)
     todo = stages.shift || []
