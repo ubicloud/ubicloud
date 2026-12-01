@@ -912,14 +912,14 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       vm.user_nic.nic_aws_resource.update(use_eip: false, create_network_interface: false, network_interface_id: "eni-aws-created")
       client.stub_responses(:describe_instances, reservations: [{instances: [{state: {name: "running"},
                                                                               network_interfaces: [{network_interface_id: "eni-aws-created", association: {public_ip: "1.2.3.4"}, ipv_6_addresses: [{ipv_6_address: "2a01:4f8:173:1ed3:aa7c::/79"}]}]}]}])
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
         .and change { vm.sshable.reload.host }.to("1.2.3.4")
     end
 
     it "updates the vm" do
       now = Time.now.floor
       expect(Time).to receive(:now).at_least(:once).and_return(now)
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
       vm.reload
       expect(vm.cores).to eq(1)
       expect(vm.ephemeral_net6.to_s).to eq("2a01:4f8:173:1ed3:aa7c::/79")
@@ -927,15 +927,21 @@ RSpec.describe Prog::Vm::Aws::Nexus do
     end
 
     it "updates the sshable host" do
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
         .and change { vm.sshable.reload.host }.to("1.2.3.4")
+    end
+
+    it "sets update_firewall_rules without waking its own strand" do
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
+        .and change { vm.update_firewall_rules_set?(cached: false) }.from(false).to(true)
+        .and not_change { Strand[st.id].schedule }
     end
 
     it "schedules the allocation waiting strand when the vm is allocated" do
       waiting_strand = Strand.create(prog: "Test", label: "start", schedule: Time.now + 10000)
       refresh_frame(nx, new_values: {"allocated_waiting_strand_id" => waiting_strand.id})
 
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
       expect(waiting_strand.reload.schedule).to be_within(10).of(Time.now)
     end
 
@@ -1008,7 +1014,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
         {network_interface_id: "eni-placeholder", association: {public_ip: "9.9.9.9"}, ipv_6_addresses: []},
         {network_interface_id: "eni-0123456789abcdefg", association: {public_ip: "1.2.3.4"}, ipv_6_addresses: [{ipv_6_address: "2a01:4f8:173:1ed3:aa7c::/79"}]},
       ]}]}])
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
       expect(vm.sshable.reload.host).to eq("1.2.3.4")
       expect(vm.reload.ephemeral_net6.to_s).to eq("2a01:4f8:173:1ed3:aa7c::/79")
     end
@@ -1019,7 +1025,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
         {network_interface_id: "eni-mgmt", attachment: {device_index: 0}, association: {public_ip: "9.9.9.9", public_dns_name: "ec2-9-9-9-9.compute.amazonaws.com"}, ipv_6_addresses: []},
         {network_interface_id: "eni-0123456789abcdefg", attachment: {device_index: 1}, association: {public_ip: "1.2.3.4", public_dns_name: "ec2-1-2-3-4.compute.amazonaws.com"}, ipv_6_addresses: [{ipv_6_address: "2a01:4f8:173:1ed3:aa7c::/79"}]},
       ]}]}])
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
       expect(vm.sshable.reload.host).to eq("9.9.9.9")
       expect(aws_instance.reload.ipv4_dns_name).to eq("ec2-1-2-3-4.compute.amazonaws.com")
     end
@@ -1035,7 +1041,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
         {network_interface_id: "eni-0123456789abcdefg", attachment: {device_index: 1}, association: {public_ip: "1.2.3.4", public_dns_name: "ec2-1-2-3-4.compute.amazonaws.com"}, ipv_6_addresses: [{ipv_6_address: "2600:1f14:1000::5"}]},
       ]}]}])
 
-      expect { nx.wait_instance_created }.to hop("wait_sshable")
+      expect { nx.wait_instance_created }.to hop("wait_sshable", nap: 6)
       expect(vm.sshable.reload.host).to eq("2600:1f14:1000::4")
       expect(aws_instance.reload.ipv4_dns_name).to eq("ec2-1-2-3-4.compute.amazonaws.com")
     end
@@ -1053,7 +1059,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
 
     it "handles vm without sshable" do
       expect { nx.wait_instance_created }
-        .to hop("wait_sshable")
+        .to hop("wait_sshable", nap: 6)
         .and change(client, :api_requests)
         .to(include(a_hash_including(
           operation_name: :describe_instances,
@@ -1141,26 +1147,18 @@ RSpec.describe Prog::Vm::Aws::Nexus do
   describe "#wait_sshable" do
     before { AssignedVmAddress.create(dst_vm_id: vm.id, ip: "10.0.0.1/32") }
 
-    it "naps 6 seconds if it's the first time we execute wait_sshable" do
-      expect { nx.wait_sshable }.to nap(6)
-        .and change { vm.update_firewall_rules_set?(cached: false) }.from(false).to(true)
-    end
-
     it "naps if the port is not open yet" do
-      vm.incr_update_firewall_rules
       expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).and_raise Errno::ECONNREFUSED
       expect { nx.wait_sshable }.to nap(1)
     end
 
     it "hops to create_billing_record if sshable" do
-      vm.incr_update_firewall_rules
       expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
 
     it "naps and remembers the open port if the ssh key is not installed yet" do
-      vm.incr_update_firewall_rules
       expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).and_raise Net::SSH::AuthenticationFailed.new("runneradmin")
       expect { nx.wait_sshable }.to nap(1)
@@ -1169,14 +1167,12 @@ RSpec.describe Prog::Vm::Aws::Nexus do
 
     it "does not check the port again once it answered" do
       refresh_frame(nx, new_values: {"ssh_port_open" => true})
-      vm.incr_update_firewall_rules
       expect(Socket).not_to receive(:tcp)
       expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
 
     it "naps if the ssh command times out" do
-      vm.incr_update_firewall_rules
       expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).and_raise Sshable::SshTimeout.new("true", "", "", nil, nil)
       expect { nx.wait_sshable }.to nap(1)
@@ -1185,7 +1181,6 @@ RSpec.describe Prog::Vm::Aws::Nexus do
     it "probes the management NIC's EIP when use_separate_management_nic is set" do
       refresh_frame(nx, new_values: {"use_separate_management_nic" => true})
       nx.vm.sshable.host = "9.9.9.9"
-      vm.incr_update_firewall_rules
       expect(Socket).to receive(:tcp).with("9.9.9.9", 22, connect_timeout: 0.5)
       expect(nx.vm.sshable).to receive(:_cmd).with("true", timeout: 5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
@@ -1193,14 +1188,12 @@ RSpec.describe Prog::Vm::Aws::Nexus do
 
     it "does not check ssh access for a vm without an sshable" do
       vm.sshable.destroy
-      vm.incr_update_firewall_rules
       expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5)
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
 
     it "skips a check if ipv4 is not enabled" do
       vm.assigned_vm_address.destroy
-      vm.incr_update_firewall_rules
       expect(nx.vm.ip4).to be_nil
       expect { nx.wait_sshable }.to hop("create_billing_record")
     end
