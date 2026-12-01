@@ -87,6 +87,54 @@ RSpec.describe Prog::LocationNexus do
       expect(page.resource_id).to eq(location.id)
     end
 
+    it "pages and naps a day when AWS rejects the keys" do
+      AwsInstance.create_with_id(create_vm(location_id: location.id), instance_id: "i-0123456789abcdefg")
+      client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
+      client.stub_responses(:describe_instance_status, "AuthFailure")
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).and_return(client)
+      expect(Clog).to receive(:emit).with("AWS AuthFailure error when checking for scheduled maintenance events", hash_including(location_id: location.id)).and_call_original
+      expect { nx.wait }.to nap(24 * 60 * 60)
+      page = Page.from_tag_parts("AwsAuthFailure", location.ubid)
+      expect(page.summary).to eq("aws_auth_failure")
+      expect(page.severity).to eq("warning")
+      expect(page.details).to eq({"project" => project.ubid, "related_resources" => [location.ubid]})
+      expect(page.resource_id).to eq(location.id)
+    end
+
+    it "keeps a single page across repeated failures" do
+      AwsInstance.create_with_id(create_vm(location_id: location.id), instance_id: "i-0123456789abcdefg")
+      client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
+      client.stub_responses(:describe_instance_status, "AuthFailure")
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).once.and_return(client)
+      expect { nx.wait }.to nap(24 * 60 * 60)
+      expect { nx.wait }.to nap(24 * 60 * 60)
+      expect(Page.active.where(tag: Page.generate_tag("AwsAuthFailure", location.ubid)).count).to eq(1)
+    end
+
+    it "resolves the AuthFailure page once a scan succeeds" do
+      AwsInstance.create_with_id(create_vm(location_id: location.id), instance_id: "i-0123456789abcdefg")
+      client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
+      client.stub_responses(:describe_instance_status, "AuthFailure", {instance_statuses: []})
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).once.and_return(client)
+      expect { nx.wait }.to nap(24 * 60 * 60)
+      page = Page.from_tag_parts("AwsAuthFailure", location.ubid)
+      expect(page).not_to be_nil
+      expect { nx.wait }.to nap(3600)
+      expect(page.resolve_set?(cached: false)).to be true
+    end
+
+    it "pages without a project for a public location" do
+      loc = Location.create(name: "eu-west-1", display_name: "aws-eu-west-1", ui_name: "aws-eu-west-1", visible: true, provider: "aws")
+      LocationCredentialAws.create_with_id(loc, access_key: "k", secret_key: "s")
+      AwsInstance.create_with_id(create_vm(location_id: loc.id), instance_id: "i-0123456789abcdefg")
+      public_nx = described_class.new(Strand.create_with_id(loc, prog: "LocationNexus", label: "wait"))
+      client = Aws::EC2::Client.new(stub_responses: true, region: "eu-west-1")
+      client.stub_responses(:describe_instance_status, "AuthFailure")
+      expect(Aws::EC2::Client).to receive(:new).with(region: "eu-west-1", credentials: anything).and_return(client)
+      expect { public_nx.wait }.to nap(24 * 60 * 60)
+      expect(Page.from_tag_parts("AwsAuthFailure", loc.ubid).details).to eq({"related_resources" => [loc.ubid]})
+    end
+
     it "skips provider ip range refresh when metering is disabled" do
       stub_events({})
       expect(nx).not_to receive(:refresh_provider_ip_ranges)
