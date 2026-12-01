@@ -123,6 +123,21 @@ RSpec.describe Prog::RolloutBootImage do
       expect(strand.stack.first["todo"]).to eq([vm_host1.id, vm_host2.id, vm_host3.id, minio_host.id])
     end
 
+    it "only includes hosts in the given locations, in rollout order" do
+      github_runner_host = create_vm_host(location_id: Location::GITHUB_RUNNERS_ID)
+      create_vm_host(location_id: Location::HETZNER_HEL1_ID)
+      wdc02_host = create_vm_host(location_id: Location::LEASEWEB_WDC02_ID)
+      vm_host1
+
+      strand = described_class.assemble(
+        concurrency: 2, image_name: "github-ubuntu-2404", version: "20260312.1.0",
+        location_ids: [Location::LEASEWEB_WDC02_ID, Location::GITHUB_RUNNERS_ID],
+      )
+
+      expect(strand.stack.first["todo"]).to eq([github_runner_host.id])
+      expect(strand.stack.first["stages"]).to eq([[wdc02_host.id]])
+    end
+
     it "excludes explicitly given host ids and respects started_by" do
       vm_host1
 

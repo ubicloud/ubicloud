@@ -1929,6 +1929,7 @@ class CloverAdmin < Roda
           Prog.const_get(prog).assemble(semaphore:, ids:, gap:, increment:, wait:, started_by:, auto_exit: typecast_params.bool("auto_exit", false))
         elsif prog == "RolloutBootImage"
           image_name, version, arch = typecast_params.nonempty_str!(%w[image_name version arch].freeze)
+          location_ids = typecast_params.array!(:ubid_uuid, "location_ids")
           concurrency = typecast_params.pos_int!("concurrency")
           exclude_minio_hosts = typecast_params.bool("exclude_minio_hosts")
           pause_stages = typecast_params.bool("pause_stages")
@@ -1950,7 +1951,7 @@ class CloverAdmin < Roda
           end
 
           Prog.const_get(prog).assemble(image_name:, version:, arch:, concurrency:,
-            exclude_minio_hosts:, exclude_vm_host_ids:, pause_stages:, started_by:)
+            exclude_minio_hosts:, exclude_vm_host_ids:, location_ids:, pause_stages:, started_by:)
         else
           gap = typecast_params.pos_int!("gap")
           Prog.const_get(prog).assemble(gap:, started_by:, auto_exit: typecast_params.bool("auto_exit", false))

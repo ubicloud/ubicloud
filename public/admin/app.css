@@ -153,6 +153,9 @@ input[type=submit] {
     grid-template-columns: repeat(4, auto minmax(0, 1fr));
   }
 }
+.rollout-form .rollout-checkboxset.one-column {
+  grid-template-columns: auto minmax(0, 1fr);
+}
 .rollout-form input[type=submit] {
   margin-top: 16px;
 }
