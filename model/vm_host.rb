@@ -737,6 +737,7 @@ end
 #  veth_gro_enabled           | boolean                  | NOT NULL DEFAULT false
 #  packet_loss_probe_peer_ids | uuid[]                   |
 #  ktls_guard                 | smallint                 | NOT NULL DEFAULT 0
+#  accepts_embers             | boolean                  | NOT NULL DEFAULT false
 # Indexes:
 #  vm_host_pkey             | PRIMARY KEY btree (id)
 #  vm_host_ip6_key          | UNIQUE btree (ip6)
