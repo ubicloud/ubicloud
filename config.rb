@@ -56,6 +56,7 @@ module Config
   mandatory :clover_session_secret, base64, clear: true
   mandatory :rack_env, string
 
+  override :clover_allow_account_creation, true, bool
   override :clover_admin_development_no_webauthn, false, bool
   override :clover_admin_links_to_clover, false, bool
   optional :clover_runtime_token_secret, base64, clear: true
