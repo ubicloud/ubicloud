@@ -2,7 +2,7 @@
 
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
-  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_step
+  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
@@ -54,7 +54,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   label def wait_for_maintenance_window
     hop_provision_servers unless postgres_resource.has_enough_fresh_servers?
 
-    if postgres_resource.family_migration_in_progress? && reindex_jobs.nil?
+    if postgres_resource.family_migration_in_progress? && !reindex_ready
       register_deadline("wait_for_maintenance_window", 24 * 60 * 60, message: "get a reindex decision for the image family migration")
       hop_wait_reindex_decision
     end
@@ -119,11 +119,19 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   end
 
   label def wait_reindex_decision
-    if reindex_jobs || !postgres_resource.has_enough_fresh_servers?
-      hop_wait_for_maintenance_window
-    end
+    hop_wait_for_maintenance_window unless postgres_resource.has_enough_fresh_servers?
+    nap 60 unless reindex_jobs
 
-    nap 60
+    reindex_candidate.incr_install_rhizome if reindex_lockout?
+    hop_wait_reindex_candidate
+  end
+
+  label def wait_reindex_candidate
+    hop_wait_for_maintenance_window unless postgres_resource.has_enough_fresh_servers?
+    nap 5 if reindex_candidate.install_rhizome_set? || reindex_candidate.strand.label != "wait"
+
+    self.reindex_ready = true
+    hop_wait_for_maintenance_window
   end
 
   label def wait_upgrade_candidate
@@ -157,10 +165,10 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       postgres_resource.incr_storage_auto_scale_not_cancellable unless postgres_resource.storage_auto_scale_not_cancellable_set?
 
       register_deadline(reindex_jobs ? "start_reindex" : "prune_servers", 10 * 60, message: "finish failing over representative server")
-      postgres_resource.representative_server.trigger_failover(mode: "planned", switch_timeline: postgres_resource.family_migration_in_progress?)
+      postgres_resource.representative_server.trigger_failover(mode: "planned", switch_timeline: postgres_resource.family_migration_in_progress?, lockout: reindex_lockout?)
     end
 
-    nap 60
+    nap(reindex_lockout? ? 5 : 60)
   end
 
   label def start_reindex
@@ -201,7 +209,12 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
 
     step = reindex_step.to_i
     database, sqls = reindex_jobs.to_a[step]
-    hop_prune_servers unless database
+    unless database
+      hop_prune_servers unless primary.hold_lockout_set?
+      primary.decr_hold_lockout
+      primary.incr_configure
+      hop_wait_lockout_release
+    end
 
     sshable = primary.vm.sshable
     unit = "reindex_#{strand.ubid}_#{step}"
@@ -213,7 +226,9 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       nap 0
     when "Failed"
       Clog.emit("Postgres reindex failed", {postgres_reindex_failed: {ubid: postgres_resource.ubid, unit:, log: sshable.d_logs(unit, lines: 20).lines.map(&:chomp)}})
-      Prog::PageNexus.assemble("#{postgres_resource.ubid} reindex failed", ["PostgresReindexFailed", postgres_resource.id], postgres_resource.ubid, resource_id: postgres_resource.id)
+      locked_out = primary.hold_lockout_set?
+      Prog::PageNexus.assemble("#{postgres_resource.ubid} reindex failed#{", primary locked out" if locked_out}", ["PostgresReindexFailed", postgres_resource.id], postgres_resource.ubid,
+        resource_id: postgres_resource.id, severity: locked_out ? "critical" : "error")
       nap 60
     when "NotStarted"
       sshable.d_run(unit, "sudo", "-u", "postgres", "psql", "-U", "postgres", "-X",
@@ -221,6 +236,21 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     end
 
     nap 5
+  end
+
+  label def wait_lockout_release
+    primary = postgres_resource.representative_server
+    nap 5 if primary.configure_set? || primary.strand.label != "wait"
+
+    hop_prune_servers
+  end
+
+  def reindex_lockout?
+    reindex_jobs.to_h.values.flatten.any? { it != Prog::Postgres::ScanResourceCtype::REFRESH_VERSIONS_SQL }
+  end
+
+  def reindex_candidate
+    @reindex_candidate ||= (postgres_resource.version.to_i < postgres_resource.target_version.to_i) ? upgrade_candidate : postgres_resource.family_migration_candidate
   end
 
   def upgrade_candidate

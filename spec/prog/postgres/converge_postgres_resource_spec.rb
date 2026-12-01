@@ -30,9 +30,19 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       stack: [{"subject_id" => pg.id}],
     )
   }
+  let(:refresh_versions) { Prog::Postgres::ScanResourceCtype::REFRESH_VERSIONS_SQL }
 
   before do
     allow(Config).to receive(:postgres_service_project_id).and_return(postgres_service_project.id)
+  end
+
+  # The queries that trigger_failover runs to pick the standby.
+  def expect_failover_queries
+    psql = %(PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1')
+    expect(nx.postgres_resource.servers.find { !it.is_representative }.vm.sshable).to receive(:_cmd)
+      .with(psql, stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
+    expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd)
+      .with(psql, stdin: "SELECT slot_name, confirmed_flush_lsn FROM pg_replication_slots WHERE slot_type = 'logical' AND failover").and_return("")
   end
 
   def create_server(vm_host_data_center: "default-dc", timeline: self.timeline, resource: pg, is_representative: false, version: nil, image_family: nil, subnet_az: nil, zone_suffix: nil, upgrade_candidate: false)
@@ -423,27 +433,38 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(representative.vm.sshable).to receive(:_cmd).and_return("")
       expect { nx.recycle_representative_server }.to nap(60)
       expect(standby.planned_take_over_set?(cached: false)).to be true
+      expect(standby.hold_lockout_set?(cached: false)).to be false
       expect(strand.stack.first["deadline_target"]).to eq("prune_servers")
     end
 
-    it "targets the failover deadline at start_reindex if there are reindex jobs" do
+    it "holds the new primary in lockout, and targets the failover deadline at start_reindex, if there are jobs to rebuild" do
       server = create_server(is_representative: true)
       server.incr_recycle
-      create_server(is_representative: false).update(physical_slot_ready_id: server.id)
-      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX CONCURRENTLY i"]}})
-      psql = %(PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1')
-      standby_from_assoc = nx.postgres_resource.servers.find { !it.is_representative }
-      expect(standby_from_assoc.vm.sshable).to receive(:_cmd)
-        .with(psql, stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
-      expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd)
-        .with(psql, stdin: "SELECT slot_name, confirmed_flush_lsn FROM pg_replication_slots WHERE slot_type = 'logical' AND failover").and_return("")
+      standby = create_server(is_representative: false)
+      standby.update(physical_slot_ready_id: server.id)
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX i", refresh_versions]}})
+      expect_failover_queries
+      expect { nx.recycle_representative_server }.to nap(5)
+      expect(standby.hold_lockout_set?(cached: false)).to be true
+      expect(strand.stack.first["deadline_target"]).to eq("start_reindex")
+    end
+
+    it "does not hold the new primary in lockout if the jobs only refresh versions" do
+      server = create_server(is_representative: true)
+      server.incr_recycle
+      standby = create_server(is_representative: false)
+      standby.update(physical_slot_ready_id: server.id)
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => [refresh_versions], "postgres" => [refresh_versions]}})
+      expect_failover_queries
       expect { nx.recycle_representative_server }.to nap(60)
+      expect(standby.planned_take_over_set?(cached: false)).to be true
+      expect(standby.hold_lockout_set?(cached: false)).to be false
       expect(strand.stack.first["deadline_target"]).to eq("start_reindex")
     end
 
     it "hops to start_reindex once the failover is done if there are reindex jobs" do
       create_server(is_representative: true)
-      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX CONCURRENTLY i"]}})
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => [refresh_versions]}})
       expect { nx.recycle_representative_server }.to hop("start_reindex")
     end
 
@@ -491,8 +512,13 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
         expect(Time.new(strand.stack.first["deadline_at"])).to be_within(5).of(Time.now + 24 * 60 * 60)
       end
 
-      it "hops to recycle_representative_server once reindex jobs are set" do
-        refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX CONCURRENTLY i"]}})
+      it "hops to wait_reindex_decision even if the jobs were set early, to prepare the candidate" do
+        refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX i"]}})
+        expect { nx.wait_for_maintenance_window }.to hop("wait_reindex_decision")
+      end
+
+      it "hops to recycle_representative_server once the reindex is ready" do
+        refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX i"]}, "reindex_ready" => true})
         expect { nx.wait_for_maintenance_window }.to hop("recycle_representative_server")
       end
     end
@@ -661,14 +687,65 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.wait_reindex_decision }.to nap(60)
     end
 
-    it "hops to wait_for_maintenance_window once reindex jobs are set" do
-      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX CONCURRENTLY i"]}})
-      expect { nx.wait_reindex_decision }.to hop("wait_for_maintenance_window")
+    it "installs the rhizome on the candidate, which will hold the lockout, once reindex jobs are set" do
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX i", refresh_versions]}})
+      expect { nx.wait_reindex_decision }.to hop("wait_reindex_candidate")
+      expect(candidate.install_rhizome_set?(cached: false)).to be true
+    end
+
+    it "does not install the rhizome if the jobs only refresh versions" do
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => [refresh_versions]}})
+      expect { nx.wait_reindex_decision }.to hop("wait_reindex_candidate")
+      expect(candidate.install_rhizome_set?(cached: false)).to be false
+    end
+
+    context "when upgrading" do
+      let(:candidate) { create_server(version: "16", image_family: "ubuntu-2604", upgrade_candidate: true) }
+
+      it "installs the rhizome on the upgrade candidate" do
+        pg.representative_server.update(version: "16")
+        refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX i"]}})
+        expect { nx.wait_reindex_decision }.to hop("wait_reindex_candidate")
+        expect(candidate.install_rhizome_set?(cached: false)).to be true
+      end
     end
 
     it "hops to wait_for_maintenance_window if the family candidate is gone" do
       candidate.update(image_family: "ubuntu-2204")
       expect { nx.wait_reindex_decision }.to hop("wait_for_maintenance_window")
+    end
+  end
+
+  describe "#wait_reindex_candidate" do
+    let(:candidate) { create_server(image_family: "ubuntu-2604") }
+
+    before do
+      strand.update(label: "wait_reindex_candidate")
+      create_server(is_representative: true)
+      pg.update(target_image_family: "ubuntu-2604")
+      candidate
+    end
+
+    it "naps until the candidate picks up the rhizome install" do
+      candidate.incr_install_rhizome
+      expect { nx.wait_reindex_candidate }.to nap(5)
+      expect(strand.stack.first["reindex_ready"]).to be_nil
+    end
+
+    it "naps while the candidate installs the rhizome" do
+      candidate.strand.update(label: "install_rhizome")
+      expect { nx.wait_reindex_candidate }.to nap(5)
+    end
+
+    it "marks the reindex ready and hops to wait_for_maintenance_window once the candidate is back in wait" do
+      expect { nx.wait_reindex_candidate }.to hop("wait_for_maintenance_window")
+      expect(strand.stack.first["reindex_ready"]).to be true
+    end
+
+    it "hops to wait_for_maintenance_window if the candidate is gone" do
+      candidate.update(image_family: "ubuntu-2204")
+      expect { nx.wait_reindex_candidate }.to hop("wait_for_maintenance_window")
+      expect(strand.stack.first["reindex_ready"]).to be_nil
     end
   end
 
@@ -879,7 +956,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
   describe "#reindex" do
     let(:primary) { create_server(is_representative: true) }
     let(:sshable) { nx.postgres_resource.representative_server.vm.sshable }
-    let(:jobs) { {"app" => ["REINDEX INDEX CONCURRENTLY i1", "REINDEX INDEX CONCURRENTLY i2"], "it's" => ["REINDEX INDEX CONCURRENTLY i3"]} }
+    let(:jobs) { {"app" => ["REINDEX INDEX i1", "REINDEX INDEX i2"], "it's" => ["REINDEX INDEX i3"]} }
 
     def unit(step) = "reindex_#{strand.ubid}_#{step}"
 
@@ -898,7 +975,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     it "starts the first database" do
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(0)}").and_return("NotStarted")
       command = ["sudo", "-u", "postgres", "psql", "-U", "postgres", "-X", "-d", "dbname='app'", "-v", "ON_ERROR_STOP=1",
-        "-c", "REINDEX INDEX CONCURRENTLY i1", "-c", "REINDEX INDEX CONCURRENTLY i2"]
+        "-c", "REINDEX INDEX i1", "-c", "REINDEX INDEX i2"]
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(0)} #{command.shelljoin}", stdin: nil, log: true)
 
       expect { nx.reindex }.to nap(5)
@@ -908,7 +985,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       refresh_frame(nx, new_values: {"reindex_step" => 1})
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(1)}").and_return("NotStarted")
       command = ["sudo", "-u", "postgres", "psql", "-U", "postgres", "-X", "-d", "dbname='it\\'s'", "-v", "ON_ERROR_STOP=1",
-        "-c", "REINDEX INDEX CONCURRENTLY i3"]
+        "-c", "REINDEX INDEX i3"]
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(1)} #{command.shelljoin}", stdin: nil, log: true)
 
       expect { nx.reindex }.to nap(5)
@@ -938,18 +1015,74 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     end
 
     it "pages with the end of the log when a database fails" do
+      primary.incr_hold_lockout
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(0)}").and_return("Failed")
       expect(sshable).to receive(:_cmd).with("sudo journalctl -u #{unit(0)} -n 20 --no-pager").and_return("ERROR: could not create unique index\n")
 
       expect { nx.reindex }.to nap(60).and change(Page, :count).from(0).to(1)
-      expect(Page.from_tag_parts("PostgresReindexFailed", pg.id).resource_id).to eq(pg.id)
+      page = Page.from_tag_parts("PostgresReindexFailed", pg.id)
+      expect(page.resource_id).to eq(pg.id)
+      expect(page.summary).to end_with("reindex failed, primary locked out")
+      expect(page.severity).to eq("critical")
       expect(strand.stack.first["reindex_step"]).to be_nil
     end
 
-    it "hops to prune_servers when every database is done" do
+    it "pages at a lower severity when the primary is not locked out" do
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(0)}").and_return("Failed")
+      expect(sshable).to receive(:_cmd).with("sudo journalctl -u #{unit(0)} -n 20 --no-pager").and_return("ERROR: boom\n")
+
+      expect { nx.reindex }.to nap(60).and change(Page, :count).from(0).to(1)
+      page = Page.from_tag_parts("PostgresReindexFailed", pg.id)
+      expect(page.summary).to end_with("reindex failed")
+      expect(page.severity).to eq("error")
+    end
+
+    it "releases the lockout when every database is done" do
+      primary.incr_hold_lockout
+      refresh_frame(nx, new_values: {"reindex_step" => 2})
+
+      expect { nx.reindex }.to hop("wait_lockout_release")
+      expect(primary.hold_lockout_set?(cached: false)).to be false
+      expect(primary.configure_set?(cached: false)).to be true
+    end
+
+    it "releases the lockout even if the jobs left after the failover only refresh versions" do
+      primary.incr_hold_lockout
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => [refresh_versions]}, "reindex_step" => 1})
+
+      expect { nx.reindex }.to hop("wait_lockout_release")
+      expect(primary.hold_lockout_set?(cached: false)).to be false
+      expect(primary.configure_set?(cached: false)).to be true
+    end
+
+    it "hops to prune_servers when every database is done and the primary is not locked out" do
       refresh_frame(nx, new_values: {"reindex_step" => 2})
 
       expect { nx.reindex }.to hop("prune_servers")
+      expect(primary.configure_set?(cached: false)).to be false
+    end
+  end
+
+  describe "#wait_lockout_release" do
+    let(:primary) { create_server(is_representative: true) }
+
+    before do
+      strand.update(label: "wait_lockout_release")
+    end
+
+    it "naps until the primary is configured" do
+      primary.incr_configure
+      expect { nx.wait_lockout_release }.to nap(5)
+    end
+
+    it "naps while the primary configures" do
+      primary.strand.update(label: "configure")
+      expect { nx.wait_lockout_release }.to nap(5)
+    end
+
+    it "hops to prune_servers once the primary is configured" do
+      primary
+      expect { nx.wait_lockout_release }.to hop("prune_servers")
     end
   end
 
