@@ -3672,7 +3672,7 @@ components:
             - ready
             - failed
         state_message:
-          description: Failure reason when the location's AWS keys do not work
+          description: Failure reason when the location's AWS keys do not work, or a warning from the latest daily key check of a ready location
           type: string
           nullable: true
       additionalProperties: false
