@@ -206,7 +206,6 @@ class CloverAdmin < Roda
   end
 
   COGS_LOCATION_IDS = [Location::HETZNER_FSN1_ID, Location::HETZNER_HEL1_ID, Location::LEASEWEB_WDC02_ID, Location::GITHUB_RUNNERS_ID].freeze
-  COGS_RUNNER_LOCATION_IDS = (COGS_LOCATION_IDS - [Location::LEASEWEB_WDC02_ID]).freeze
   BIGDECIMAL_ZERO = BigDecimal(0)
 
   def cogs_summary(hosts)
@@ -223,10 +222,9 @@ class CloverAdmin < Roda
   end
 
   def cogs_runner_row(group, labels)
-    count, _, _, per_2vcpu_usd = cogs_summary(group)
-    usable_vcpus = group.sum(BIGDECIMAL_ZERO) { it[:sellable_vcpus] - (it[:nonrunner_vcpus] || 0) }
-    weekly_usd = usable_vcpus * per_2vcpu_usd / 2 / 30 * 7 if per_2vcpu_usd
-    labels.merge("Host Count" => count, "Runner Usable vCPUs" => usable_vcpus.to_i,
+    count, monthly_usd, sellable_vcpus, per_2vcpu_usd = cogs_summary(group)
+    weekly_usd = monthly_usd / 30 * 7
+    labels.merge("Host Count" => count, "Sellable vCPUs" => sellable_vcpus,
       "Per 2 vCPU Cost" => table_cost(per_2vcpu_usd), "Weekly Cost" => table_cost(weekly_usd))
   end
 
@@ -2412,14 +2410,6 @@ class CloverAdmin < Roda
       fail CloverError.new(400, "InvalidRequest", "invalid conversion rate") unless @rate&.positive?
 
       minio_host_ids = Vm.where(id: MinioServer.select(:vm_id)).exclude(vm_host_id: nil).select(:vm_host_id)
-      nonrunner_vcpus = DB[:vm]
-        .where(vm_host_id: DB[:vm_host].where(location_id: COGS_LOCATION_IDS).select(:id))
-        .left_join(:github_runner, vm_id: :id)
-        .where(Sequel[:github_runner][:id] => nil)
-        .select_group(Sequel[:vm][:vm_host_id].as(:id))
-        .select_append(
-          Sequel.function(:sum, Sequel.case({{family: "burstable"} => Sequel[:vcpus] * 0.5}, :vcpus)).as(:nonrunner_vcpus),
-        )
 
       memory_per_vcpu = Sequel.case({"arm64" => 3.2}, 4, Sequel[:vm_host][:arch])
       sellable_vcpus = Sequel.function(:greatest,
@@ -2433,7 +2423,6 @@ class CloverAdmin < Roda
       hosts = DB[:vm_host]
         .join(:location, id: :location_id)
         .join(:vm_host_inventory, id: Sequel[:vm_host][:id])
-        .left_join(nonrunner_vcpus.as(:nrv), id: Sequel[:vm_host][:id])
         .exclude(Sequel[:vm_host][:id] => minio_host_ids)
         .exclude(Sequel[:vm_host][:allocation_state] => "unprepared")
         .where(Sequel[:vm_host][:location_id] => COGS_LOCATION_IDS)
@@ -2445,7 +2434,6 @@ class CloverAdmin < Roda
           sellable_vcpus.as(:sellable_vcpus),
           monthly_usd.as(:monthly_usd),
           server_type.as(:server_type),
-          Sequel[:nrv][:nonrunner_vcpus],
         )
         .all
 
@@ -2457,7 +2445,7 @@ class CloverAdmin < Roda
         cogs_row(group, {"Type" => type})
       end
 
-      runner_hosts = hosts.select { COGS_RUNNER_LOCATION_IDS.include?(it[:location_id]) }
+      runner_hosts = hosts.select { it[:location_id] == Location::GITHUB_RUNNERS_ID }
       @runners_by_type = runner_hosts.group_by { [it[:server_type], it[:arch], it[:family]] }.sort_by(&:first).map do |(type, arch, family), group|
         cogs_runner_row(group, {"Type" => type, "Arch" => arch, "Family" => family})
       end
