@@ -400,7 +400,7 @@ RSpec.describe VmSetup do
       vps = instance_spy(VmPath)
       expect(vs).to receive(:vp).and_return(vps).at_least(:once)
       expect(vs).to receive(:build_ch_service).and_return("CH_SERVICE")
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
 
       vs.send(:install_systemd_unit, *args)
 
@@ -413,11 +413,38 @@ RSpec.describe VmSetup do
       vps = instance_spy(VmPath)
       expect(vs).to receive(:vp).and_return(vps).at_least(:once)
       expect(vs).to receive(:build_qemu_service).and_return("QEMU_SERVICE")
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
 
       vs.send(:install_systemd_unit, *args)
 
       expect(vps).to have_received(:write_systemd_service).with("QEMU_SERVICE")
+    end
+
+    describe "systemd reload" do
+      let(:vps) { instance_spy(VmPath, dnsmasq_service: "/etc/systemd/system/test-dnsmasq.service", systemd_service: "/etc/systemd/system/test.service") }
+
+      before do
+        expect(vs).to receive(:vp).and_return(vps).at_least(:once)
+        expect(vs).to receive(:build_ch_service).and_return("CH_SERVICE")
+      end
+
+      def expect_unit_show(unit, fragment_path, need_daemon_reload)
+        expect(vs).to receive(:_run_command).with("systemctl", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload", unit)
+          .and_return("FragmentPath=#{fragment_path}\nNeedDaemonReload=#{need_daemon_reload}\n")
+      end
+
+      it "is skipped for units that systemd loaded from the new files" do
+        expect_unit_show("test-dnsmasq.service", "/etc/systemd/system/test-dnsmasq.service", "no")
+        expect_unit_show("test.service", "/etc/systemd/system/test.service", "no")
+        vs.install_systemd_unit(*args)
+      end
+
+      it "happens if a unit file replaced one that systemd had already loaded" do
+        expect_unit_show("test-dnsmasq.service", "/etc/systemd/system/test-dnsmasq.service", "no")
+        expect_unit_show("test.service", "/etc/systemd/system/test.service", "yes")
+        expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+        vs.install_systemd_unit(*args)
+      end
     end
 
     it "can write a cloud-hypervisor systemd unit" do
@@ -433,7 +460,7 @@ RSpec.describe VmSetup do
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       vs.send(:install_systemd_unit, *args)
 
       expect(vps).to have_received(:write_systemd_service) { |content|
@@ -483,7 +510,7 @@ RSpec.describe VmSetup do
           "StandardError=journal",
         ),
       )
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale).with(vs.vp.dnsmasq_service, vs.vp.systemd_service)
 
       vs.install_systemd_unit(*args)
     end
@@ -500,7 +527,7 @@ RSpec.describe VmSetup do
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       vs.send(:install_systemd_unit, *args[...-1], "almalinux-10")
 
       expect(vps).to have_received(:write_systemd_service) { |content|
@@ -520,7 +547,7 @@ RSpec.describe VmSetup do
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       expect(vs).to receive(:cpu_vendor).and_return("GenuineIntel")
       vs.send(:install_systemd_unit, *args)
 
@@ -573,7 +600,7 @@ RSpec.describe VmSetup do
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       expect(vs).to receive(:cpu_vendor).and_return("GenuineIntel")
 
       vs.send(:install_systemd_unit, 384, "2:96:1:2", *args[2..])
@@ -595,7 +622,7 @@ RSpec.describe VmSetup do
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       expect(vs).to receive(:cpu_vendor).and_return("AuthenticAMD")
 
       vs.send(:install_systemd_unit, *args)
@@ -1485,7 +1512,7 @@ NFTABLES_CONF
       storage_params = []
       args = [2, "1:1:1:2", 2, storage_params, [], [["00:01.0", "1"], ["00:02.0", "2"]], "system.slice", 0, "ubuntu-noble"]
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       vs.send(:install_systemd_unit, *args)
 
       expect(vps).to have_received(:write_systemd_service) { |content|
@@ -1513,7 +1540,7 @@ NFTABLES_CONF
       ]
       args = [2, "1:1:1:2", 2, storage_params, [VmSetup::Nic.new("fd00::/64", "10.0.0.1/32", "tap0", "02:aa:bb:cc:dd:01", "10.0.0.254/32")], [["00:01.0", "1"]], "system.slice", 0, "ubuntu-noble"]
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       vs.send(:install_systemd_unit, *args)
 
       expect(vps).to have_received(:write_systemd_service) { |content|
@@ -1539,7 +1566,7 @@ NFTABLES_CONF
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       vs.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [], "system.slice", 0, "ubuntu-noble")
 
       expect(vps).to have_received(:write_systemd_service) { |content|
@@ -1562,7 +1589,7 @@ NFTABLES_CONF
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       vs.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [], "system.slice", 50, "ubuntu-noble")
 
       expect(vps).to have_received(:write_systemd_service) { |content|
@@ -1583,7 +1610,7 @@ NFTABLES_CONF
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       expect(vs).to receive(:cpu_vendor).and_return("GenuineIntel")
 
       storage_params = []
@@ -1608,7 +1635,7 @@ NFTABLES_CONF
       vs.instance_variable_set(:@firmware_version,
         CloudHypervisor::Firmware.new("202311", "sha256"))
 
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:daemon_reload_if_stale)
       expect(vs).to receive(:cpu_vendor).and_return("GenuineIntel")
 
       storage_params = []

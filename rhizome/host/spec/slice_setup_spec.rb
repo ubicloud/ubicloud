@@ -40,7 +40,8 @@ RSpec.describe SliceSetup do
       Dir.mktmpdir do |dir|
         unit_path = File.join(dir, slice_name)
         expect(slice_setup).to receive(:systemd_service).at_least(:once).and_return(unit_path)
-        expect(slice_setup).to receive(:_run_command).with("systemctl daemon-reload")
+        expect(slice_setup).to receive(:_run_command).with("systemctl", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload", slice_name)
+          .and_return("FragmentPath=#{unit_path}\nNeedDaemonReload=no\n")
         slice_setup.install_systemd_unit("3-4")
 
         expect(File.read(unit_path)).to eq(<<SLICE_CONFIG)
@@ -51,6 +52,17 @@ Before=slices.target
 AllowedCPUs=3-4
 SLICE_CONFIG
         expect(Dir.children(dir)).to eq([slice_name])
+      end
+    end
+
+    it "reloads systemd if it has not seen the new slice file" do
+      Dir.mktmpdir do |dir|
+        unit_path = File.join(dir, slice_name)
+        expect(slice_setup).to receive(:systemd_service).at_least(:once).and_return(unit_path)
+        expect(slice_setup).to receive(:_run_command).with("systemctl", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload", slice_name)
+          .and_return("FragmentPath=\nNeedDaemonReload=no\n")
+        expect(slice_setup).to receive(:_run_command).with("systemctl daemon-reload")
+        slice_setup.install_systemd_unit("3-4")
       end
     end
 

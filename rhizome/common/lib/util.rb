@@ -80,6 +80,16 @@ def r(*command, stdin: nil, expect: nil, **kw)
   _run_command(*command, **kw)
 end
 
+def daemon_reload_if_stale(*unit_files)
+  stale = unit_files.any? do |unit_file|
+    properties = r("systemctl", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload", File.basename(unit_file))
+      .lines.to_h { _1.chomp.split("=", 2) }
+    properties["FragmentPath"] != unit_file || properties["NeedDaemonReload"] != "no"
+  end
+
+  r "systemctl daemon-reload" if stale
+end
+
 def rm_if_exists(path)
   FileUtils.rm_r(path)
 rescue Errno::ENOENT
