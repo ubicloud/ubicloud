@@ -637,7 +637,37 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
 
       it "hops even if dns zone is not configured" do
         postgres_server
+        nx.incr_initial_provisioning
+        expect { nx.refresh_dns_record }.to hop("initialize_certificates")
+        expect(Semaphore.where(strand_id: st.id, name: "refresh_certificates").count).to eq 0
+      end
+
+      it "refreshes the server certificate for a new representative server if dns zone is not configured" do
+        standby = create_postgres_server(resource: postgres_resource, is_representative: false)
+        root_cert, root_cert_key = Util.create_root_certificate(common_name: "Test Root CA", duration: 60 * 60 * 24 * 365 * 5)
+        postgres_resource.update(root_cert_1: root_cert, root_cert_key_1: root_cert_key, root_cert_2: root_cert, root_cert_key_2: root_cert_key, server_cert: root_cert, client_root_cert_1: root_cert, client_root_cert_key_1: root_cert_key, client_root_cert_2: root_cert, client_root_cert_key_2: root_cert_key)
+        postgres_server.update(is_representative: false)
+        standby.update(is_representative: true)
+
         expect { nx.refresh_dns_record }.to hop("wait")
+        expect(Semaphore.where(strand_id: st.id, name: "refresh_certificates").count).to eq 1
+        expect { nx.wait }.to hop("refresh_certificates")
+        expect { nx.refresh_certificates }.to hop("wait")
+
+        sans = OpenSSL::X509::Certificate.new(postgres_resource.reload.server_cert)
+          .extensions
+          .find { it.oid == "subjectAltName" }
+          .value
+          .split(", ")
+        expect(sans).to eq ["DNS:#{postgres_resource.identity}", "IP Address:#{standby.vm.ip4_string}", "IP Address:#{standby.vm.private_ipv4_string}"]
+        expect(Semaphore.where(strand_id: standby.strand.id, name: "refresh_certificates").count).to eq 1
+      end
+
+      it "does not refresh certificates if dns zone is configured" do
+        postgres_server
+        DnsZone.create(project_id: postgres_project.id, name: "pg.example.com")
+        expect { nx.refresh_dns_record }.to hop("wait")
+        expect(Semaphore.where(strand_id: st.id, name: "refresh_certificates").count).to eq 0
       end
 
       it "publishes only the private A record for GCP and moves it to a new representative server" do
@@ -721,6 +751,20 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
         .value
         .split(", ")
       expect(sans).to eq %W[DNS:#{pr.ubid}.pg.ubicloud.app DNS:*.#{pr.ubid}.pg.ubicloud.app DNS:*.#{pr.ubid}.private.pg.ubicloud.app]
+    end
+
+    it "uses IP subject alternative names without a dns zone" do
+      postgres_resource.update(root_cert_1: nil, server_cert: nil, client_root_cert_1: nil)
+      vm = postgres_server.vm
+
+      expect { nx.initialize_certificates }.to hop("wait_servers")
+
+      sans = OpenSSL::X509::Certificate.new(postgres_resource.reload.server_cert)
+        .extensions
+        .find { it.oid == "subjectAltName" }
+        .value
+        .split(", ")
+      expect(sans).to eq ["DNS:#{postgres_resource.identity}", "IP Address:#{vm.ip4_string}", "IP Address:#{vm.private_ipv4_string}"]
     end
 
     it "hops is using a publicly signed certificate and initial cert is already creted" do
