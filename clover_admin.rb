@@ -215,10 +215,26 @@ class CloverAdmin < Roda
     [hosts.size, monthly_usd, sellable_vcpus, per_2vcpu_usd]
   end
 
+  def cogs_usage(group, used_key, total_key)
+    used = group.sum { it[used_key] }
+    total = group.sum { it[total_key] }
+    total.positive? ? "#{used} / #{total} (#{(used * 100.0 / total).round}%)" : "#{used} / #{total}"
+  end
+
+  def cogs_vcpus(group, key)
+    vcpus = group.sum(BIGDECIMAL_ZERO) { it[key] || 0 }
+    (vcpus % 1).zero? ? vcpus.to_i : vcpus.to_s("F")
+  end
+
   def cogs_row(group, labels)
     count, monthly_usd, sellable_vcpus, per_2vcpu_usd = cogs_summary(group)
-    labels.merge("Host Count" => count, "Monthly Cost" => table_cost(monthly_usd),
-      "Sellable vCPUs" => sellable_vcpus, "Per 2 vCPU Cost" => table_cost(per_2vcpu_usd))
+    labels.merge("Host Count" => count, "Sellable vCPUs" => sellable_vcpus,
+      "Total vCPUs" => cogs_usage(group, :used_vcpus, :total_vcpus),
+      "Total Hugepages" => cogs_usage(group, :used_hugepages_1g, :total_hugepages_1g),
+      "VM vCPUs" => cogs_vcpus(group, :vm_vcpus),
+      "PG vCPUs" => cogs_vcpus(group, :pg_vcpus),
+      "K8s vCPUs" => cogs_vcpus(group, :k8s_vcpus),
+      "Per 2 vCPU Cost" => table_cost(per_2vcpu_usd), "Monthly Cost" => table_cost(monthly_usd))
   end
 
   def cogs_runner_row(group, labels)
@@ -2411,6 +2427,18 @@ class CloverAdmin < Roda
       fail CloverError.new(400, "InvalidRequest", "invalid conversion rate") unless @rate&.positive?
 
       minio_host_ids = Vm.where(id: MinioServer.select(:vm_id)).exclude(vm_host_id: nil).select(:vm_host_id)
+      pg_vm = Sequel[id: DB[:postgres_server].select(:vm_id)]
+      k8s_vm = Sequel[id: DB[:kubernetes_node].select(:vm_id)]
+      # Burstable VMs get only a part of their vCPUs on the host.
+      allocated_vcpus = Sequel.function(:coalesce, :cpu_percent_limit, Sequel[:vcpus] * 100) / Sequel.cast(100, :numeric)
+      vm_vcpus = DB[:vm]
+        .where(vm_host_id: DB[:vm_host].where(location_id: COGS_LOCATION_IDS).exclude(location_id: Location::GITHUB_RUNNERS_ID).select(:id))
+        .select_group(Sequel[:vm][:vm_host_id].as(:id))
+        .select_append(
+          Sequel.function(:sum, Sequel.case([[pg_vm, 0], [k8s_vm, 0]], allocated_vcpus)).as(:vm_vcpus),
+          Sequel.function(:sum, Sequel.case([[pg_vm, allocated_vcpus]], 0)).as(:pg_vcpus),
+          Sequel.function(:sum, Sequel.case([[k8s_vm, allocated_vcpus]], 0)).as(:k8s_vcpus),
+        )
 
       memory_per_vcpu = Sequel.case({"arm64" => 3.2}, 4, Sequel[:vm_host][:arch])
       sellable_vcpus = Sequel.function(:greatest,
@@ -2424,6 +2452,7 @@ class CloverAdmin < Roda
       hosts = DB[:vm_host]
         .join(:location, id: :location_id)
         .join(:vm_host_inventory, id: Sequel[:vm_host][:id])
+        .left_join(vm_vcpus.as(:vv), id: Sequel[:vm_host][:id])
         .exclude(Sequel[:vm_host][:id] => minio_host_ids)
         .exclude(Sequel[:vm_host][:allocation_state] => "unprepared")
         .where(Sequel[:vm_host][:location_id] => COGS_LOCATION_IDS)
@@ -2435,6 +2464,13 @@ class CloverAdmin < Roda
           sellable_vcpus.as(:sellable_vcpus),
           monthly_usd.as(:monthly_usd),
           server_type.as(:server_type),
+          Sequel.function(:coalesce, Sequel[:vm_host][:total_cpus], 0).as(:total_vcpus),
+          Sequel.function(:coalesce, Sequel[:vm_host][:used_cores] * Sequel[:vm_host][:total_cpus] / Sequel.function(:nullif, Sequel[:vm_host][:total_cores], 0), 0).as(:used_vcpus),
+          Sequel[:vm_host][:total_hugepages_1g],
+          Sequel[:vm_host][:used_hugepages_1g],
+          Sequel[:vv][:vm_vcpus],
+          Sequel[:vv][:pg_vcpus],
+          Sequel[:vv][:k8s_vcpus],
         )
         .all
 
