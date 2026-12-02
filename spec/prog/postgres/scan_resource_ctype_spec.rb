@@ -425,17 +425,39 @@ RSpec.describe Prog::Postgres::ScanResourceCtype do
         CREATE TABLE scan_icu_parted (k text COLLATE scan_icu) PARTITION BY RANGE (k);
         CREATE TABLE scan_icu_outer (n int, k text COLLATE scan_icu) PARTITION BY RANGE (n);
         CREATE TABLE scan_icu_outer_0 PARTITION OF scan_icu_outer FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (k);
+        CREATE INDEX scan_icu_bool ON scan_icu_t ((name < 'm'));
+        CREATE INDEX scan_icu_partial ON scan_icu_t (code) WHERE name < 'm';
+        ALTER TABLE scan_icu_t ADD COLUMN early bool GENERATED ALWAYS AS (name < 'm') STORED;
+        CREATE MATERIALIZED VIEW scan_icu_early_mv AS SELECT name FROM scan_icu_t WHERE name < 'm';
+        CREATE VIEW scan_icu_v AS SELECT name FROM scan_icu_t WHERE name < 'm';
+        CREATE TYPE scan_icu_range AS RANGE (subtype = text, collation = scan_icu);
+        CREATE TABLE scan_icu_bparted (k text COLLATE scan_icu) PARTITION BY LIST ((k < 'm'));
       SQL
       expect(targets.map { it.values_at(:action, :relation, :objects) }).to eq([
+        ["refresh", "scan_icu_early_mv", %([{"kind": "materialized_view", "object": "scan_icu_early_mv"}])],
         ["refresh", "scan_icu_mv", %([{"kind": "materialized_view", "object": "scan_icu_mv"}])],
         ["reindex", "constraint scan_icu_check on table scan_icu_t", %([{"kind": "icu_object", "object": "constraint scan_icu_check on table scan_icu_t"}])],
+        ["reindex", "default value for column early of table scan_icu_t", %([{"kind": "icu_object", "object": "default value for column early of table scan_icu_t"}])],
+        ["reindex", "rule _RETURN on view scan_icu_v", %([{"kind": "icu_object", "object": "rule _RETURN on view scan_icu_v"}])],
+        ["reindex", "scan_icu_bool", %([{"kind": "sort_order", "object": "scan_icu_bool"}])],
+        ["reindex", "scan_icu_bparted", %([{"kind": "partition_key", "object": "scan_icu_bparted"}])],
         ["reindex", "scan_icu_expr", %([{"kind": "sort_order", "object": "scan_icu_expr"}])],
         ["reindex", "scan_icu_lower", %([{"kind": "expression", "object": "scan_icu_lower"}])],
         ["reindex", "scan_icu_lower", %([{"kind": "sort_order", "object": "scan_icu_lower"}])],
         ["reindex", "scan_icu_outer_0", %([{"kind": "partition_key", "object": "scan_icu_outer_0"}])],
         ["reindex", "scan_icu_parted", %([{"kind": "partition_key", "object": "scan_icu_parted"}])],
+        ["reindex", "scan_icu_partial", %([{"kind": "sort_order", "object": "scan_icu_partial"}])],
         ["reindex", "scan_icu_sort", %([{"kind": "sort_order", "object": "scan_icu_sort"}])],
+        ["reindex", "type scan_icu_range", %([{"kind": "icu_object", "object": "type scan_icu_range"}])],
       ])
+    end
+  end
+
+  describe "NODE_TREES" do
+    it "names every catalog column that holds an expression tree" do
+      columns = DB[:pg_attribute].where(atttypid: Sequel.cast("pg_node_tree", :regtype), attnum: 1..).where { attrelid < 16384 }
+        .select_map([Sequel.cast(Sequel.cast(:attrelid, :regclass), :text).as(:catalog), :attname]).map { it.join(".") }
+      expect(described_class::NODE_TREES.keys).to match_array(columns)
     end
   end
 

@@ -27,26 +27,65 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
     SELECT kind, object FROM ctype WHERE source = 'glibc'
   SQL
 
+  # The trees of objects that go to review, each as the object it belongs to.
+  OTHER_NODE_TREES = %w[pg_constraint.conbin pg_attrdef.adbin pg_rewrite.ev_qual pg_trigger.tgqual pg_policy.polqual pg_policy.polwithcheck
+    pg_proc.prosqlbody pg_proc.proargdefaults pg_type.typdefaultbin pg_publication_rel.prqual pg_statistic_ext.stxexprs].to_h do |column|
+    catalog, tree = column.split(".")
+    [column, "SELECT 'icu_object', pg_describe_object('#{catalog}'::regclass, oid, 0), #{tree} FROM #{catalog} WHERE oid >= 16384"]
+  end.freeze
+
+  # The catalog columns that hold expression trees, each as the kind and name
+  # of what it belongs to, and the tree. A collation used in a tree is there as
+  # an OID, the default one included, which pg_depend does not record. A rule
+  # of a materialized view is refreshed; another object is for review. A
+  # partition's bound follows its parent's key, which is found by itself.
+  # Objects from initdb (OID below 16384) are left out, as the system views
+  # would otherwise flag every database whose default collation is ICU.
+  NODE_TREES = {
+    "pg_index.indexprs" => "SELECT 'sort_order', indexrelid::regclass::text, indexprs FROM pg_index WHERE indexrelid >= 16384",
+    "pg_index.indpred" => "SELECT 'sort_order', indexrelid::regclass::text, indpred FROM pg_index WHERE indexrelid >= 16384",
+    "pg_partitioned_table.partexprs" => "SELECT 'partition_key', partrelid::regclass::text, partexprs FROM pg_partitioned_table WHERE partrelid >= 16384",
+    "pg_rewrite.ev_action" => "SELECT CASE WHEN c.relkind = 'm' THEN 'materialized_view' ELSE 'icu_object' END, " \
+      "CASE WHEN c.relkind = 'm' THEN c.oid::regclass::text ELSE pg_describe_object('pg_rewrite'::regclass, r.oid, 0) END, r.ev_action " \
+      "FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid >= 16384",
+    "pg_class.relpartbound" => nil,
+  }.merge(OTHER_NODE_TREES).freeze
+
   # The objects on ICU rules, which a new ICU version can change whatever the
-  # data: the audit's case-mapping objects, its indexes (sort_order), and its
-  # other objects that depend on an ICU collation (icu_object). The partition
-  # keys, of partitions that are partitioned too, are taken from
-  # pg_partitioned_table, as Postgres records no dependency on the default
-  # collation. Only the indexes can be rebuilt by a job.
+  # data: the audit's case-mapping objects and its indexes (sort_order), the
+  # partition keys, of partitions that are partitioned too, as Postgres records
+  # no dependency on the default collation, and every other object that uses
+  # an ICU collation, from pg_depend and the expression trees (icu_object). A
+  # kind that a job cannot rebuild goes to the by-hand list, so an object that
+  # is not known here makes the verdict "review", not "clean".
   ICU_OBJECTS_SQL = <<~SQL
     WITH icu_colls(oid, collname) AS (
       SELECT oid, collname::text FROM pg_collation WHERE collprovider = 'i'
       UNION ALL
       SELECT 100, 'default' FROM pg_database WHERE datname = current_database() AND datlocprovider = 'i'
+    ),
+    trees(kind, object, tree) AS (
+      #{NODE_TREES.values.compact.join("\n  UNION ALL\n  ")}
     )
     SELECT kind, object FROM ctype WHERE source = 'icu'
     UNION
-    SELECT CASE d.kind WHEN 'index' THEN 'sort_order' ELSE 'icu_object' END, d.name FROM (#{AUDIT::DETAILS_SQL.chomp.delete_suffix(";")}) d
-    WHERE d.kind IN ('index', 'object') AND d.collname IN (SELECT collname FROM icu_colls)
-      AND d.name NOT IN (SELECT 'table ' || partrelid::regclass::text FROM pg_partitioned_table)
+    SELECT 'sort_order', d.name FROM (#{AUDIT::DETAILS_SQL.chomp.delete_suffix(";")}) d
+    WHERE d.kind = 'index' AND d.collname IN (SELECT collname FROM icu_colls)
     UNION
     SELECT 'partition_key', partrelid::regclass::text FROM pg_partitioned_table
     WHERE partcollation::oid[] && ARRAY(SELECT oid FROM icu_colls)
+    UNION
+    SELECT kind, object FROM trees t
+    WHERE EXISTS (SELECT 1 FROM regexp_matches(t.tree::text, ':(?:inputcollid|collid|varcollid|constcollid) (\\d+)', 'g') m
+      WHERE m[1]::oid IN (SELECT oid FROM icu_colls))
+    UNION
+    SELECT CASE WHEN c.relkind = 'm' THEN 'materialized_view' ELSE 'icu_object' END,
+      CASE WHEN c.relkind = 'm' THEN c.oid::regclass::text ELSE pg_describe_object(d.classid, d.objid, d.objsubid) END
+    FROM pg_depend d
+    LEFT JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+    LEFT JOIN pg_class c ON c.oid = r.ev_class
+    WHERE d.refclassid = 'pg_collation'::regclass AND d.refobjid IN (SELECT oid FROM icu_colls)
+      AND d.classid <> 'pg_class'::regclass AND d.objid >= 16384
   SQL
 
   # The parts below list the columns each object reads, as (kind, object,
