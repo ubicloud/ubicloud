@@ -184,8 +184,13 @@ MonitorResourceType = Struct.new(:wrapper_class, :resources, :types, :host_attac
         # If the job in the run queue is no longer a monitored resource,
         # then don't add it to the submit queue. This ensures we don't
         # continue to monitor a resource after it has been deleted or is
-        # no longer in the current partition.
-        submit_queue.push(it) if resources[it.resource.id]
+        # no longer in the current partition. It won't run again, so close
+        # its session.
+        if resources[it.resource.id]
+          submit_queue.push(it)
+        else
+          it.close_resource_session
+        end
       end
       run_queue[0]&.monitor_job_finished_at
     end
