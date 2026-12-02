@@ -521,6 +521,17 @@ RSpec.describe Prog::Vm::HostNexus do
     end
   end
 
+  describe "#remove_leaked_vm_homes" do
+    it "removes leaked vm homes and hops to wait" do
+      nx.incr_remove_leaked_vm_homes
+      expect(sshable).to receive(:_cmd).with(/for home in \/vm\/vm\*/).and_return("/vm/vmleak01\n/vm/vmleak02\n")
+      expect(Clog).to receive(:emit).with("Removed leaked VM home", removed_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home: "/vm/vmleak01"})
+      expect(Clog).to receive(:emit).with("Removed leaked VM home", removed_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home: "/vm/vmleak02"})
+      expect { nx.remove_leaked_vm_homes }.to hop("wait")
+      expect(vm_host.remove_leaked_vm_homes_set?).to be false
+    end
+  end
+
   describe "#check_ip_reachability" do
     it "pushes the ip reachability program, returning to prep" do
       expect { nx.check_ip_reachability }.to hop("start", "CheckIpReachability") { it.strand_update_args[:stack].first["link"] == ["Vm::HostNexus", "prep"] }
@@ -819,6 +830,11 @@ RSpec.describe Prog::Vm::HostNexus do
     it "hops to upgrade_ubiblk when needed" do
       nx.incr_upgrade_ubiblk
       expect { nx.wait }.to hop("upgrade_ubiblk")
+    end
+
+    it "hops to remove_leaked_vm_homes when needed" do
+      nx.incr_remove_leaked_vm_homes
+      expect { nx.wait }.to hop("remove_leaked_vm_homes")
     end
 
     it "enables the checksum guard before disabling it when both are set" do
