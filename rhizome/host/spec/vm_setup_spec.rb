@@ -322,7 +322,6 @@ RSpec.describe VmSetup do
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
       expect(vs).to receive(:purge_storage)
       expect(vs).to receive(:purge_prep_stdin)
       expect(vs).to receive(:unmount_hugepages)
@@ -907,11 +906,10 @@ NFTABLES_CONF
   end
 
   describe "#purge_without_network" do
-    it "removes service files, reloads daemon, purges storage and hugepages" do
+    it "removes service files, purges storage and hugepages" do
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
-      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
       expect(vs).to receive(:purge_storage)
       expect(vs).to receive(:purge_prep_stdin)
       expect(vs).to receive(:unmount_hugepages)
