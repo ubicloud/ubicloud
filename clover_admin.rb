@@ -241,7 +241,9 @@ class CloverAdmin < Roda
     count, monthly_usd, sellable_vcpus, per_2vcpu_usd = cogs_summary(group)
     weekly_usd = monthly_usd / 30 * 7
     labels.merge("Host Count" => count, "Sellable vCPUs" => sellable_vcpus,
-      "Per 2 vCPU Cost" => table_cost(per_2vcpu_usd), "Weekly Cost" => table_cost(weekly_usd))
+      "Per 2 vCPU Cost" => table_cost(per_2vcpu_usd), "Weekly Cost" => table_cost(weekly_usd),
+      "Total vCPUs" => cogs_usage(group, :used_vcpus, :total_vcpus),
+      "Total Hugepages" => cogs_usage(group, :used_hugepages_1g, :total_hugepages_1g))
   end
 
   def _classes

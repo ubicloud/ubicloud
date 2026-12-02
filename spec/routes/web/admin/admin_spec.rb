@@ -4487,9 +4487,9 @@ RSpec.describe CloverAdmin do
       hel1_host = create_cogs_host(location_id: Location::HETZNER_HEL1_ID, total_cpus: 96, used_cores: 10, total_hugepages_1g: 368, used_hugepages_1g: 50, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
       # Draining hosts still cost money, so they stay included.
       create_cogs_host(location_id: Location::LEASEWEB_WDC02_ID, allocation_state: "draining", total_cpus: 128, total_cores: 64, total_hugepages_1g: 500, server_model: "HPE RL300", monthly_price: 5000, currency: "USD")
-      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, family: "premium", total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102-U", monthly_price: 50, currency: "EUR")
-      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, total_cpus: 96, total_hugepages_1g: 368, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
-      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, arch: "arm64", total_cpus: 80, total_hugepages_1g: 320, server_model: "RX220", monthly_price: 220, currency: "EUR")
+      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, family: "premium", total_cpus: 16, total_cores: 8, used_cores: 6, total_hugepages_1g: 52, used_hugepages_1g: 48, server_model: "AX102-U", monthly_price: 50, currency: "EUR")
+      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, total_cpus: 96, used_cores: 30, total_hugepages_1g: 368, used_hugepages_1g: 240, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
+      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, arch: "arm64", total_cpus: 80, total_cores: 80, used_cores: 40, total_hugepages_1g: 320, used_hugepages_1g: 128, server_model: "RX220", monthly_price: 220, currency: "EUR")
       # A host with an empty inventory row and no learned cpus contributes
       # zero cost and zero sellable vCPUs.
       empty_inventory_host = create_cogs_host
@@ -4530,15 +4530,15 @@ RSpec.describe CloverAdmin do
       ]
 
       expect(page.all(".cogs-runners-by-type-table td").map(&:text)).to eq [
-        "AX102", "x64", "premium", "1", "13", "$8.38", "$12.72",
-        "AX162", "x64", "standard", "1", "92", "$9.48", "$101.73",
-        "RX220", "arm64", "standard", "1", "79", "$6.07", "$55.95",
+        "AX102", "x64", "premium", "1", "13", "$8.38", "$12.72", "12 / 16 (75%)", "48 / 52 (92%)",
+        "AX162", "x64", "standard", "1", "92", "$9.48", "$101.73", "60 / 96 (63%)", "240 / 368 (65%)",
+        "RX220", "arm64", "standard", "1", "79", "$6.07", "$55.95", "40 / 80 (50%)", "128 / 320 (40%)",
       ]
 
       expect(page.all(".cogs-runners-by-family-table td").map(&:text)).to eq [
-        "premium", "x64", "1", "13", "$8.38", "$12.72",
-        "standard", "arm64", "1", "79", "$6.07", "$55.95",
-        "standard", "x64", "1", "92", "$9.48", "$101.73",
+        "premium", "x64", "1", "13", "$8.38", "$12.72", "12 / 16 (75%)", "48 / 52 (92%)",
+        "standard", "arm64", "1", "79", "$6.07", "$55.95", "40 / 80 (50%)", "128 / 320 (40%)",
+        "standard", "x64", "1", "92", "$9.48", "$101.73", "60 / 96 (63%)", "240 / 368 (65%)",
       ]
     end
 
