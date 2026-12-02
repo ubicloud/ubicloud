@@ -521,6 +521,32 @@ RSpec.describe Prog::Vm::HostNexus do
     end
   end
 
+  describe "#remove_leaked_vm_homes" do
+    it "lists leaked vm homes and hops to remove them" do
+      expect(sshable).to receive(:_cmd).with(/for home in \/vm\/vm\*.*! id "\$name".*echo/m).and_return("/vm/vmleak01\n/vm/vmleak02\n")
+      expect { nx.remove_leaked_vm_homes }.to hop("remove_leaked_vm_home")
+      expect(nx.leaked_vm_homes).to eq(["/vm/vmleak01", "/vm/vmleak02"])
+    end
+  end
+
+  describe "#remove_leaked_vm_home" do
+    it "removes leaked vm homes one at a time, skipping homes of existing vms" do
+      nx.incr_remove_leaked_vm_homes
+      nx.leaked_vm_homes = ["/vm/" + create_vm(vm_host_id: vm_host.id).inhost_name, "/vm/vmleak01"]
+      expect { nx.remove_leaked_vm_home }.to hop("remove_leaked_vm_home")
+      expect(nx.leaked_vm_homes).to eq(["/vm/vmleak01"])
+
+      expect(Clog).to receive(:emit).with("Removing leaked VM home", removing_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home: "/vm/vmleak01"})
+      expect(sshable).to receive(:_cmd).with(/home=\/vm\/vmleak01\n.*! id .*rm -rf/m)
+      expect { nx.remove_leaked_vm_home }.to hop("remove_leaked_vm_home")
+      expect(nx.leaked_vm_homes).to eq([])
+
+      expect { nx.remove_leaked_vm_home }.to hop("wait")
+      expect(nx.strand.stack.first).not_to have_key("leaked_vm_homes")
+      expect(vm_host.remove_leaked_vm_homes_set?).to be false
+    end
+  end
+
   describe "#check_ip_reachability" do
     it "pushes the ip reachability program, returning to prep" do
       expect { nx.check_ip_reachability }.to hop("start", "CheckIpReachability") { it.strand_update_args[:stack].first["link"] == ["Vm::HostNexus", "prep"] }
@@ -827,6 +853,11 @@ RSpec.describe Prog::Vm::HostNexus do
     it "hops to upgrade_ubiblk when needed" do
       nx.incr_upgrade_ubiblk
       expect { nx.wait }.to hop("upgrade_ubiblk")
+    end
+
+    it "hops to remove_leaked_vm_homes when needed" do
+      nx.incr_remove_leaked_vm_homes
+      expect { nx.wait }.to hop("remove_leaked_vm_homes")
     end
 
     it "enables the checksum guard before disabling it when both are set" do
