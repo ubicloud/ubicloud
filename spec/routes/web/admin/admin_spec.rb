@@ -4498,34 +4498,34 @@ RSpec.describe CloverAdmin do
 
       click_link "VM Host COGS"
       expect(page.title).to eq "Ubicloud Admin - VM Host COGS"
-      expect(find_by_id("rate").value).to eq "1.14"
+      expect(find_by_id("rate").value).to eq "1.09"
 
       expect(page.all(".cogs-by-location-table td").map(&:text)).to eq [
-        "hetzner-fsn1", "2", "$114.00", "13", "$17.54",
-        "hetzner-hel1", "1", "$456.00", "92", "$9.91",
+        "hetzner-fsn1", "2", "$109.00", "13", "$16.77",
+        "hetzner-hel1", "1", "$436.00", "92", "$9.48",
         "leaseweb-wdc02", "1", "$5,000.00", "125", "$80.00",
       ]
       expect(page.all(".cogs-by-location-table td .cost").map(&:text)).to eq [
-        "$114.00", "$17.54", "$456.00", "$9.91", "$5,000.00", "$80.00",
+        "$109.00", "$16.77", "$436.00", "$9.48", "$5,000.00", "$80.00",
       ]
 
       expect(page.all(".cogs-by-type-table td").map(&:text)).to eq [
-        "AX102", "1", "$114.00", "13", "$17.54",
-        "AX162", "1", "$456.00", "92", "$9.91",
+        "AX102", "1", "$109.00", "13", "$16.77",
+        "AX162", "1", "$436.00", "92", "$9.48",
         "HPE RL300", "1", "$5,000.00", "125", "$80.00",
         "unknown", "1", "$0.00", "0", "-",
       ]
 
       expect(page.all(".cogs-runners-by-type-table td").map(&:text)).to eq [
-        "AX102", "x64", "premium", "1", "13", "$8.77", "$13.30",
-        "AX162", "x64", "standard", "1", "92", "$9.91", "$106.40",
-        "RX220", "arm64", "standard", "1", "79", "$6.35", "$58.52",
+        "AX102", "x64", "premium", "1", "13", "$8.38", "$12.72",
+        "AX162", "x64", "standard", "1", "92", "$9.48", "$101.73",
+        "RX220", "arm64", "standard", "1", "79", "$6.07", "$55.95",
       ]
 
       expect(page.all(".cogs-runners-by-family-table td").map(&:text)).to eq [
-        "premium", "x64", "1", "13", "$8.77", "$13.30",
-        "standard", "arm64", "1", "79", "$6.35", "$58.52",
-        "standard", "x64", "1", "92", "$9.91", "$106.40",
+        "premium", "x64", "1", "13", "$8.38", "$12.72",
+        "standard", "arm64", "1", "79", "$6.07", "$55.95",
+        "standard", "x64", "1", "92", "$9.48", "$101.73",
       ]
     end
 

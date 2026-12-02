@@ -2406,7 +2406,7 @@ class CloverAdmin < Roda
     end
 
     r.get "cogs" do
-      @rate = BigDecimal(typecast_params.nonempty_str("rate") || "1.14", exception: false)
+      @rate = BigDecimal(typecast_params.nonempty_str("rate") || "1.09", exception: false)
       fail CloverError.new(400, "InvalidRequest", "invalid conversion rate") unless @rate&.positive?
 
       minio_host_ids = Vm.where(id: MinioServer.select(:vm_id)).exclude(vm_host_id: nil).select(:vm_host_id)
