@@ -122,32 +122,51 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
   # with its partitions (pg_partition_tree has no rows for a table that is not
   # partitioned). The regex compares code points only, so glibc cannot change
   # its answer. The query prints a marker, so its counts can be found in the
-  # journal. A materialized view gets "refresh", and an object with no columns
-  # found gets "unresolved", so it is not passed as safe.
+  # journal. A materialized view gets "refresh", as does every one that reads
+  # from it, directly or through views, as its rows came from the old ones.
+  # The views come in the order of their dependencies, so each refresh reads
+  # refreshed rows. An object with no columns found gets "unresolved", so it
+  # is not passed as safe.
   TARGETS_SQL = <<~SQL.freeze
-    WITH ctype AS (#{CTYPE_SQL}),
+    WITH RECURSIVE ctype AS (#{CTYPE_SQL}),
     audit AS (#{AUDIT_OBJECTS_SQL.chomp}),
     icu AS (#{ICU_OBJECTS_SQL.chomp}),
     cols(kind, object, relid, attnum) AS (
       #{[INDEX_COLUMNS, GENERATED_COLUMNS, TSVECTOR_COLUMNS, CHECK_COLUMNS, PARTITION_KEY_COLUMNS].join("UNION\n").chomp}
+    ),
+    mv_tree(oid, depth) AS (
+      SELECT to_regclass(object)::oid, 0 FROM (SELECT object FROM audit WHERE kind = 'materialized_view' UNION SELECT object FROM icu WHERE kind = 'materialized_view') m
+      UNION
+      SELECT r.ev_class, t.depth + 1 FROM mv_tree t
+      JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = t.oid
+      JOIN pg_rewrite r ON r.oid = d.objid AND r.ev_class <> t.oid
+      JOIN pg_class v ON v.oid = r.ev_class AND v.relkind IN ('m', 'v')
+      WHERE t.depth < 100
+    ),
+    refresh AS (
+      SELECT t.oid::regclass::text AS object, max(t.depth) AS depth FROM mv_tree t JOIN pg_class c ON c.oid = t.oid AND c.relkind = 'm' GROUP BY t.oid
     )
-    SELECT 'scan' AS action, c.relid::regclass::text AS relation,
-      jsonb_agg(DISTINCT jsonb_build_object('kind', c.kind, 'object', c.object))::text AS objects,
-      coalesce((SELECT sum(pg_table_size(relid))::bigint FROM pg_partition_tree(c.relid)), pg_table_size(c.relid)) AS size_bytes,
-      format('SELECT %L AS marker, count(*) FILTER (WHERE %s) AS nonascii, count(*) AS total FROM %s', 'ctype_scan_counts',
-        string_agg(DISTINCT format('%I::text ~ ''[^\\x01-\\x7f]''', att.attname), ' OR '), c.relid::regclass) AS query
-    FROM cols c JOIN pg_attribute att ON att.attrelid = c.relid AND att.attnum = c.attnum
-    GROUP BY c.relid
-    UNION ALL
-    SELECT CASE WHEN kind = 'materialized_view' THEN 'refresh' ELSE 'unresolved' END, object,
-      jsonb_build_array(jsonb_build_object('kind', kind, 'object', object))::text, NULL, NULL
-    FROM audit a
-    WHERE kind = 'materialized_view' OR NOT EXISTS (SELECT 1 FROM cols c WHERE c.kind = a.kind AND c.object = a.object)
-    UNION ALL
-    SELECT CASE WHEN kind = 'materialized_view' THEN 'refresh' ELSE 'reindex' END, object,
-      jsonb_build_array(jsonb_build_object('kind', kind, 'object', object))::text, NULL, NULL
-    FROM icu
-    ORDER BY 1, 2, 3;
+    SELECT action, relation, objects, size_bytes, query FROM (
+      SELECT 'scan' AS action, c.relid::regclass::text AS relation,
+        jsonb_agg(DISTINCT jsonb_build_object('kind', c.kind, 'object', c.object))::text AS objects,
+        coalesce((SELECT sum(pg_table_size(relid))::bigint FROM pg_partition_tree(c.relid)), pg_table_size(c.relid)) AS size_bytes,
+        format('SELECT %L AS marker, count(*) FILTER (WHERE %s) AS nonascii, count(*) AS total FROM %s', 'ctype_scan_counts',
+          string_agg(DISTINCT format('%I::text ~ ''[^\\x01-\\x7f]''', att.attname), ' OR '), c.relid::regclass) AS query,
+        NULL::int AS depth
+      FROM cols c JOIN pg_attribute att ON att.attrelid = c.relid AND att.attnum = c.attnum
+      GROUP BY c.relid
+      UNION ALL
+      SELECT 'unresolved', object, jsonb_build_array(jsonb_build_object('kind', kind, 'object', object))::text, NULL, NULL, NULL
+      FROM audit a
+      WHERE kind <> 'materialized_view' AND NOT EXISTS (SELECT 1 FROM cols c WHERE c.kind = a.kind AND c.object = a.object)
+      UNION ALL
+      SELECT 'reindex', object, jsonb_build_array(jsonb_build_object('kind', kind, 'object', object))::text, NULL, NULL, NULL
+      FROM icu WHERE kind <> 'materialized_view'
+      UNION ALL
+      SELECT 'refresh', object, jsonb_build_array(jsonb_build_object('kind', 'materialized_view', 'object', object))::text, NULL, NULL, depth
+      FROM refresh
+    ) t
+    ORDER BY action, depth, relation, objects;
   SQL
 
   # The journal line with a scan's counts, after the journal's own prefix.

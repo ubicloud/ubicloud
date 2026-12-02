@@ -355,25 +355,30 @@ RSpec.describe Prog::Postgres::ScanResourceCtype do
       DB.fetch(described_class::TARGETS_SQL).all.select { it[:relation].include?("scan_") }
     end
 
-    it "resolves each kind of object to the columns it reads" do
+    it "resolves each kind of object to the columns it reads, and refreshes the materialized views that read others after them" do
       DB.run(<<~SQL)
         CREATE TABLE scan_t (id int PRIMARY KEY, name text COLLATE scan_c_utf8, body text COLLATE scan_c_utf8, code citext COLLATE scan_c_utf8 UNIQUE,
           unread text COLLATE scan_c_utf8, low text COLLATE scan_c_utf8 GENERATED ALWAYS AS (lower(name)) STORED, CHECK (upper(body) <> 'X'));
         CREATE INDEX scan_pred ON scan_t (id) WHERE name ILIKE 'a%';
         CREATE TABLE scan_part (region text COLLATE scan_c_utf8, other text COLLATE scan_c_utf8) PARTITION BY LIST (lower(region));
         CREATE MATERIALIZED VIEW scan_mv AS SELECT lower(name) AS l FROM scan_t;
+        CREATE MATERIALIZED VIEW scan_a_mv AS SELECT upper(l) AS u FROM scan_mv;
+        CREATE VIEW scan_v AS SELECT l FROM scan_mv;
+        CREATE MATERIALIZED VIEW scan_b_mv AS SELECT l FROM scan_v;
       SQL
       expect(targets.map { it.values_at(:action, :relation, :objects) }).to eq([
         ["refresh", "scan_mv", %([{"kind": "materialized_view", "object": "scan_mv"}])],
+        ["refresh", "scan_a_mv", %([{"kind": "materialized_view", "object": "scan_a_mv"}])],
+        ["refresh", "scan_b_mv", %([{"kind": "materialized_view", "object": "scan_b_mv"}])],
         ["scan", "scan_part", %([{"kind": "partition_key", "object": "scan_part"}])],
         ["scan", "scan_t", %([{"kind": "check_constraint", "object": "scan_t.scan_t_body_check"}, {"kind": "citext", "object": "scan_t_code_key"}, ) +
           %({"kind": "expression", "object": "scan_pred"}, {"kind": "stored_column", "object": "scan_t.low"}])],
       ])
-      expect(targets.to_h { it.values_at(:relation, :query) }.except("scan_mv")).to eq(
+      expect(targets.to_h { it.values_at(:relation, :query) }.except("scan_mv", "scan_a_mv", "scan_b_mv")).to eq(
         "scan_part" => counts_query("region::text ~ '[^\\x01-\\x7f]'", "scan_part"),
         "scan_t" => counts_query("body::text ~ '[^\\x01-\\x7f]' OR code::text ~ '[^\\x01-\\x7f]' OR id::text ~ '[^\\x01-\\x7f]' OR low::text ~ '[^\\x01-\\x7f]' OR name::text ~ '[^\\x01-\\x7f]'", "scan_t"),
       )
-      expect(targets.to_h { it.values_at(:relation, :size_bytes) }).to eq("scan_mv" => nil, "scan_part" => 0, "scan_t" => DB.get(Sequel.function(:pg_table_size, Sequel.cast("scan_t", :regclass))))
+      expect(targets.to_h { it.values_at(:relation, :size_bytes) }).to eq("scan_mv" => nil, "scan_a_mv" => nil, "scan_b_mv" => nil, "scan_part" => 0, "scan_t" => DB.get(Sequel.function(:pg_table_size, Sequel.cast("scan_t", :regclass))))
     end
 
     it "scans every text-like column of a table with a plain tsvector column" do
