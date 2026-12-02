@@ -3641,51 +3641,55 @@ RSpec.describe CloverAdmin do
     expect(page.title).to eq "Ubicloud Admin - GithubInstallation #{us_only.ubid}"
   end
 
-  it "shows weekly and daily GitHub runner revenue on metal and spilled to AWS and GCP, and only the total before the first recorded day" do
+  it "shows daily and weekly GitHub runner revenue through today on metal and spilled to AWS and GCP, with weeks starting on the first recorded day and only the total before it" do
     rows = -> { page.all(".github-runner-revenue-table tbody tr").map { it.all("td").map(&:text) } }
 
     today = Date.new(2026, 11, 26)
-    week_label = ->(week) { (today - 7 * week - 7).to_s }
-    day_label = ->(day) { (today - day - 1).to_s }
-    empty_day = ->(day) { [day_label.call(day), "$0.00", "$0.00", "$0.00", "$0.00", "$0.00", "-"] }
-    total_only = ->(label, total = "$0.00") { [label, "-", "-", "-", "-", total, "-"] }
+    this_week = Date.new(2026, 11, 24)
+    week_label = ->(week) { (this_week - 7 * week).to_s }
+    day_label = ->(day) { (today - day).to_s }
+    empty_day = ->(day) { [day_label.call(day), "$0", "$0", "$0", "$0", "$0", "-"] }
+    total_only = ->(label, total = "$0") { [label, "-", "-", "-", "-", total, "-"] }
 
     expect(Date).to receive(:today).at_least(:once) { today }
     click_link "GitHub Runner Revenue"
     expect(page.title).to eq "Ubicloud Admin - GitHub Runner Revenue"
-    expect(rows.call).to eq(Array.new(8) { total_only.call(week_label.call(it)) })
+    expect(page).to have_content "Weeks start on Tuesday."
+    expect(rows.call).to eq [empty_day.call(0), empty_day.call(1), empty_day.call(2), *(3..7).map { total_only.call(day_label.call(it)) }]
 
-    select "Day", from: "Period"
+    select "Week", from: "Period"
     click_button "Show Revenue"
-    expect(rows.call).to eq [empty_day.call(0), empty_day.call(1), *(2..7).map { total_only.call(day_label.call(it)) }]
+    expect(rows.call).to eq [[week_label.call(0), "$0", "$0", "$0", "$0", "$0", "-"], *(1..7).map { total_only.call(week_label.call(it)) }]
 
     today = Date.new(2026, 12, 26)
+    this_week = Date.new(2026, 12, 22)
     project = Project.create(name: "customer")
     resource_id = GithubInstallation.generate_uuid
     runner_rate_id = ->(family) { BillingRate.from_resource_properties("GitHubRunnerMinutes", family, "global")["id"] }
     create_record = lambda do |billing_rate_id, days_ago, amount, resource_tags = {}|
       BillingRecord.create(project_id: project.id, resource_id:, resource_name: "Daily Usage", billing_rate_id:, span: Sequel.pg_range((today - days_ago).to_time...(today - days_ago + 1).to_time), amount:, resource_tags:)
     end
-    create_record.call(runner_rate_id.call("standard-2"), 0, 1000, {"aws_standard_minutes" => 300, "gcp_standard_minutes" => 100})
-    create_record.call(runner_rate_id.call("standard-2"), 1, 2000, {"aws_standard_minutes" => 400, "aws_premium_minutes" => 200})
+    create_record.call(runner_rate_id.call("standard-2"), 0, 1000000, {"aws_standard_minutes" => 300000, "gcp_standard_minutes" => 100000})
+    create_record.call(runner_rate_id.call("standard-2"), 1, 2000000, {"aws_standard_minutes" => 400000, "aws_premium_minutes" => 200000})
     create_record.call(BillingRate.from_resource_properties("VmVCpu", "standard", "hetzner-fsn1")["id"], 1, 2)
-    create_record.call(runner_rate_id.call("premium-2"), 3, 500, {"aws_premium_minutes" => 60, "gcp_premium_minutes" => 40})
-    create_record.call(runner_rate_id.call("standard-4"), 8, 600)
-    create_record.call(runner_rate_id.call("standard-2"), 22, 800)
-    create_record.call(runner_rate_id.call("standard-2"), 33, 400)
+    create_record.call(runner_rate_id.call("premium-2"), 3, 500000, {"aws_premium_minutes" => 60000, "gcp_premium_minutes" => 40000})
+    create_record.call(runner_rate_id.call("standard-4"), 8, 600240)
+    create_record.call(runner_rate_id.call("standard-2"), 22, 800000)
+    create_record.call(runner_rate_id.call("standard-2"), 33, 400000)
 
     recent_weeks = [
-      [week_label.call(0), "$1.75", "$0.50", "$0.80", "$0.45", "$3.50", "27.1%"],
-      [week_label.call(1), "$1.50", "$0.00", "$0.00", "$0.00", "$1.50", "0.0%"],
+      [week_label.call(0), "$2,500", "$1,000", "$800", "$450", "$4,750", "30.5%"],
+      [week_label.call(1), "$1,501", "$0", "$0", "$0", "$1,501", "0.0%"],
     ]
-    visit "/github-runner-revenue"
+    visit "/github-runner-revenue?period=week"
     expect(page.all(".github-runner-revenue-table thead th").map(&:text)).to eq ["Week", "Metal Standard", "Spilled Standard", "Metal Premium", "Spilled Premium", "Total", "Spilled Share"]
     expect(rows.call).to eq [
       *recent_weeks,
-      [week_label.call(2), "$0.00", "$0.00", "$0.00", "$0.00", "$0.00", "-"],
-      [week_label.call(3), "$1.00", "$0.00", "$0.00", "$0.00", "$1.00", "0.0%"],
-      total_only.call(week_label.call(4), "$0.50"),
-      *(5..7).map { total_only.call(week_label.call(it)) },
+      [week_label.call(2), "$0", "$0", "$0", "$0", "$0", "-"],
+      [week_label.call(3), "$1,000", "$0", "$0", "$0", "$1,000", "0.0%"],
+      [week_label.call(4), "$0", "$0", "$0", "$0", "$0", "-"],
+      total_only.call(week_label.call(5), "$500"),
+      *(6..7).map { total_only.call(week_label.call(it)) },
     ]
 
     fill_in "Count", with: "2"
@@ -3694,24 +3698,25 @@ RSpec.describe CloverAdmin do
 
     fill_in "Count", with: "1000000000"
     click_button "Show Revenue"
-    expect(page).to have_field("Count", with: "207")
-    expect(rows.call.last).to eq total_only.call(week_label.call(206))
+    expect(page).to have_field("Count", with: "208")
+    expect(rows.call.last).to eq total_only.call(week_label.call(207))
 
     select "Day", from: "Period"
     fill_in "Count", with: "60"
     click_button "Show Revenue"
     expect(page.all(".github-runner-revenue-table thead th").map(&:text)).to eq ["Day", "Metal Standard", "Spilled Standard", "Metal Premium", "Spilled Premium", "Total", "Spilled Share"]
     expect(rows.call).to eq [
-      [day_label.call(0), "$1.75", "$0.50", "$0.00", "$0.25", "$2.50", "30.0%"],
-      empty_day.call(1),
-      [day_label.call(2), "$0.00", "$0.00", "$0.80", "$0.20", "$1.00", "20.0%"],
-      *(3..6).map { empty_day.call(it) },
-      [day_label.call(7), "$1.50", "$0.00", "$0.00", "$0.00", "$1.50", "0.0%"],
-      *(8..20).map { empty_day.call(it) },
-      [day_label.call(21), "$1.00", "$0.00", "$0.00", "$0.00", "$1.00", "0.0%"],
-      *(22..31).map { empty_day.call(it) },
-      total_only.call(day_label.call(32), "$0.50"),
-      *(33..59).map { total_only.call(day_label.call(it)) },
+      [day_label.call(0), "$750", "$500", "$0", "$0", "$1,250", "40.0%"],
+      [day_label.call(1), "$1,750", "$500", "$0", "$250", "$2,500", "30.0%"],
+      empty_day.call(2),
+      [day_label.call(3), "$0", "$0", "$800", "$200", "$1,000", "20.0%"],
+      *(4..7).map { empty_day.call(it) },
+      [day_label.call(8), "$1,501", "$0", "$0", "$0", "$1,501", "0.0%"],
+      *(9..21).map { empty_day.call(it) },
+      [day_label.call(22), "$1,000", "$0", "$0", "$0", "$1,000", "0.0%"],
+      *(23..32).map { empty_day.call(it) },
+      total_only.call(day_label.call(33), "$500"),
+      *(34..59).map { total_only.call(day_label.call(it)) },
     ]
   end
 

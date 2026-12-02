@@ -1,5 +1,7 @@
 <% @page_title = "GitHub Runner Revenue" %>
 
+<p>Weeks start on <%= @first_day.strftime("%A") %>.</p>
+
 <p>Revenue at list price, each row starting on the date shown. Rows before <%= @first_day %> show only the total, since spilled runners were not recorded separately before then.</p>
 
 <% form(id: "github_runner_revenue_form", class: "form-vertical") do |f| %>
