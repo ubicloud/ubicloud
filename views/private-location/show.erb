@@ -37,7 +37,7 @@
         ["API Name", @location.display_name],
         ["AWS Region", @location.name],
         ["State", "state_label", {component: {state: @location.state, color: LOCATION_STATE_LABEL_COLOR[@location.state]}}],
-        (["Reason", @location.state_message] if @location.state_message)
+        ([@location.ready? ? "Key check warning" : "Reason", @location.state_message] if @location.state_message)
       ]
     ) %>
   <% end %>
