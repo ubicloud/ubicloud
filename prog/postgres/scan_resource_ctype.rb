@@ -18,10 +18,35 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
 
   DATABASES_SQL = "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template0' ORDER BY datname"
 
-  # The audit's case-mapping objects whose rules come from glibc. Reusing its
-  # query keeps the two from drifting.
+  # The audit's case-mapping objects, as listed by its query in the ctype CTE
+  # of TARGETS_SQL. Reusing its query keeps the two from drifting.
+  CTYPE_SQL = AUDIT::CTYPE_SQL.chomp.delete_suffix(";")
+
+  # Those whose rules come from glibc.
   AUDIT_OBJECTS_SQL = <<~SQL
-    SELECT kind, object FROM (#{AUDIT::CTYPE_SQL.chomp.delete_suffix(";")}) c WHERE source = 'glibc'
+    SELECT kind, object FROM ctype WHERE source = 'glibc'
+  SQL
+
+  # The objects on ICU rules, which a new ICU version can change whatever the
+  # data: the audit's case-mapping objects, its indexes (sort_order), and its
+  # other objects that depend on an ICU collation (icu_object). The partition
+  # keys, of partitions that are partitioned too, are taken from
+  # pg_partitioned_table, as Postgres records no dependency on the default
+  # collation. Only the indexes can be rebuilt by a job.
+  ICU_OBJECTS_SQL = <<~SQL
+    WITH icu_colls(oid, collname) AS (
+      SELECT oid, collname::text FROM pg_collation WHERE collprovider = 'i'
+      UNION ALL
+      SELECT 100, 'default' FROM pg_database WHERE datname = current_database() AND datlocprovider = 'i'
+    )
+    SELECT kind, object FROM ctype WHERE source = 'icu'
+    UNION
+    SELECT CASE d.kind WHEN 'index' THEN 'sort_order' ELSE 'icu_object' END, d.name FROM (#{AUDIT::DETAILS_SQL.chomp.delete_suffix(";")}) d
+    WHERE d.kind IN ('index', 'object') AND d.collname IN (SELECT collname FROM icu_colls)
+      AND d.name NOT IN (SELECT 'table ' || partrelid::regclass::text FROM pg_partitioned_table)
+    UNION
+    SELECT 'partition_key', partrelid::regclass::text FROM pg_partitioned_table
+    WHERE partcollation::oid[] && ARRAY(SELECT oid FROM icu_colls)
   SQL
 
   # The parts below list the columns each object reads, as (kind, object,
@@ -100,7 +125,9 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
   # journal. A materialized view gets "refresh", and an object with no columns
   # found gets "unresolved", so it is not passed as safe.
   TARGETS_SQL = <<~SQL.freeze
-    WITH audit AS (#{AUDIT_OBJECTS_SQL.chomp}),
+    WITH ctype AS (#{CTYPE_SQL}),
+    audit AS (#{AUDIT_OBJECTS_SQL.chomp}),
+    icu AS (#{ICU_OBJECTS_SQL.chomp}),
     cols(kind, object, relid, attnum) AS (
       #{[INDEX_COLUMNS, GENERATED_COLUMNS, TSVECTOR_COLUMNS, CHECK_COLUMNS, PARTITION_KEY_COLUMNS].join("UNION\n").chomp}
     )
@@ -116,7 +143,11 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
       jsonb_build_array(jsonb_build_object('kind', kind, 'object', object))::text, NULL, NULL
     FROM audit a
     WHERE kind = 'materialized_view' OR NOT EXISTS (SELECT 1 FROM cols c WHERE c.kind = a.kind AND c.object = a.object)
-    ORDER BY 1, 2;
+    UNION ALL
+    SELECT CASE WHEN kind = 'materialized_view' THEN 'refresh' ELSE 'reindex' END, object,
+      jsonb_build_array(jsonb_build_object('kind', kind, 'object', object))::text, NULL, NULL
+    FROM icu
+    ORDER BY 1, 2, 3;
   SQL
 
   # The journal line with a scan's counts, after the journal's own prefix.
@@ -128,9 +159,25 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
   LOG_READ_LIMIT = 12
 
   # The audit kinds that are indexes, which a REINDEX rebuilds.
-  INDEX_KINDS = %w[expression citext pg_trgm].freeze
+  INDEX_KINDS = %w[expression citext pg_trgm sort_order].freeze
 
-  EMPTY_RESULT = {"safe" => 0, "rebuild" => [], "large" => [], "failed" => [], "refresh" => [], "unresolved" => []}.freeze
+  REFRESH_VERSIONS_SQL = <<~SQL
+    DO $do$
+    DECLARE
+      c regcollation;
+    BEGIN
+      FOR c IN SELECT oid FROM pg_collation WHERE collversion <> pg_collation_actual_version(oid)
+        AND collencoding IN (-1, (SELECT encoding FROM pg_database WHERE datname = current_database())) LOOP
+        EXECUTE format('ALTER COLLATION %s REFRESH VERSION', c);
+      END LOOP;
+      IF (SELECT datcollversion <> pg_database_collation_actual_version(oid) FROM pg_database WHERE datname = current_database()) THEN
+        EXECUTE format('ALTER DATABASE %I REFRESH COLLATION VERSION', current_database());
+      END IF;
+    END
+    $do$
+  SQL
+
+  EMPTY_RESULT = {"safe" => 0, "rebuild" => [], "reindex" => [], "large" => [], "failed" => [], "refresh" => [], "unresolved" => []}.freeze
 
   frame_reader :max_table_gib
   frame_accessor :databases, :targets, :step, :results, :log_reads
@@ -210,24 +257,24 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
   end
 
   label def report
-    rebuild, large, failed, refresh, unresolved = %w[rebuild large failed refresh unresolved].map do |key|
+    self.results = results.transform_values { EMPTY_RESULT.merge(it) }
+    rebuild, reindex, large, failed, refresh, unresolved = %w[rebuild reindex large failed refresh unresolved].map do |key|
       results.select { |_, result| result[key].any? }.keys
     end
-    msg = if failed.any? || unresolved.any?
+    jobs, by_hand = reindex_work
+    msg = if failed.any? || unresolved.any? || by_hand.any?
       "review"
     elsif large.any?
       "fork_scan"
-    elsif rebuild.any?
+    elsif rebuild.any? || reindex.any?
       "rebuild"
     else
       "clean"
     end
 
-    result = {"msg" => msg, "rebuild_databases" => rebuild, "large_databases" => large, "failed_databases" => failed,
-              "refresh_databases" => refresh, "unresolved_databases" => unresolved, "databases" => results}
-    jobs, by_hand = reindex_work
-    result["reindex_jobs"] = jobs unless jobs.empty?
-    result["reindex_script"] = reindex_script(jobs, by_hand) unless jobs.empty? && by_hand.empty?
+    result = {"msg" => msg, "rebuild_databases" => rebuild, "reindex_databases" => reindex, "large_databases" => large, "failed_databases" => failed,
+              "refresh_databases" => refresh, "unresolved_databases" => unresolved, "databases" => results, "by_hand" => by_hand}
+    result.update("reindex_jobs" => jobs, "reindex_script" => reindex_script(jobs)) if %w[clean rebuild].include?(msg)
     Clog.emit("postgres ctype scan", {postgres_ctype_scan: result.merge("resource" => postgres_resource.ubid)})
     pop result
   end
@@ -238,20 +285,21 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
     jobs = {}
     by_hand = []
     results.each do |database, result|
-      kinds = result["rebuild"].flat_map { it["objects"] }.map { it.split(": ", 2) }
+      kinds = (result["rebuild"].flat_map { it["objects"] } + result["reindex"]).map { it.split(": ", 2) }
       indexes, others = kinds.partition { |kind, _| INDEX_KINDS.include?(kind) }
-      jobs[database] = indexes.map { |_, name| "REINDEX INDEX #{name}" }.uniq unless indexes.empty?
+      jobs[database] = indexes.map { |_, name| "REINDEX INDEX #{name}" }.uniq +
+        result["refresh"].map { "REFRESH MATERIALIZED VIEW #{it.split(": ", 2).last}" } + [REFRESH_VERSIONS_SQL]
       by_hand.concat(others.map { |kind, name| "#{database}: #{kind}: #{name}" })
     end
     [jobs, by_hand]
   end
 
   # A console script that runs the jobs by hand, one daemonizer unit per
-  # database, with the other objects as comments. Names come from the
-  # customer, so each goes in through inspect, and the units are numbered, as
-  # a database name need not be a valid unit name.
-  def reindex_script(jobs, by_hand)
-    script = <<~RUBY
+  # database. Names come from the customer, so each goes in through inspect,
+  # and the units are numbered, as a database name need not be a valid unit
+  # name.
+  def reindex_script(jobs)
+    <<~RUBY
       pg = udec(#{postgres_resource.ubid.inspect})
       sshable = pg.representative_server.vm.sshable
       jobs = {
@@ -262,7 +310,6 @@ class Prog::Postgres::ScanResourceCtype < Prog::Base
           "-d", PostgresServer.conninfo(db), "-v", "ON_ERROR_STOP=1", *sqls.flat_map { ["-c", it] })
       end
     RUBY
-    by_hand.empty? ? script : script + "# By hand, not indexes:\n" + by_hand.map { "#   #{it.inspect}\n" }.join
   end
 
   # A caught-up standby is read when there is one, so the full-table scans
