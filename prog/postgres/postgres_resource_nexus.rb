@@ -312,6 +312,10 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     when_initial_provisioning_set? do
       hop_initialize_certificates
     end
+
+    # Without a DNS zone, the server certificate names the IP addresses
+    # of the representative server.
+    incr_refresh_certificates unless postgres_resource.dns_zone
     hop_wait
   end
 
@@ -533,10 +537,12 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
 
   def create_certificate
     root_cert, root_cert_key = postgres_resource.signing_key
+    # Without a DNS zone, the hostnames are IP addresses.
+    san_type = postgres_resource.dns_zone ? "DNS" : "IP"
 
     Util.create_certificate(
       subject: "/C=US/O=Ubicloud/CN=#{postgres_resource.identity}",
-      extensions: ["subjectAltName=DNS:#{postgres_resource.identity},DNS:#{postgres_resource.cert_hostname},DNS:#{postgres_resource.cert_private_hostname}", "keyUsage=digitalSignature,keyEncipherment", "subjectKeyIdentifier=hash", "extendedKeyUsage=serverAuth"],
+      extensions: ["subjectAltName=DNS:#{postgres_resource.identity},#{san_type}:#{postgres_resource.cert_hostname},#{san_type}:#{postgres_resource.cert_private_hostname}", "keyUsage=digitalSignature,keyEncipherment", "subjectKeyIdentifier=hash", "extendedKeyUsage=serverAuth"],
       duration: 60 * 60 * 24 * 30 * 6, # ~6 months
       issuer_cert: root_cert,
       issuer_key: root_cert_key,
