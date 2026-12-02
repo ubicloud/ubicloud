@@ -2926,6 +2926,18 @@ RSpec.describe CloverAdmin do
       expect(page).to have_flash_error("Strand not found, it was probably already deleted")
     end
 
+    it "shows patch rollout strands and allows pausing them" do
+      vm_host = create_vm_host(os_version: "ubuntu-24.04")
+      version = Prog::Vm::HostNexus::CUSTOM_KERNELS.keys.first.last
+      st = Prog::RolloutPatch.assemble(vm_host_ids: [vm_host.id], concurrency: 2, custom_kernel_version: version, started_by: "admin")
+      page.refresh
+      expect(page.all(".rollouts-table td").map(&:text)).to eq ["RolloutPatch", "wait", "0", st.ubid, "admin", "{\"remaining\" => 1, \"in_progress\" => 0, \"completed\" => 0, \"failed\" => 0, \"custom_kernel_version\" => \"#{version}\"}", "", "", ""]
+
+      click_button "Pause"
+      expect(page).to have_flash_notice("Strand #{st.ubid} paused")
+      expect(st.semaphores.map(&:name)).to eq ["pause"]
+    end
+
     it "allows destroying strands" do
       click_button "Start Rhizome Rollout"
 

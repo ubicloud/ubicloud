@@ -1245,11 +1245,12 @@ class CloverAdmin < Roda
     ["VmHost", :vms] => "vm_host",
   }.freeze
 
-  ROLLOUT_PROGS = %w[
+  ROLLOUT_START_PROGS = %w[
     RolloutBootImage
     RolloutRhizome
     RolloutSemaphore
   ].freeze
+  ROLLOUT_PROGS = [*ROLLOUT_START_PROGS, "RolloutPatch"].freeze
 
   LOCAL_E2E_PROGS = Prog::Test::LocalE2eLoop::ALLOWED_PROGS
   LOCAL_E2E_PROVIDERS = %w[
@@ -1912,7 +1913,7 @@ class CloverAdmin < Roda
         view("rollouts")
       end
 
-      r.post "start", ROLLOUT_PROGS do |prog|
+      r.post "start", ROLLOUT_START_PROGS do |prog|
         started_by = rodauth.account_from_session[:login]
         st = if prog == "RolloutSemaphore"
           class_semaphore, increment = typecast_params.nonempty_str!(%w[class_semaphore increment].freeze)
