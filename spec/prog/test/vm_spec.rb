@@ -54,8 +54,68 @@ RSpec.describe Prog::Test::Vm do
   end
 
   describe "#start" do
-    it "hops to verify_dd" do
-      expect { vm_test.start }.to hop("verify_dd")
+    it "hops to verify_systemd_units" do
+      expect { vm_test.start }.to hop("verify_systemd_units")
+    end
+  end
+
+  describe "#verify_systemd_units" do
+    let(:host_sshable) { vm_test.vm.vm_host.sshable }
+    let(:vm_service) { "#{vm.inhost_name}.service" }
+    let(:dnsmasq_service) { "#{vm.inhost_name}-dnsmasq.service" }
+    let(:show_command) { "systemctl show -p LoadState -p ActiveState -p NeedDaemonReload -p ControlGroup -p MainPID" }
+
+    def unit_properties(cgroup, main_pid: 0, need_daemon_reload: "no")
+      "MainPID=#{main_pid}\nLoadState=loaded\nActiveState=active\nNeedDaemonReload=#{need_daemon_reload}\nControlGroup=#{cgroup}\n"
+    end
+
+    context "when the VM has a slice" do
+      let(:slice) { "standard_#{vm.inhost_name}.slice" }
+
+      before { vm.update(vm_host_slice_id: create_vm_host_slice(name: "standard_#{vm.inhost_name}", vm_host_id: vm_host.id).id) }
+
+      it "hops to verify_dd if the units are loaded, active and in the slice" do
+        expect(host_sshable).to receive(:_cmd).with("#{show_command} #{vm_service} #{dnsmasq_service} #{slice}").and_return(
+          [unit_properties("/#{slice}/#{vm_service}", main_pid: 1234), unit_properties("/#{slice}/#{dnsmasq_service}", main_pid: 1235), unit_properties("/#{slice}")].join("\n"),
+        )
+        expect(host_sshable).to receive(:_cmd).with("cat /proc/1234/cgroup").and_return("0::/#{slice}/#{vm_service}\n")
+        expect { vm_test.verify_systemd_units }.to hop("verify_dd")
+      end
+
+      it "fails if the slice needs a daemon-reload" do
+        expect(host_sshable).to receive(:_cmd).with("#{show_command} #{vm_service} #{dnsmasq_service} #{slice}").and_return(
+          [unit_properties("/#{slice}/#{vm_service}", main_pid: 1234), unit_properties("/#{slice}/#{dnsmasq_service}", main_pid: 1235), unit_properties("/#{slice}", need_daemon_reload: "yes")].join("\n"),
+        )
+        expect { vm_test.verify_systemd_units }.to hop("failed")
+        expected = {"LoadState" => "loaded", "ActiveState" => "active", "NeedDaemonReload" => "no", "ControlGroup" => "/#{slice}"}
+        expect(strand.reload.exitval).to eq({"msg" => "systemd unit #{slice} of VM #{vm.ubid} has #{expected.merge("NeedDaemonReload" => "yes")}, expected #{expected}"})
+      end
+
+      it "fails if the main process is not in the slice" do
+        expect(host_sshable).to receive(:_cmd).with("#{show_command} #{vm_service} #{dnsmasq_service} #{slice}").and_return(
+          [unit_properties("/#{slice}/#{vm_service}", main_pid: 1234), unit_properties("/#{slice}/#{dnsmasq_service}", main_pid: 1235), unit_properties("/#{slice}")].join("\n"),
+        )
+        expect(host_sshable).to receive(:_cmd).with("cat /proc/1234/cgroup").and_return("0::/system.slice/#{vm_service}\n")
+        expect { vm_test.verify_systemd_units }.to hop("failed")
+        expect(strand.reload.exitval).to eq({"msg" => "Main process of VM #{vm.ubid} is in cgroup 0::/system.slice/#{vm_service}, expected /#{slice}/#{vm_service}"})
+      end
+    end
+
+    context "when the VM has no slice" do
+      it "hops to verify_dd if the units are loaded, active and in system.slice" do
+        expect(host_sshable).to receive(:_cmd).with("#{show_command} #{vm_service} #{dnsmasq_service}").and_return(
+          [unit_properties("/system.slice/#{vm_service}", main_pid: 1234), unit_properties("/system.slice/#{dnsmasq_service}", main_pid: 1235)].join("\n"),
+        )
+        expect(host_sshable).to receive(:_cmd).with("cat /proc/1234/cgroup").and_return("0::/system.slice/#{vm_service}\n")
+        expect { vm_test.verify_systemd_units }.to hop("verify_dd")
+      end
+
+      it "fails if systemctl show does not return the properties of each unit" do
+        output = unit_properties("/system.slice/#{vm_service}", main_pid: 1234)
+        expect(host_sshable).to receive(:_cmd).with("#{show_command} #{vm_service} #{dnsmasq_service}").and_return(output)
+        expect { vm_test.verify_systemd_units }.to hop("failed")
+        expect(strand.reload.exitval).to eq({"msg" => "Unexpected systemctl show output for VM #{vm.ubid}: #{output}"})
+      end
     end
   end
 

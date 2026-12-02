@@ -114,7 +114,9 @@ class Prog::Test::GithubRunner < Prog::Test::Base
     # This simplifies the process of verifying at the end of the test that VMs
     # were correctly picked from the pool.
     pool.update(size: 0)
-    hop_trigger_test_run
+
+    pool.vms.each { verify_vm_systemd_units(it) }
+    hop_push :trigger_test_run, Prog::Test::VmHostSlices, new_frame: {"slice_ids" => pool.vms.filter_map(&:vm_host_slice_id)}
   end
 
   label def trigger_test_run
