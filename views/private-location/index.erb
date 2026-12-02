@@ -10,12 +10,13 @@
 <div class="grid gap-6">
   <%== part(
       "components/table_card",
-      headers: ["Name", "AWS Region"],
+      headers: ["Name", "AWS Region", "State"],
       rows: @locations.map do |l|
         [
           [
             [l.ui_name, {link: path(l)}],
-            [l.name]
+            [l.name],
+            ["state_label", {component: {state: l.state, color: LOCATION_STATE_LABEL_COLOR[l.state]}}]
           ],
           { id: "region-#{l.id}" }
         ]

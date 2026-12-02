@@ -197,6 +197,10 @@ module Validation
     end
   end
 
+  def self.validate_aws_access_key(access_key)
+    fail ValidationFailed.new({access_key: "AWS access key ID must be 16 to 128 letters, digits or underscores"}) unless access_key.match?(/\A\w{16,128}\z/)
+  end
+
   def self.validate_date(date, param = "date")
     Time.parse(date.to_s, zone: "UTC")
   rescue ArgumentError

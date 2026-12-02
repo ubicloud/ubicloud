@@ -211,6 +211,36 @@ RSpec.describe Clover, "postgres" do
         expect(pg.target_storage_size_gib).to eq(118)
       end
 
+      it "hides a private location that is still checking its AWS keys from the create form" do
+        private_location = create_private_location(project:)
+        visit "#{project.path}/postgres/create"
+        expect(page).to have_css("input[name=location][value='#{private_location.ubid}']")
+
+        private_location.update(state: "checking")
+        visit "#{project.path}/postgres/create"
+        expect(page).to have_no_css("input[name=location][value='#{private_location.ubid}']")
+      end
+
+      it "rejects a forged create in a private location that is not ready" do
+        private_location = create_private_location(project:)
+        private_location.update(state: "checking")
+        visit "#{project.path}/postgres/create"
+        _csrf = within("form#creation-form") { find_field(name: "_csrf", type: "hidden", visible: :hidden).value }
+
+        page.driver.post "#{project.path}/postgres", {
+          name: "forged-pg",
+          location: private_location.ubid,
+          size: "standard-2",
+          storage_size: 64,
+          ha_type: PostgresResource::HaType::NONE,
+          _csrf:,
+        }
+
+        expect(page.status_code).to eq(400)
+        expect(Capybara.string(page.body).find_by_id("flash-error").text).to eq("Location \"aws-us-west-2\" is not ready. Ubicloud is still checking its AWS keys.")
+        expect(PostgresResource.count).to eq(0)
+      end
+
       it "pre-selects the default version rather than the newest one offered" do
         visit "#{project.path}/postgres/create"
 

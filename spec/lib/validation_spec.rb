@@ -810,6 +810,19 @@ RSpec.describe Validation do
     end
   end
 
+  describe "#validate_aws_access_key" do
+    it "accepts keys with the expected format" do
+      expect(described_class.validate_aws_access_key("AKIATESTTESTTESTTEST")).to be_nil
+      expect(described_class.validate_aws_access_key("a" * 128)).to be_nil
+    end
+
+    it "rejects keys with the wrong format" do
+      ["short", "AKIATEST\nTESTTESTTEST"].each do |access_key|
+        expect { described_class.validate_aws_access_key(access_key) }.to raise_error(described_class::ValidationFailed) { expect(it.details).to eq({access_key: "AWS access key ID must be 16 to 128 letters, digits or underscores"}) }
+      end
+    end
+  end
+
   describe "#validate_victoria_metrics_username" do
     it "valid usernames" do
       [
