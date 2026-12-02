@@ -46,6 +46,11 @@ RSpec.describe Prog::RolloutSemaphore do
       expect(frame["started_by"]).to eq "admin"
     end
 
+    it "puts objects whose strand is unavailable last" do
+      Strand[page_ids[0]].update(label: "unavailable")
+      expect(st.stack.first["remaining"]).to eq(page_ids[1..] + [page_ids[0]])
+    end
+
     it "raises when ids reference more than one class" do
       ids = [KubernetesCluster.generate_ubid.to_uuid, VmHost.generate_ubid.to_uuid]
       expect { described_class.assemble(semaphore: "resolve", ids:) }.to raise_error(RuntimeError, "There cannot be more than one class type in a rollout")
