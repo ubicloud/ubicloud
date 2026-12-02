@@ -546,10 +546,9 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     prem_util = family_utilization.fetch("premium", 100)
 
     is_high_util = if x64? && label_data["family"] == "standard" && installation.premium_runner_enabled?
-      prem_util > 90 && std_util > 80
+      prem_util > 90 && std_util > 90
     else
-      family = label_data["family"]
-      family_utilization.fetch(family, 0) > ((family == "premium") ? 90 : 80)
+      family_utilization.fetch(label_data["family"], 0) > 90
     end
 
     if is_high_util
