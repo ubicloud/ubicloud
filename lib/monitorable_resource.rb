@@ -60,6 +60,18 @@ class MonitorableResource
     clear_open_session_failure
   end
 
+  def close_resource_session
+    return if @session.nil?
+
+    @session[:ssh_session]&.shutdown!
+    begin
+      @session[:ssh_session]&.close
+    rescue
+      nil
+    end
+    @session = nil
+  end
+
   def check_pulse
     return unless @session
 

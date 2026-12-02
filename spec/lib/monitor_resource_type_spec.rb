@@ -354,12 +354,17 @@ RSpec.describe MonitorResourceType do
       @mrt.submit_queue = submit_queue
     end
 
-    it "does not submit jobs in run queue if resource is no longer monitored" do
+    it "does not submit jobs in run queue if resource is no longer monitored, and closes their sessions" do
       @mrt.submit_queue.close
       mr.monitor_job_finished_at = Time.now
+      ssh_session = Net::SSH::Connection::Session.allocate
+      mr.instance_variable_set(:@session, {ssh_session:})
+      expect(ssh_session).to receive(:shutdown!)
+      expect(ssh_session).to receive(:close)
       @mrt.run_queue.push(mr)
       @mrt.enqueue(Time.now + 5)
       expect(@mrt.run_queue).to eq []
+      expect(mr.instance_variable_get(:@session)).to be_nil
     end
 
     it "returns nil if no jobs are in the run queue" do

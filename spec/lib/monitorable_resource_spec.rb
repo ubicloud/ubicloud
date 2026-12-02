@@ -186,6 +186,29 @@ RSpec.describe MonitorableResource do
     end
   end
 
+  describe "#close_resource_session" do
+    it "does nothing without a session" do
+      expect(r_without_event_loop.close_resource_session).to be_nil
+    end
+
+    it "closes the session, even if closing raises" do
+      ssh_session = Net::SSH::Connection::Session.allocate
+      r_without_event_loop.instance_variable_set(:@session, {ssh_session:})
+      expect(ssh_session).to receive(:shutdown!)
+      expect(ssh_session).to receive(:close).and_raise(IOError)
+
+      r_without_event_loop.close_resource_session
+      expect(r_without_event_loop.instance_variable_get(:@session)).to be_nil
+    end
+
+    it "forgets a session without an SSH connection" do
+      r_without_event_loop.instance_variable_set(:@session, {})
+
+      r_without_event_loop.close_resource_session
+      expect(r_without_event_loop.instance_variable_get(:@session)).to be_nil
+    end
+  end
+
   describe "#check_pulse" do
     it "does not create thread if session is nil or resource does not need event loop" do
       r_w_event_loop
