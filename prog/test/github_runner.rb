@@ -31,9 +31,12 @@ class Prog::Test::GithubRunner < Prog::Test::Base
       Prog::Vnet::SubnetNexus.assemble(service_project.id, name: PrivateSubnet::GCP_GITHUB_RUNNER_SUBNET_NAME, location_id: location.id, ipv4_range_size: 16, allow_only_ssh: true, id: Config.github_runner_gcp_private_subnet_id)
     end
 
-    if (url = Config.e2e_cache_proxy_download_url) && !url.empty?
-      customer_project.set_ff_cache_proxy_download_url({x64: url})
-    end
+    cache_proxy_urls = {}
+    x64_url = Config.e2e_cache_proxy_download_url
+    cache_proxy_urls[:x64] = x64_url if x64_url && !x64_url.empty?
+    arm64_url = Config.e2e_cache_proxy_arm64_download_url
+    cache_proxy_urls[:arm64] = arm64_url if arm64_url && !arm64_url.empty?
+    customer_project.set_ff_cache_proxy_download_url(cache_proxy_urls) unless cache_proxy_urls.empty?
 
     # Cover both the early and the old runner registration routes.
     customer_project.set_ff_early_jit_registration([true, false].sample)

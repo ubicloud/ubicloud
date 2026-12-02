@@ -27,11 +27,12 @@ RSpec.describe Prog::Test::GithubRunner do
       expect(Config).to receive(:e2e_aws_access_key).and_return("access_key")
       expect(Config).to receive(:e2e_aws_secret_key).and_return("secret_key")
       expect(Config).to receive(:e2e_cache_proxy_download_url).and_return("http://example.com/cache-proxy")
+      expect(Config).to receive(:e2e_cache_proxy_arm64_download_url).and_return("http://example.com/cache-proxy-arm64")
       described_class.assemble([], provider: "aws")
       expect(Location[location_id]).not_to be_nil
       expect(LocationCredentialAws[location_id].access_key).to eq("access_key")
       project = GithubInstallation.first.project
-      expect(project.get_ff_cache_proxy_download_url).to eq({"x64" => "http://example.com/cache-proxy"})
+      expect(project.get_ff_cache_proxy_download_url).to eq({"x64" => "http://example.com/cache-proxy", "arm64" => "http://example.com/cache-proxy-arm64"})
       expect(project.billing_info.stripe_id).to eq "0"
     end
 
@@ -45,6 +46,13 @@ RSpec.describe Prog::Test::GithubRunner do
       described_class.assemble([], provider: "aws")
       expect(LocationCredentialAws[location_id].assume_role).to eq("arn:aws:iam::123:role/e2e")
       expect(LocationCredentialAws[location_id].access_key).to be_nil
+    end
+
+    it "sets only the arm64 cache proxy url when only it is given" do
+      expect(Config).to receive(:e2e_cache_proxy_download_url).and_return("")
+      expect(Config).to receive(:e2e_cache_proxy_arm64_download_url).and_return("http://example.com/cache-proxy-arm64")
+      described_class.assemble([])
+      expect(GithubInstallation.first.project.get_ff_cache_proxy_download_url).to eq({"arm64" => "http://example.com/cache-proxy-arm64"})
     end
 
     it "assembles with gcp provider, sending every runner to GCP" do

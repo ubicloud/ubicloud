@@ -300,6 +300,7 @@ module Config
   optional :e2e_aws_assume_role, string
   optional :e2e_gcp_credentials_base64_json, string, clear: true
   optional :e2e_cache_proxy_download_url, string
+  optional :e2e_cache_proxy_arm64_download_url, string
   optional :e2e_machine_images_endpoint, string
   optional :e2e_machine_images_bucket, string
   optional :e2e_machine_images_access_key, string, clear: true
