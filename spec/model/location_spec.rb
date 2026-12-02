@@ -286,6 +286,47 @@ RSpec.describe Location do
     }.to raise_error("No AMI found for PostgreSQL 16 (x64, ubuntu-2204) in l2")
   end
 
+  describe "#send_byoc_keys_problem_email" do
+    let(:project) { Project.create(name: "byoc-project") }
+
+    let(:location) {
+      described_class.create(name: "us-west-2", display_name: "byoc-usw2", ui_name: "byoc-usw2", visible: true, provider: "aws", project_id: project.id, byoc: true, state_message: "The IAM user is missing these permissions: ec2:CreateVpc")
+    }
+
+    before do
+      expect(Config).to receive(:postgres_notification_email).and_return("ops@example.com")
+    end
+
+    it "emails the accounts allowed to edit locations" do
+      account = Account.create(email: "a@example.com")
+      account.add_project(project)
+      AccessControlEntry.create(project_id: project.id, subject_id: account.id, action_id: ActionType::NAME_MAP["Location:edit"])
+      Account.create(email: "b@example.com").add_project(project)
+
+      location.send_byoc_keys_problem_email
+
+      expect(Mail::TestMailer.deliveries.length).to eq 1
+      mail = Mail::TestMailer.deliveries.first
+      expect(mail.to).to eq ["a@example.com"]
+      expect(mail.bcc).to eq ["ops@example.com"]
+      expect(mail.subject).to eq "Action Required: AWS key problem in your Ubicloud region 'byoc-usw2'"
+      expect(mail.text_part.body.to_s).to include(
+        "The IAM user is missing these permissions: ec2:CreateVpc",
+        "us-west-2",
+        project.name,
+        "#{Config.base_url}#{project.path}/private-location/byoc-usw2",
+      )
+    end
+
+    it "sends nothing when no account may edit locations" do
+      Account.create(email: "b@example.com").add_project(project)
+
+      location.send_byoc_keys_problem_email
+
+      expect(Mail::TestMailer.deliveries).to be_empty
+    end
+  end
+
   it "#pg_gce_image returns image path using configured hosting project" do
     PgGceImage.dataset.destroy
     expect(Config).to receive(:postgres_gce_image_gcp_project_id).and_return("image-hosting-project")

@@ -28,6 +28,7 @@ workers = [
   {ubid: "stexp1repr0ject1nv1tat10na", prog: "ExpireProjectInvitations"},
   {ubid: "st10g0vmh0st0vt111zat10nzz", prog: "LogVmHostUtilizations"},
   {ubid: "stcheck4newh0stkeyszzzzzzz", prog: "CheckForNewHostKeys", label: "start"},
+  {ubid: "strecheckby0cawskeyszzzzzy", prog: "RecheckByocAwsKeys", label: "start"},
   {ubid: "stde1etedrecypart1t10nerzy", prog: "DeletedRecordPartitioner"},
   {ubid: "stde1etedrecyarch1verzzzzy", prog: "DeletedRecordArchiver"},
   {ubid: "stcheckresp1ratede1ayzzzzz", prog: "CheckRespirateDelay"},
