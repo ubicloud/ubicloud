@@ -397,7 +397,7 @@ class VmHost < Sequel::Model
   end
 
   def check_storage_kernel_logs(ssh_session, devices)
-    kernel_logs = ssh_session.exec!("journalctl -kS -1min --no-pager")
+    kernel_logs = ssh_session.exec!("sudo journalctl -kS -1min --no-pager")
     return false unless kernel_logs.exitstatus == 0
 
     error_count = kernel_logs.scan(/Buffer I\/O error on dev (\w+)/).tally
