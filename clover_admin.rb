@@ -2437,15 +2437,14 @@ class CloverAdmin < Roda
         )
         .all
 
-      inventory_hosts = hosts.select { it[:arch] == "x64" }
-      @by_location = inventory_hosts.group_by { [it[:location_id], it[:location], it[:family]] }.sort_by { |(location_id, _, family), _| [COGS_LOCATION_IDS.index(location_id), family] }.map do |(_, location, family), group|
-        cogs_row(group, {"Location" => location, "Family" => family})
+      runner_hosts, inventory_hosts = hosts.partition { it[:location_id] == Location::GITHUB_RUNNERS_ID }
+      @by_location = inventory_hosts.group_by { [it[:location_id], it[:location]] }.sort_by { |(location_id, _), _| COGS_LOCATION_IDS.index(location_id) }.map do |(_, location), group|
+        cogs_row(group, {"Location" => location})
       end
       @by_type = inventory_hosts.group_by { it[:server_type] }.sort_by(&:first).map do |type, group|
         cogs_row(group, {"Type" => type})
       end
 
-      runner_hosts = hosts.select { it[:location_id] == Location::GITHUB_RUNNERS_ID }
       @runners_by_type = runner_hosts.group_by { [it[:server_type], it[:arch], it[:family]] }.sort_by(&:first).map do |(type, arch, family), group|
         cogs_runner_row(group, {"Type" => type, "Arch" => arch, "Family" => family})
       end
