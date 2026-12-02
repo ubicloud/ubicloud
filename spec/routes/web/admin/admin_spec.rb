@@ -4484,10 +4484,11 @@ RSpec.describe CloverAdmin do
 
     it "shows inventory and runner tables with the default conversion rate" do
       create_cogs_host(total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 100, currency: "EUR")
-      hel1_host = create_cogs_host(location_id: Location::HETZNER_HEL1_ID, total_cpus: 96, total_hugepages_1g: 368, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
+      create_cogs_host(location_id: Location::HETZNER_HEL1_ID, total_cpus: 96, total_hugepages_1g: 368, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
       # Draining hosts still cost money, so they stay included.
       create_cogs_host(location_id: Location::LEASEWEB_WDC02_ID, allocation_state: "draining", total_cpus: 128, total_hugepages_1g: 500, server_model: "HPE RL300", monthly_price: 5000, currency: "USD")
       create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, family: "premium", total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102-U", monthly_price: 50, currency: "EUR")
+      create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, total_cpus: 96, total_hugepages_1g: 368, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
       create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, arch: "arm64", total_cpus: 80, total_hugepages_1g: 320, server_model: "RX220", monthly_price: 220, currency: "EUR")
       # A host with an empty inventory row and no learned cpus contributes
       # zero cost and zero sellable vCPUs.
@@ -4500,11 +4501,6 @@ RSpec.describe CloverAdmin do
       create_cogs_host(location_id: Location[name: "hetzner-ai"].id, total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 999, currency: "EUR")
       create_cogs_host(allocation_state: "unprepared", total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 999, currency: "EUR")
 
-      create_vm(vm_host_id: hel1_host.id, vcpus: 4)
-      create_vm(vm_host_id: hel1_host.id, family: "burstable", vcpus: 1)
-      runner_vm = create_vm(vm_host_id: hel1_host.id, vcpus: 8)
-      GithubRunner.create(label: "ubicloud", repository_name: "my-repo", vm_id: runner_vm.id, location_id: runner_vm.location_id)
-
       click_link "VM Host COGS"
       expect(page.title).to eq "Ubicloud Admin - VM Host COGS"
       expect(find_by_id("rate").value).to eq "1.14"
@@ -4514,30 +4510,29 @@ RSpec.describe CloverAdmin do
         "hetzner-hel1", "standard", "1", "$456.00", "92", "$9.91",
         "leaseweb-wdc02", "standard", "1", "$5,000.00", "125", "$80.00",
         "github-runners", "premium", "1", "$57.00", "13", "$8.77",
+        "github-runners", "standard", "1", "$456.00", "92", "$9.91",
       ]
       expect(page.all(".cogs-by-location-table td .cost").map(&:text)).to eq [
-        "$114.00", "$17.54", "$456.00", "$9.91", "$5,000.00", "$80.00", "$57.00", "$8.77",
+        "$114.00", "$17.54", "$456.00", "$9.91", "$5,000.00", "$80.00", "$57.00", "$8.77", "$456.00", "$9.91",
       ]
 
       expect(page.all(".cogs-by-type-table td").map(&:text)).to eq [
         "AX102", "2", "$171.00", "26", "$13.15",
-        "AX162", "1", "$456.00", "92", "$9.91",
+        "AX162", "2", "$912.00", "184", "$9.91",
         "HPE RL300", "1", "$5,000.00", "125", "$80.00",
         "unknown", "1", "$0.00", "0", "-",
       ]
 
       expect(page.all(".cogs-runners-by-type-table td").map(&:text)).to eq [
         "AX102", "x64", "premium", "1", "13", "$8.77", "$13.30",
-        "AX102", "x64", "standard", "1", "13", "$17.54", "$26.60",
-        "AX162", "x64", "standard", "1", "87", "$9.91", "$101.20",
+        "AX162", "x64", "standard", "1", "92", "$9.91", "$106.40",
         "RX220", "arm64", "standard", "1", "79", "$6.35", "$58.52",
-        "unknown", "x64", "standard", "1", "0", "-", "-",
       ]
 
       expect(page.all(".cogs-runners-by-family-table td").map(&:text)).to eq [
         "premium", "x64", "1", "13", "$8.77", "$13.30",
         "standard", "arm64", "1", "79", "$6.35", "$58.52",
-        "standard", "x64", "3", "100", "$10.86", "$127.30",
+        "standard", "x64", "1", "92", "$9.91", "$106.40",
       ]
     end
 
