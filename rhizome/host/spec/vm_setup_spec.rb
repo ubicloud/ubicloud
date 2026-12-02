@@ -328,6 +328,9 @@ RSpec.describe VmSetup do
       expect(vs).to receive(:unmount_hugepages)
       expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test")
       expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      home_parent = instance_double(File)
+      expect(File).to receive(:open).with("/vm").and_yield(home_parent)
+      expect(home_parent).to receive(:fsync)
       expect(vs).to receive(:block_ip4)
 
       vs.purge
@@ -934,6 +937,9 @@ NFTABLES_CONF
     it "removes what deluser leaves in the home directory" do
       expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test")
       expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      home_parent = instance_double(File)
+      expect(File).to receive(:open).with("/vm").and_yield(home_parent)
+      expect(home_parent).to receive(:fsync)
       vs.purge_user
     end
 
@@ -942,6 +948,9 @@ NFTABLES_CONF
         CommandFail.new("err", "", "The user `test' does not exist."),
       )
       expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      home_parent = instance_double(File)
+      expect(File).to receive(:open).with("/vm").and_yield(home_parent)
+      expect(home_parent).to receive(:fsync)
       expect { vs.purge_user }.not_to raise_error
     end
 
@@ -1000,6 +1009,10 @@ NFTABLES_CONF
       expect(StorageVolume).to receive(:new).with("test", vol_2_params).and_return(sv_2)
       expect(sv_2).to receive(:purge_spdk_artifacts)
       expect(sv_2).to receive(:storage_root).and_return("/var/storage/test")
+      expect(FileUtils).to receive(:rm_r).with("/var/storage/test").twice
+      storage_parent = instance_double(File)
+      expect(File).to receive(:open).with("/var/storage").twice.and_yield(storage_parent)
+      expect(storage_parent).to receive(:fsync).twice
 
       vs.purge_storage
     end
