@@ -16,10 +16,12 @@ CONF
     sshable.write_file("/etc/systemd/journald.conf.d/size.conf", <<CONF)
 [Journal]
 SystemMaxUse=2G
+SplitMode=none
 CONF
     sshable.cmd("sudo systemctl daemon-reload")
     sshable.cmd("sudo systemctl restart logrotate.timer")
     sshable.cmd("sudo systemctl restart systemd-journald")
+    sshable.cmd("sudo find /var/log/journal -name 'user-*.journal' -delete")
     pop "log limits configured"
   end
 end
