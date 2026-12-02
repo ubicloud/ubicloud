@@ -974,7 +974,7 @@ class Clover
       r.is "upgrade" do
         r.get api? do
           # api-only route, web GET upgrade route handled by r.show_object call earlier in route
-          authorize("Postgres:view", pg.id)
+          authorize("Postgres:view", pg)
 
           if pg.target_version == pg.version
             raise CloverError.new(400, "InvalidRequest", "Database is not upgrading")
@@ -984,7 +984,7 @@ class Clover
         end
 
         r.post do
-          authorize("Postgres:edit", pg.id)
+          authorize("Postgres:edit", pg)
           handle_validation_failure("postgres/show") { @page = "upgrade" }
 
           Validation.validate_postgres_upgrade(pg)
