@@ -4506,19 +4506,17 @@ RSpec.describe CloverAdmin do
       expect(find_by_id("rate").value).to eq "1.14"
 
       expect(page.all(".cogs-by-location-table td").map(&:text)).to eq [
-        "hetzner-fsn1", "standard", "2", "$114.00", "13", "$17.54",
-        "hetzner-hel1", "standard", "1", "$456.00", "92", "$9.91",
-        "leaseweb-wdc02", "standard", "1", "$5,000.00", "125", "$80.00",
-        "github-runners", "premium", "1", "$57.00", "13", "$8.77",
-        "github-runners", "standard", "1", "$456.00", "92", "$9.91",
+        "hetzner-fsn1", "2", "$114.00", "13", "$17.54",
+        "hetzner-hel1", "1", "$456.00", "92", "$9.91",
+        "leaseweb-wdc02", "1", "$5,000.00", "125", "$80.00",
       ]
       expect(page.all(".cogs-by-location-table td .cost").map(&:text)).to eq [
-        "$114.00", "$17.54", "$456.00", "$9.91", "$5,000.00", "$80.00", "$57.00", "$8.77", "$456.00", "$9.91",
+        "$114.00", "$17.54", "$456.00", "$9.91", "$5,000.00", "$80.00",
       ]
 
       expect(page.all(".cogs-by-type-table td").map(&:text)).to eq [
-        "AX102", "2", "$171.00", "26", "$13.15",
-        "AX162", "2", "$912.00", "184", "$9.91",
+        "AX102", "1", "$114.00", "13", "$17.54",
+        "AX162", "1", "$456.00", "92", "$9.91",
         "HPE RL300", "1", "$5,000.00", "125", "$80.00",
         "unknown", "1", "$0.00", "0", "-",
       ]
@@ -4544,7 +4542,7 @@ RSpec.describe CloverAdmin do
       click_button "Recalculate"
       expect(find_by_id("rate").value).to eq "2.0"
       expect(page.all(".cogs-by-location-table td").map(&:text)).to eq [
-        "hetzner-fsn1", "standard", "1", "$200.00", "13", "$30.77",
+        "hetzner-fsn1", "1", "$200.00", "13", "$30.77",
       ]
     end
 
