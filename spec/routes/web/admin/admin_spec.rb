@@ -4478,10 +4478,10 @@ RSpec.describe CloverAdmin do
     end
 
     it "shows inventory and runner tables with the default conversion rate" do
-      create_cogs_host(total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 100, currency: "EUR")
-      create_cogs_host(location_id: Location::HETZNER_HEL1_ID, total_cpus: 96, total_hugepages_1g: 368, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
+      create_cogs_host(total_cpus: 16, total_cores: 8, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 100, currency: "EUR")
+      hel1_host = create_cogs_host(location_id: Location::HETZNER_HEL1_ID, total_cpus: 96, used_cores: 10, total_hugepages_1g: 368, used_hugepages_1g: 50, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
       # Draining hosts still cost money, so they stay included.
-      create_cogs_host(location_id: Location::LEASEWEB_WDC02_ID, allocation_state: "draining", total_cpus: 128, total_hugepages_1g: 500, server_model: "HPE RL300", monthly_price: 5000, currency: "USD")
+      create_cogs_host(location_id: Location::LEASEWEB_WDC02_ID, allocation_state: "draining", total_cpus: 128, total_cores: 64, total_hugepages_1g: 500, server_model: "HPE RL300", monthly_price: 5000, currency: "USD")
       create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, family: "premium", total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102-U", monthly_price: 50, currency: "EUR")
       create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, total_cpus: 96, total_hugepages_1g: 368, server_model: "AX162-R", monthly_price: 400, currency: "EUR")
       create_cogs_host(location_id: Location::GITHUB_RUNNERS_ID, arch: "arm64", total_cpus: 80, total_hugepages_1g: 320, server_model: "RX220", monthly_price: 220, currency: "EUR")
@@ -4496,24 +4496,32 @@ RSpec.describe CloverAdmin do
       create_cogs_host(location_id: Location[name: "hetzner-ai"].id, total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 999, currency: "EUR")
       create_cogs_host(allocation_state: "unprepared", total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 999, currency: "EUR")
 
+      create_vm(vm_host_id: hel1_host.id, vcpus: 4, cpu_percent_limit: 400)
+      create_vm(vm_host_id: hel1_host.id, family: "burstable", vcpus: 1, cpu_percent_limit: 50)
+      PostgresServer.create(resource_id: PostgresResource.generate_uuid, timeline: create_postgres_timeline(location_id: Location::HETZNER_HEL1_ID), version: PostgresResource.default_version, vm_id: create_vm(vm_host_id: hel1_host.id, vcpus: 8, cpu_percent_limit: nil).id)
+      project = Project.create(name: "k8s-project")
+      k8s_ps = PrivateSubnet.create(name: "k8s-ps", project_id: project.id, location_id: Location::HETZNER_HEL1_ID, net4: "10.1.0.0/26", net6: "fdfb::/64")
+      cluster = KubernetesCluster.create(project_id: project.id, name: "k8s-cluster", private_subnet_id: k8s_ps.id, location_id: Location::HETZNER_HEL1_ID, cp_node_count: 1, version: Option.selectable_kubernetes_versions.first, target_node_size: "standard-2")
+      KubernetesNode.create(kubernetes_cluster_id: cluster.id, vm_id: create_vm(vm_host_id: hel1_host.id, vcpus: 2).id)
+
       click_link "VM Host COGS"
       expect(page.title).to eq "Ubicloud Admin - VM Host COGS"
       expect(find_by_id("rate").value).to eq "1.09"
 
       expect(page.all(".cogs-by-location-table td").map(&:text)).to eq [
-        "hetzner-fsn1", "2", "$109.00", "13", "$16.77",
-        "hetzner-hel1", "1", "$436.00", "92", "$9.48",
-        "leaseweb-wdc02", "1", "$5,000.00", "125", "$80.00",
+        "hetzner-fsn1", "2", "13", "4 / 16 (25%)", "32 / 427 (7%)", "0", "0", "0", "$16.77", "$109.00",
+        "hetzner-hel1", "1", "92", "20 / 96 (21%)", "50 / 368 (14%)", "4.5", "8", "2", "$9.48", "$436.00",
+        "leaseweb-wdc02", "1", "125", "4 / 128 (3%)", "16 / 500 (3%)", "0", "0", "0", "$80.00", "$5,000.00",
       ]
       expect(page.all(".cogs-by-location-table td .cost").map(&:text)).to eq [
-        "$109.00", "$16.77", "$436.00", "$9.48", "$5,000.00", "$80.00",
+        "$16.77", "$109.00", "$9.48", "$436.00", "$80.00", "$5,000.00",
       ]
 
       expect(page.all(".cogs-by-type-table td").map(&:text)).to eq [
-        "AX102", "1", "$109.00", "13", "$16.77",
-        "AX162", "1", "$436.00", "92", "$9.48",
-        "HPE RL300", "1", "$5,000.00", "125", "$80.00",
-        "unknown", "1", "$0.00", "0", "-",
+        "AX102", "1", "13", "4 / 16 (25%)", "16 / 52 (31%)", "0", "0", "0", "$16.77", "$109.00",
+        "AX162", "1", "92", "20 / 96 (21%)", "50 / 368 (14%)", "4.5", "8", "2", "$9.48", "$436.00",
+        "HPE RL300", "1", "125", "4 / 128 (3%)", "16 / 500 (3%)", "0", "0", "0", "$80.00", "$5,000.00",
+        "unknown", "1", "0", "0 / 0", "16 / 375 (4%)", "0", "0", "0", "-", "$0.00",
       ]
 
       expect(page.all(".cogs-runners-by-type-table td").map(&:text)).to eq [
@@ -4530,14 +4538,14 @@ RSpec.describe CloverAdmin do
     end
 
     it "recalculates with a submitted conversion rate" do
-      create_cogs_host(total_cpus: 16, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 100, currency: "EUR")
+      create_cogs_host(total_cpus: 16, total_cores: 8, total_hugepages_1g: 52, server_model: "AX102", monthly_price: 100, currency: "EUR")
 
       click_link "VM Host COGS"
       fill_in "EUR/USD Rate", with: "2"
       click_button "Recalculate"
       expect(find_by_id("rate").value).to eq "2.0"
       expect(page.all(".cogs-by-location-table td").map(&:text)).to eq [
-        "hetzner-fsn1", "1", "$200.00", "13", "$30.77",
+        "hetzner-fsn1", "1", "13", "4 / 16 (25%)", "16 / 52 (31%)", "0", "0", "0", "$30.77", "$200.00",
       ]
     end
 

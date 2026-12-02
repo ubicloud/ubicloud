@@ -3,6 +3,15 @@
 <div class="cogs-page">
   <div>
     <h2>VM Host Inventory</h2>
+
+    <p>
+      Sellable vCPUs of a host is the smaller of its vCPU count minus 1, which stays for the host, and its hugepages
+      divided by 4 GiB, which is the memory of 1 standard vCPU. Per 2 vCPU Cost is the monthly cost divided by the
+      sellable vCPUs, times 2. Used vCPUs are the vCPUs of the cores that are allocated to VMs. PG and K8s vCPUs are the
+      vCPUs of PostgreSQL servers and Kubernetes nodes, and VM vCPUs are the vCPUs of all other VMs. A burstable VM
+      counts with the part of its vCPUs that it gets on the host.
+    </p>
+
     <%== part("components/table", title: "By Location", table_class: "cogs-by-location-table", data: @by_location, use_admin_label: false) %>
     <%== part("components/table", title: "By Type", table_class: "cogs-by-type-table", data: @by_type, use_admin_label: false) %>
   </div>
