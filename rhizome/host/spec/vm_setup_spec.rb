@@ -319,14 +319,15 @@ RSpec.describe VmSetup do
   describe "#purge" do
     it "can purge" do
       expect(vs).to receive(:_run_command).with("ip", "netns", "del", "test")
-      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service")
-      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
-      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test.service")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test.service.d")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test-dnsmasq.service")
       expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
       expect(vs).to receive(:purge_storage)
       expect(vs).to receive(:purge_prep_stdin)
       expect(vs).to receive(:unmount_hugepages)
       expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test")
+      expect(FileUtils).to receive(:rm_r).with("/vm/test")
       expect(vs).to receive(:block_ip4)
 
       vs.purge
@@ -930,10 +931,17 @@ NFTABLES_CONF
   end
 
   describe "#purge_user" do
-    it "silently ignores 'user does not exist' error" do
+    it "removes what deluser leaves in the home directory" do
+      expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test")
+      expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      vs.purge_user
+    end
+
+    it "silently ignores 'user does not exist' error, and removes the home directory" do
       expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test").and_raise(
         CommandFail.new("err", "", "The user `test' does not exist."),
       )
+      expect(FileUtils).to receive(:rm_r).with("/vm/test")
       expect { vs.purge_user }.not_to raise_error
     end
 
