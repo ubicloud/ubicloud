@@ -128,10 +128,15 @@ RSpec.describe MonitorRunner do
 
       mr = MonitorableResource.new(nil)
       q2 = Queue.new
+      started = Queue.new
       expect(mr).to receive(:open_resource_session).twice do
+        started.push(true)
         q2.pop(timeout: 1)
       end
-      2.times { monitor_resources.submit_queue.push(mr) }
+      # The only worker takes the first job, so the second one waits.
+      monitor_resources.submit_queue.push(mr)
+      started.pop(timeout: 1)
+      monitor_resources.submit_queue.push(mr)
 
       monitor_runner.emit_metrics
       hash = q.pop(timeout: 1)
@@ -179,10 +184,15 @@ RSpec.describe MonitorRunner do
 
       mr = MonitorableResource.new(nil)
       q2 = Queue.new
+      started = Queue.new
       expect(mr).to receive(:open_resource_session).twice do
+        started.push(true)
         q2.pop(timeout: 1)
       end
-      2.times { monitor_resources.submit_queue.push(mr) }
+      # The only worker takes the first job, so the second one waits.
+      monitor_resources.submit_queue.push(mr)
+      started.pop(timeout: 1)
+      monitor_resources.submit_queue.push(mr)
 
       monitor_runner.update_metrics
       expect(control_plane_metric(:monitor_resources, resource_type: "VmHost", reading: "up")).to eq 1
