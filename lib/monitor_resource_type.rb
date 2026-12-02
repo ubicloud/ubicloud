@@ -20,12 +20,9 @@ MonitorResourceType = Struct.new(:wrapper_class, :resources, :types, :host_attac
   def self.create(klass, stuck_pulse_info, num_threads, types, host_attached_types: [])
     pool_size = (num_threads - 2).clamp(1, nil)
 
-    # This does not get updated during runtime, which means that if many resources are
-    # added after startup, it may not be sized appropriately.  However, this seems
-    # unlikely to matter in practice.
-    queue_size = pool_size + (types.sum(&:count) * 1.5).round
-
-    submit_queue = SizedQueue.new(queue_size)
+    # Unbounded, as a resource is in it at most once, and a size fixed at
+    # startup would block the main loop once resources grow past it.
+    submit_queue = Queue.new
     finish_queue = Queue.new
 
     threads = Array.new(pool_size) do

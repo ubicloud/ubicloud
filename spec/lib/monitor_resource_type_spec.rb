@@ -15,8 +15,7 @@ RSpec.describe MonitorResourceType do
       expect(mrt.resources).to eq({})
       expect(mrt.types).to eq [[:foo], [:bar]]
       expect(mrt.host_attached_types).to eq []
-      expect(mrt.submit_queue).to be_a SizedQueue
-      expect(mrt.submit_queue.max).to eq 5
+      expect(mrt.submit_queue).to be_an_instance_of Queue
       expect(mrt.finish_queue).to be_a Queue
       expect(mrt.run_queue).to eq []
       expect(mrt.threads.size).to eq 2
@@ -29,9 +28,8 @@ RSpec.describe MonitorResourceType do
       expect(mrt.host_attached_types).to eq [:baz]
     end
 
-    it "clamps pool size, and bases queue size on pool size and object count" do
+    it "clamps pool size" do
       @mrt = mrt = described_class.create(Object, :foo, 2, [[]])
-      expect(mrt.submit_queue.max).to eq 1
       expect(mrt.threads.size).to eq 1
     end
   end
