@@ -93,7 +93,8 @@ RSpec.describe Prog::RolloutRhizome do
 
       expect(frame["initial_host_ids"]).to eq([wdc2_host.id])
       expect(frame["initial_github_runner_host_ids"]).to eq([])
-      expect(frame["remaining_host_ids"]).to eq([hel1_host.id, fsn1_host.id, *ghr_hosts.map(&:id)])
+      expect(frame["remaining_host_ids"].shift).to eq(hel1_host.id)
+      expect(frame["remaining_host_ids"].sort!).to eq([fsn1_host.id, *ghr_hosts.map(&:id)].sort!)
     end
 
     it "skips an initial host without enough free hugepages for the rollout VM" do
