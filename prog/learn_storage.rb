@@ -8,6 +8,7 @@ class Prog::LearnStorage < Prog::Base
 
   HOST_RESERVED_GIB = 5
   LOG_RESERVED_GIB = 20
+  DATA_DISK_RESERVED_GIB = 3
 
   def make_model_instances
     devices = SystemParser.extract_disk_info_from_df(sshable.cmd("df -B1 --output=source,target,size,avail"))
@@ -24,7 +25,7 @@ class Prog::LearnStorage < Prog::Base
 
       sds << StorageDevice.new(
         vm_host_id: vm_host.id, name:,
-        available_storage_gib: rec.avail_gib,
+        available_storage_gib: [rec.avail_gib - DATA_DISK_RESERVED_GIB, 0].max,
         total_storage_gib: rec.size_gib,
         unix_device_list: find_underlying_unix_device_ids(rec.unix_device),
       )
