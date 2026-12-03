@@ -37,13 +37,13 @@ EOS
       expect(ls.sshable).to receive(:_cmd).with("df -B1 --output=source,target,size,avail").and_return(<<EOS)
 Filesystem     Mounted on                   1B-blocks        Avail
 /dev/nvme0n1   /                           6205520896     99571712
-/dev/nvme0n2   /var/storage/devices/stor1  6205520896   3099571712
-/dev/nvme0n3   /var/storage/devices/stor2  3331416064   1531276800
+/dev/nvme0n2   /var/storage/devices/stor1 10737418240   7516192768
+/dev/nvme0n3   /var/storage/devices/stor2  6442450944   4294967296
 EOS
       expect(ls.sshable).to receive(:_cmd).with("df -B1 --output=source,target,size,avail /var/storage").and_return(<<EOS)
 Filesystem     Mounted on                   1B-blocks        Avail
-/dev/nvme0n2   /var/storage/devices/stor1  6205520896   3099571712
-/dev/nvme0n3   /var/storage/devices/stor2  3331416064   1531276800
+/dev/nvme0n2   /var/storage/devices/stor1 10737418240   7516192768
+/dev/nvme0n3   /var/storage/devices/stor2  6442450944   4294967296
 EOS
 
       allow(ls.sshable).to receive(:_cmd).with("ls -l /dev/disk/by-id/ | grep nvme0n2\\$ | grep -E 'nvme-(eui|nvme)\\.' | sed -E 's/.*(nvme-(eui|nvme)\\.[^ ]*).*/\\1/'").and_return("nvme-eui.some-random-id1")
@@ -60,14 +60,14 @@ EOS
         [{name: "stor1", total_storage_gib: 100, available_storage_gib: 100}],
       ).to(
         [
-          {name: "DEFAULT", total_storage_gib: 5, available_storage_gib: 0},
-          {name: "stor1", total_storage_gib: 5, available_storage_gib: 2},
-          {name: "stor2", total_storage_gib: 3, available_storage_gib: 1},
+          {name: "DEFAULT", total_storage_gib: 10, available_storage_gib: 0},
+          {name: "stor1", total_storage_gib: 10, available_storage_gib: 4},
+          {name: "stor2", total_storage_gib: 6, available_storage_gib: 1},
         ],
       )
 
-      expect(vmh.reload.available_storage_gib).to eq(3)
-      expect(vmh.reload.total_storage_gib).to eq(13)
+      expect(vmh.reload.available_storage_gib).to eq(5)
+      expect(vmh.reload.total_storage_gib).to eq(26)
     end
 
     it "formats the storage disks before reading them when format_storage is set" do
