@@ -34,7 +34,7 @@ class Prog::Test::KubernetesBase < Prog::Test::Base
   frame_reader :kubernetes_service_project_id, :kubernetes_test_project_id, :cluster_name, :worker_node_count
   frame_accessor :fail_message, :kubernetes_cluster_id, :read_hashes
 
-  def self.assemble(cluster_name:, worker_node_count:)
+  def self.assemble(cluster_name:, worker_node_count:, frame: {})
     kubernetes_test_project = Project.create(name: "Kubernetes-Test-Project")
     kubernetes_service_project = Project[Config.kubernetes_service_project_id] ||
       Project.create_with_id(Config.kubernetes_service_project_id, name: "Ubicloud-Kubernetes-Resources")
@@ -46,6 +46,7 @@ class Prog::Test::KubernetesBase < Prog::Test::Base
         "kubernetes_test_project_id" => kubernetes_test_project.id,
         "cluster_name" => cluster_name,
         "worker_node_count" => worker_node_count,
+        **frame,
       }],
     )
   end
