@@ -72,9 +72,9 @@ class BootImage
     sha256_sum = nil
     File.open(temp_path, File::RDWR | File::CREAT | File::EXCL, 0o644) do
       inner = if ca_path
-        cmd("curl -f -L10 :url --cacert :ca_path | tee >(openssl dgst -sha256) > :temp_path", url: url, ca_path: ca_path, temp_path: temp_path)
+        cmd("curl --globoff --disallow-username-in-url -f -L10 :url --cacert :ca_path | tee >(openssl dgst -sha256) > :temp_path", url: url, ca_path: ca_path, temp_path: temp_path)
       else
-        cmd("curl -f -L10 :url | tee >(openssl dgst -sha256) > :temp_path", url: url, temp_path: temp_path)
+        cmd("curl --globoff --disallow-username-in-url -f -L10 :url | tee >(openssl dgst -sha256) > :temp_path", url: url, temp_path: temp_path)
       end
       digest_out = r "bash -c :inner", inner: inner
       sha256_sum = digest_out.split(" ").last

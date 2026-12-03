@@ -715,7 +715,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     if (cache_proxy_url = project.get_ff_cache_proxy_download_url&.dig(label_data["arch"]))
       command << NetSsh.command(<<~COMMAND, cache_proxy_url:)
         sudo systemctl stop cache-proxy.service
-        curl -fsSL -o /tmp/cache-proxy.tar.gz :cache_proxy_url
+        curl --globoff --disallow-username-in-url -fsSL -o /tmp/cache-proxy.tar.gz :cache_proxy_url
         sudo tar xzf /tmp/cache-proxy.tar.gz -C /usr/local/share/cache-proxy
         sudo systemctl start cache-proxy.service
       COMMAND

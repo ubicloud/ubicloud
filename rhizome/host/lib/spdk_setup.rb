@@ -70,7 +70,7 @@ class SpdkSetup
     temp_tarball = "/tmp/spdk.tar.gz"
     url = package_url(os_version: os_version)
     puts "Downloading SPDK package from #{url}"
-    r "curl", "-L3", "-o", temp_tarball, url
+    r "curl", "--globoff", "--disallow-username-in-url", "-L3", "-o", temp_tarball, url
 
     FileUtils.mkdir_p(install_path)
     FileUtils.cd install_path do

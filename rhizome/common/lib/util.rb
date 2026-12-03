@@ -137,7 +137,7 @@ def safe_write_to_file(filename, content = nil, perm: nil, owner: nil)
 end
 
 def curl_file(url, path)
-  inner = cmd("curl -f -L3 :url | tee >(openssl dgst -sha256) > :path", url: url, path: path)
+  inner = cmd("curl --globoff --disallow-username-in-url -f -L3 :url | tee >(openssl dgst -sha256) > :path", url: url, path: path)
   r("bash -c :inner", inner: inner).split(" ").last
 end
 
