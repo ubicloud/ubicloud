@@ -8,9 +8,7 @@ class Prog::Test::Kubernetes < Prog::Test::KubernetesBase
     :cert_expire_at_before_renew, :node_dns_deadline
 
   def self.assemble
-    st = super(cluster_name: "kubernetes-test-standard", worker_node_count: 3)
-    st.update(stack: [st.stack.first.merge("migration_number" => 0)])
-    st
+    super(cluster_name: "kubernetes-test-standard", worker_node_count: 3, frame: {"migration_number" => 0})
   end
 
   label def wait_for_kubernetes_bootstrap

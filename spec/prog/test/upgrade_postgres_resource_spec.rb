@@ -24,6 +24,7 @@ RSpec.describe Prog::Test::UpgradePostgresResource do
       expect(st).to be_a Strand
       expect(st.label).to eq("start")
       expect(st.stack.first["provider"]).to eq("metal")
+      expect(st.stack.first["start_version"]).to eq("17")
       expect(Project[name: "Postgres-Upgrade-Test-Project"]).not_to be_nil
     end
 

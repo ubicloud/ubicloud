@@ -6,9 +6,7 @@ class Prog::Test::PostgresImageFamily < Prog::Test::PostgresBase
   frame_accessor :pre_migration_timeline_id, :ctype_scan
 
   def self.assemble(provider: "metal", from_image_family: "ubuntu-2204", to_image_family: "ubuntu-2604", **)
-    st = super(provider:, project_name: "Postgres-Image-Family-Test-Project", **)
-    st.update(stack: [st.stack.first.merge("from_image_family" => from_image_family, "to_image_family" => to_image_family)])
-    st
+    super(provider:, project_name: "Postgres-Image-Family-Test-Project", frame: {"from_image_family" => from_image_family, "to_image_family" => to_image_family}, **)
   end
 
   label def start
