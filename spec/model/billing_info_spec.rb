@@ -42,6 +42,23 @@ RSpec.describe BillingInfo do
     end
   end
 
+  describe ".in_eu_vat?" do
+    it "returns true for a country in the EU VAT area" do
+      expect(customers_service).to receive(:retrieve).and_return({"address" => {"country" => "ES"}, "metadata" => {}})
+      expect(billing_info.in_eu_vat?).to be true
+    end
+
+    it "returns false for a country outside the EU VAT area" do
+      expect(customers_service).to receive(:retrieve).and_return({"address" => {"country" => "US"}, "metadata" => {}})
+      expect(billing_info.in_eu_vat?).to be false
+    end
+
+    it "returns false without a country" do
+      expect(customers_service).to receive(:retrieve).and_return({"metadata" => {}})
+      expect(billing_info.in_eu_vat?).to be false
+    end
+  end
+
   it "returns the customer email from Stripe data" do
     expect(customers_service).to receive(:retrieve).and_return({"email" => "customer@example.com", "metadata" => {}})
     expect(billing_info.email).to eq("customer@example.com")
