@@ -7,7 +7,7 @@ module Scheduling::Allocator
   class HostsBusy < RuntimeError
   end
 
-  def self.allocate(vm, storage_volumes, distinct_storage_devices: false, gpu_count: 0, gpu_device: nil, allocation_state_filter: ["accepting"], host_filter: [], host_exclusion_filter: [], location_filter: [], location_preference: [], family_filter: [], data_center_exclusion_filter: [], os_filter: nil)
+  def self.allocate(vm, storage_volumes, distinct_storage_devices: false, gpu_count: 0, gpu_device: nil, allocation_state_filter: ["accepting"], host_filter: [], host_exclusion_filter: [], location_filter: [], location_preference: [], server_model_preference: [], family_filter: [], data_center_exclusion_filter: [], os_filter: nil)
     requires_track_written = storage_volumes.any? { it["track_written"] }
     uses_machine_image = storage_volumes.any? { it["machine_image_version_id"] }
     uses_remote_storage_server = storage_volumes.any? { it["remote_storage_server_id"] }
@@ -46,6 +46,7 @@ module Scheduling::Allocator
       minimum_vhost_block_backend_version,
       os_filter,
       vm.project_id,
+      server_model_preference,
     )
     allocations = Allocation.ranked_allocations(request)
     fail NoSpaceLeft, "#{vm} no space left on any eligible host" if allocations.empty?
@@ -85,11 +86,13 @@ module Scheduling::Allocator
     :minimum_vhost_block_backend_version,
     :os_filter,
     :project_id,
+    :server_model_preference,
   ) do
     def initialize(*args)
       super
       self.require_shared_slice ||= false
       self.diagnostics ||= false
+      self.server_model_preference ||= []
     end
 
     # Computes the amount of memory needed for a slice
@@ -178,6 +181,7 @@ module Scheduling::Allocator
             .left_join(:gpus, vm_host_id: Sequel[:vm_host][:id])
             .left_join(:gpu_partitions, vm_host_id: Sequel[:vm_host][:id])
             .left_join(:vm_provisioning, vm_host_id: Sequel[:vm_host][:id])
+            .left_join(:vm_host_inventory, id: Sequel[:vm_host][:id])
             .select(
               Sequel[:vm_host][:id].as(:vm_host_id),
               :total_cpus,
@@ -199,6 +203,7 @@ module Scheduling::Allocator
               :accepts_slices,
               :family,
               :score_offset,
+              :server_model,
             )
             .where(arch: request.arch_filter)
             .with(:available_ipv4, DB[:ipv4_address]
@@ -481,6 +486,9 @@ module Scheduling::Allocator
 
       # penalty of 10 if location preference is not honored
       score += 10 unless @request.location_preference.empty? || @request.location_preference.include?(@candidate_host[:location_id])
+
+      # penalty of 10 if server model preference is not honored
+      score += 10 unless @request.server_model_preference.empty? || @request.server_model_preference.include?(@candidate_host[:server_model])
 
       # per-host manual offset, negative to prioritize
       score += @candidate_host[:score_offset]

@@ -209,6 +209,7 @@ RSpec.describe Scheduling::Allocator do
       sd1 = StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 123, total_storage_gib: 345)
       sd2 = StorageDevice.create(vm_host_id: vmh.id, name: "stor2", available_storage_gib: 12, total_storage_gib: 99)
       BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
+      VmHostInventory.create(server_model: "AX102") { it.id = vmh.id }
 
       expect(Al::Allocation.candidate_hosts(req))
         .to eq([{location_id: vmh.location_id,
@@ -231,7 +232,8 @@ RSpec.describe Scheduling::Allocator do
                  vm_provisioning_count: 0,
                  accepts_slices: false,
                  family: "standard",
-                 score_offset: 0.0}])
+                 score_offset: 0.0,
+                 server_model: "AX102"}])
     end
 
     it "retrieves owned hosts only for their project, and unowned hosts only outside dedicated locations, unless the host is forced" do
@@ -300,7 +302,8 @@ RSpec.describe Scheduling::Allocator do
                  vm_provisioning_count: 2,
                  accepts_slices: false,
                  family: "standard",
-                 score_offset: 0.0}])
+                 score_offset: 0.0,
+                 server_model: nil}])
     end
 
     it "applies host filter" do
@@ -778,6 +781,41 @@ RSpec.describe Scheduling::Allocator do
 
       expect(score_no_preference).to be_within(0.0001).of(score_preference_met)
       expect(score_preference_not_met).to be > score_preference_met
+    end
+  end
+
+  describe "server model preference" do
+    let(:req) { create_req(vm, [{"size_gib" => 85, "use_bdev_ubi" => false, "encrypted" => false}]) }
+    let(:vmhds) {
+      {location_id: Location::HETZNER_FSN1_ID,
+       vm_host_id: "1d422893-2955-4c2c-b41c-f2ec70bcd60d",
+       total_cpus: 12,
+       total_cores: 6,
+       used_cores: 1,
+       total_hugepages_1g: 64,
+       used_hugepages_1g: 0,
+       num_storage_devices: 1,
+       available_storage_gib: 100,
+       total_storage_gib: 100,
+       storage_devices: [{"available_storage_gib" => 100, "id" => "sd1id", "total_storage_gib" => 100}],
+       vm_provisioning_count: 0,
+       num_gpus: 0,
+       family: "standard",
+       score_offset: 0,
+       server_model: "AX162-R"}
+    }
+
+    it "penalizes hosts whose server model is not preferred" do
+      score_no_preference = Al::Allocation.new(vmhds, req).score
+
+      req.server_model_preference = ["AX102", "AX162-R"]
+      score_preference_met = Al::Allocation.new(vmhds, req).score
+
+      req.server_model_preference = ["AX102"]
+      score_preference_not_met = Al::Allocation.new(vmhds, req).score
+
+      expect(score_preference_met).to eq(score_no_preference)
+      expect(score_preference_not_met).to eq(score_preference_met + 10)
     end
   end
 
