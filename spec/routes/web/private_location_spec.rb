@@ -213,12 +213,23 @@ RSpec.describe Clover, "location-credential" do
         expect(page).to have_no_css("div.auto-refresh")
       end
 
+      it "shows the key check warning of a ready location" do
+        private_location.update(state_message: "The IAM user is missing these permissions: ec2:CreateVpc")
+        visit "#{project.path}#{private_location.path}"
+
+        expect(page).to have_content "ready"
+        expect(page).to have_content "Key check warning"
+        expect(page).to have_content "The IAM user is missing these permissions: ec2:CreateVpc"
+        expect(page).to have_no_content "Reason"
+      end
+
       it "shows the ready state without a reason" do
         private_location
         visit "#{project.path}#{private_location.path}"
 
         expect(page).to have_content "ready"
         expect(page).to have_no_content "Reason"
+        expect(page).to have_no_content "Key check warning"
         expect(page).to have_no_css("div.auto-refresh")
       end
 
