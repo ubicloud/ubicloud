@@ -163,6 +163,12 @@ module Validation
     stack
   end
 
+  def self.validate_load_balancer_health_check_endpoint(endpoint)
+    URI.parse("https://").path = endpoint
+  rescue URI::Error
+    fail ValidationFailed.new({health_check_endpoint: "Health check endpoint must be a valid URL path starting with /"})
+  end
+
   def self.validate_os_user_name(os_user_name)
     msg = "OS user name must only contain lowercase letters, numbers, hyphens and underscore and cannot start with a number or hyphen. It also have max length of 32."
     fail ValidationFailed.new({user: msg}) unless os_user_name&.match?(ALLOWED_OS_USER_NAME_PATTERN)
