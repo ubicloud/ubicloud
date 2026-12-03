@@ -226,7 +226,7 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
 
     storage_roots.each { |path|
       rm_if_exists(path)
-      sync_parent_dir(path)
+      sync_parent_dir(path, ignore_missing: true)
     }
   end
 

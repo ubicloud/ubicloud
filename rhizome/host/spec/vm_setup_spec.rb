@@ -1017,6 +1017,19 @@ NFTABLES_CONF
       vs.purge_storage
     end
 
+    it "doesn't sync a storage root whose device directory doesn't exist" do
+      expect(File).to receive(:exist?).with("/vm/test/prep.json").and_return(true)
+      expect(File).to receive(:read).with("/vm/test/prep.json").and_return(JSON.generate({storage_volumes: [vol_1_params]}))
+      sv_1 = instance_double(StorageVolume)
+      expect(StorageVolume).to receive(:new).with("test", vol_1_params).and_return(sv_1)
+      expect(sv_1).to receive(:purge_spdk_artifacts)
+      expect(sv_1).to receive(:storage_root).and_return("/var/storage/devices/missing/test")
+      expect(FileUtils).to receive(:rm_r).with("/var/storage/devices/missing/test").and_raise(Errno::ENOENT)
+      expect(File).to receive(:open).with("/var/storage/devices/missing").and_raise(Errno::ENOENT)
+
+      vs.purge_storage
+    end
+
     it "exits silently if vm hasn't been created yet" do
       expect(File).to receive(:exist?).with("/vm/test/prep.json").and_return(false)
       expect { vs.purge_storage }.not_to raise_error
