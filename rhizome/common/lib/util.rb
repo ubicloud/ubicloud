@@ -102,11 +102,13 @@ rescue SystemCallError => e
   raise FsyncFail.new(e.message)
 end
 
-def sync_parent_dir(f)
+def sync_parent_dir(f, ignore_missing: false)
   parent_dir = Pathname.new(f).parent.to_s
   File.open(parent_dir) {
     fsync_or_fail(_1)
   }
+rescue Errno::ENOENT
+  raise unless ignore_missing
 end
 
 def safe_write_to_file(filename, content = nil, perm: nil, owner: nil)

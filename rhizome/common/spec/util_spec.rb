@@ -30,6 +30,11 @@ RSpec.describe "util" do
         expect(sync_parent_dir("#{dir}/nonexistant")).to eq 0
       end
     end
+
+    it "raises for a missing parent directory unless ignore_missing" do
+      expect { sync_parent_dir("/nonexistent/file") }.to raise_error(Errno::ENOENT)
+      expect(sync_parent_dir("/nonexistent/file", ignore_missing: true)).to be_nil
+    end
   end
 
   describe "safe_write_to_file" do
