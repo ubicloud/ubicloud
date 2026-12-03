@@ -27,6 +27,7 @@ class Prog::Vnet::LoadBalancerNexus < Prog::Base
     end
 
     Validation.validate_load_balancer_stack(stack)
+    Validation.validate_load_balancer_health_check_endpoint(health_check_endpoint)
     ports = Validation.validate_load_balancer_ports(ports)
 
     DB.transaction do

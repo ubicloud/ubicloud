@@ -88,6 +88,7 @@ class Clover
       r.patch api? do
         authorize("LoadBalancer:edit", lb)
         algorithm, health_check_endpoint = typecast_params.nonempty_str!(%w[algorithm health_check_endpoint].freeze)
+        Validation.validate_load_balancer_health_check_endpoint(health_check_endpoint)
         src_port, dst_port = typecast_params.pos_int!(%w[src_port dst_port].freeze)
         vm_ids = typecast_params.array(:ubid_uuid, "vms")
         cert_enabled = typecast_params.bool!("cert_enabled")

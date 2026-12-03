@@ -730,6 +730,47 @@ RSpec.describe Validation do
     end
   end
 
+  describe "#validate_load_balancer_health_check_endpoint" do
+    it "valid endpoints" do
+      [
+        "/",
+        "/up",
+        "/health/ready",
+        "/a%20b",
+        "/users/@me",
+      ].each do |endpoint|
+        expect { described_class.validate_load_balancer_health_check_endpoint(endpoint) }.not_to raise_error
+      end
+    end
+
+    it "invalid endpoints" do
+      [
+        "up",
+        "1/x",
+        "@127.0.0.1:22/x",
+        "x@127.0.0.1/",
+        "https://example.com/up",
+        "/up?[1-999999999]",
+        "/a[b",
+        "/a]b",
+        "/a{b",
+        "/a}b",
+        "/a b",
+        "/a\tb",
+        "/up\n",
+        "/a\x7Fb",
+        "/caf\u00e9",
+        "/%",
+        "/%4",
+        "/a\\b",
+        "/healthz?probe=1",
+        "/up#frag",
+      ].each do |endpoint|
+        expect { described_class.validate_load_balancer_health_check_endpoint(endpoint) }.to raise_error described_class::ValidationFailed
+      end
+    end
+  end
+
   describe "#validate_kubernetes_name" do
     it "valid names" do
       [

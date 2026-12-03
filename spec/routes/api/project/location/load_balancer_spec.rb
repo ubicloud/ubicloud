@@ -141,6 +141,20 @@ RSpec.describe Clover, "load-balancer" do
         expect(last_response).to have_api_error(400, "Validation failed for following fields: private_subnet_id", {"private_subnet_id" => "Private subnet is in location \"eu-north-h1\", which does not accept new resources"})
         expect(LoadBalancer.count).to eq(0)
       end
+
+      it "fails for a health check endpoint that does not start with a slash" do
+        ps = Prog::Vnet::SubnetNexus.assemble(project.id, name: "subnet-1", location_id: Location[display_name: TEST_LOCATION].id).subject
+        post "/project/#{project.ubid}/location/#{TEST_LOCATION}/load-balancer/lb1", {
+          private_subnet_id: ps.ubid,
+          stack: LoadBalancer::Stack::IPV4,
+          src_port: "80", dst_port: "8080",
+          health_check_endpoint: "@127.0.0.1:22/x", algorithm: "round_robin",
+          health_check_protocol: "http",
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: health_check_endpoint", {"health_check_endpoint" => "Health check endpoint must be a valid URL path starting with /"})
+        expect(LoadBalancer.count).to eq(0)
+      end
     end
 
     describe "delete" do
@@ -183,6 +197,16 @@ RSpec.describe Clover, "load-balancer" do
 
         expect(last_response.status).to eq(200)
         expect(JSON.parse(last_response.body)["name"]).to eq("lb-1")
+      end
+
+      it "fails for a health check endpoint with a URL glob" do
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/load-balancer/#{lb.name}", {
+          src_port: "80", dst_port: "8080",
+          health_check_endpoint: "/up?[1-999999999]", algorithm: "round_robin", vms: [], cert_enabled: false,
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: health_check_endpoint")
+        expect(lb.reload.health_check_endpoint).to eq("/up")
       end
 
       it "not found" do
