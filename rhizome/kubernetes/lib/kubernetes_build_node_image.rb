@@ -44,7 +44,7 @@ class KubernetesBuildNodeImage
     r "apt-get install -y ca-certificates curl gpg"
 
     r "install -m 0755 -d /etc/apt/keyrings"
-    r "curl -fsSL :url -o :path", url: "#{repo_url}Release.key", path: KEY_PATH
+    r "curl --globoff --disallow-username-in-url -fsSL :url -o :path", url: "#{repo_url}Release.key", path: KEY_PATH
     r "gpg --batch --yes --dearmor -o :keyring :path", keyring: KEYRING, path: KEY_PATH
     r "rm -f :path", path: KEY_PATH
     r "echo :line | tee /etc/apt/sources.list.d/kubernetes.list > /dev/null", line: "deb [signed-by=#{KEYRING}] #{repo_url} /"

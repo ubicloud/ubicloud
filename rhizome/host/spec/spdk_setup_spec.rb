@@ -64,7 +64,7 @@ RSpec.describe SpdkSetup do
       expect(spdk_setup).to receive(:package_url).and_return("package_url")
       expect(spdk_setup).to receive(:puts).with("Downloading SPDK package from package_url")
       expect(spdk_setup).to receive(:install_path).and_return("install_path").at_least(:once)
-      expect(spdk_setup).to receive(:_run_command).with("curl", "-L3", "-o", "/tmp/spdk.tar.gz", "package_url")
+      expect(spdk_setup).to receive(:_run_command).with("curl", "--globoff", "--disallow-username-in-url", "-L3", "-o", "/tmp/spdk.tar.gz", "package_url")
       expect(FileUtils).to receive(:mkdir_p).with("install_path")
       expect(FileUtils).to receive(:cd).with("install_path").and_yield
       expect(spdk_setup).to receive(:_run_command).with("tar", "-xzf", "/tmp/spdk.tar.gz", "--strip-components=1")

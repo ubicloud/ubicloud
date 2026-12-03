@@ -23,7 +23,7 @@ class GcpDualNicNetplan
     metadata() {
       i=0
       while [ "$i" -lt 60 ]; do
-        if value=$(curl -sf -m 2 -H Metadata-Flavor:Google "http://#{METADATA_SERVER}/computeMetadata/v1/instance/$1"); then
+        if value=$(curl --globoff --disallow-username-in-url -sf -m 2 -H Metadata-Flavor:Google "http://#{METADATA_SERVER}/computeMetadata/v1/instance/$1"); then
           printf '%s\\n' "$value" | head -n 1
           return
         fi
