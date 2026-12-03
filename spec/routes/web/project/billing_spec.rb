@@ -88,7 +88,7 @@ RSpec.describe Clover, "billing" do
     it "can create billing info" do
       # rubocop:disable RSpec/VerifiedDoubles
       expect(checkout_sessions_service).to receive(:create).and_return(double(Stripe::Checkout::Session, url: "#{project.path}/billing/success?session_id=session_123"))
-      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "requires_capture", id: "pi_1234567890"))
+      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "requires_capture", id: "pi_1234567890", amount: 100))
       # rubocop:enable RSpec/VerifiedDoubles
       expect(checkout_sessions_service).to receive(:retrieve).with("session_123").and_return({"setup_intent" => "st_123456790"})
       expect(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"customer" => "cs_1234567890", "payment_method" => "pm_1234567890"})
@@ -181,6 +181,58 @@ RSpec.describe Clover, "billing" do
 
         expect(page.status_code).to eq(400)
         expect(page).to have_flash_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
+      end
+    end
+
+    describe "card issued in India" do
+      let(:return_path) { "#{project.path}/billing/success?session_id=session_123" }
+
+      before do
+        allow(checkout_sessions_service).to receive(:retrieve).with("session_123").and_return({"setup_intent" => "st_123456790"})
+        allow(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"customer" => "cs_1234567890", "payment_method" => "pm_1234567890"})
+        allow(payment_methods_service).to receive(:retrieve).with("pm_1234567890").and_return(stripe_object("card" => {"brand" => "visa", "country" => "IN"}))
+      end
+
+      it "pre-authorizes the card on-session with 3D Secure" do
+        allow(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "ACME Inc.", "address" => {"line1" => "MG Road", "country" => "IN"}, "metadata" => {}})
+        expect(payment_intents_service).to receive(:create).with({
+          amount: kind_of(Integer),
+          currency: "usd",
+          confirm: true,
+          capture_method: "manual",
+          customer: "cs_1234567890",
+          payment_method: "pm_1234567890",
+          payment_method_options: {card: {request_three_d_secure: "any"}},
+          return_url: "#{Config.base_url}#{return_path}",
+        }).and_return(stripe_object("id" => "pi_1234567890", "status" => "requires_action", "next_action" => {"redirect_to_url" => {"url" => "#{return_path}&payment_intent=pi_1234567890"}}))
+        expect(payment_intents_service).to receive(:retrieve).with("pi_1234567890").and_return(stripe_object("id" => "pi_1234567890", "status" => "requires_capture", "amount" => 300, "customer" => "cs_1234567890", "payment_method" => "pm_1234567890"))
+
+        visit return_path
+
+        expect(page.title).to eq("Ubicloud - Project Billing")
+        expect(page).to have_flash_notice("Payment method added successfully. $3 is authorized on your card for verification purposes. It's canceled already and depending on your bank, it may take up to two weeks to refund the money.")
+        expect(PaymentMethod[stripe_id: "pm_1234567890"]).to have_attributes(preauth_intent_id: "pi_1234567890", preauth_amount: 300)
+      end
+
+      it "does not add the card when 3D Secure fails" do
+        expect(payment_intents_service).to receive(:retrieve).with("pi_1234567890").and_return(stripe_object("id" => "pi_1234567890", "status" => "requires_payment_method", "amount" => 300, "customer" => "cs_1234567890", "payment_method" => "pm_1234567890"))
+        expect(Clog).to receive(:emit).with("Couldn't pre-authorize card", {card_authorization: {project_id: project.id, customer_stripe_id: "cs_1234567890", payment_intent_status: "requires_payment_method", payment_intent_id: "pi_1234567890"}}).and_call_original
+
+        visit "#{return_path}&payment_intent=pi_1234567890"
+
+        expect(page.status_code).to eq(400)
+        expect(page).to have_flash_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
+        expect(PaymentMethod[stripe_id: "pm_1234567890"]).to be_nil
+      end
+
+      it "does not accept a payment intent of another payment method" do
+        expect(payment_intents_service).to receive(:retrieve).with("pi_1234567890").and_return(stripe_object("id" => "pi_1234567890", "status" => "requires_capture", "amount" => 300, "customer" => "cs_1234567890", "payment_method" => "pm_other"))
+        expect(Clog).to receive(:emit).with("Couldn't pre-authorize card", {card_authorization: {project_id: project.id, customer_stripe_id: "cs_1234567890", payment_intent_mismatch: true, payment_intent_id: "pi_1234567890"}}).and_call_original
+
+        visit "#{return_path}&payment_intent=pi_1234567890"
+
+        expect(page.status_code).to eq(400)
+        expect(PaymentMethod[stripe_id: "pm_1234567890"]).to be_nil
       end
     end
 
@@ -313,7 +365,7 @@ RSpec.describe Clover, "billing" do
       expect(checkout_sessions_service).to receive(:create).with(
         hash_including(billing_address_collection: "auto"),
       ).and_return(double(Stripe::Checkout::Session, url: "#{project.path}/billing/success?session_id=session_123"))
-      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "requires_capture", id: "pi_1234567890"))
+      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "requires_capture", id: "pi_1234567890", amount: 100))
       # rubocop:enable RSpec/VerifiedDoubles
       expect(checkout_sessions_service).to receive(:retrieve).with("session_123").and_return({"setup_intent" => "st_123456790"})
       expect(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"payment_method" => "pm_222222222"})
@@ -343,7 +395,7 @@ RSpec.describe Clover, "billing" do
       expect(checkout_sessions_service).to receive(:create).with(
         hash_including(billing_address_collection: "required"),
       ).and_return(double(Stripe::Checkout::Session, url: "#{project.path}/billing/success?session_id=session_123"))
-      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "requires_capture", id: "pi_1234567890"))
+      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "requires_capture", id: "pi_1234567890", amount: 100))
       # rubocop:enable RSpec/VerifiedDoubles
       expect(checkout_sessions_service).to receive(:retrieve).with("session_123").and_return({"setup_intent" => "st_123456790"})
       expect(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"payment_method" => "pm_222222222"})

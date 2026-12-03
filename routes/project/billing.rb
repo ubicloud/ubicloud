@@ -165,8 +165,9 @@ class Clover
 
       r.get "success" do
         handle_validation_failure("project/billing")
+        session_id = typecast_params.nonempty_str!("session_id")
         begin
-          checkout_session = StripeClient.checkout.sessions.retrieve(typecast_params.nonempty_str!("session_id"))
+          checkout_session = StripeClient.checkout.sessions.retrieve(session_id)
         rescue Stripe::InvalidRequestError
           raise_web_error("We couldn't add your payment method. Please try again or contact our support team at support@ubicloud.com.")
         end
@@ -192,20 +193,34 @@ class Clover
           # better to detect fraud then pre-authorizing fixed amount.
           # That money will be kept until next billing period and if
           # it's not a fraud, it will be applied to the invoice.
-          preauth_amount = [100, 200, 300, 400, 500].sample
-          payment_intent = StripeClient.payment_intents.create({
-            amount: preauth_amount,
-            currency: "usd",
-            confirm: true,
-            off_session: true,
-            capture_method: "manual",
-            customer: customer_stripe_id,
-            payment_method: stripe_id,
-          })
+          if (payment_intent_id = typecast_params.nonempty_str("payment_intent"))
+            payment_intent = StripeClient.payment_intents.retrieve(payment_intent_id)
+          else
+            preauth_params = {
+              amount: [100, 200, 300, 400, 500].sample,
+              currency: "usd",
+              confirm: true,
+              capture_method: "manual",
+              customer: customer_stripe_id,
+              payment_method: stripe_id,
+            }
+            # RBI rules make Indian issuers decline foreign charges that skip 3D Secure.
+            if stripe_payment_method["card"]["country"] == "IN"
+              preauth_params[:payment_method_options] = {card: {request_three_d_secure: "any"}}
+              preauth_params[:return_url] = "#{Config.base_url}#{@project.path}/billing/success?session_id=#{session_id}"
+            else
+              preauth_params[:off_session] = true
+            end
+            payment_intent = StripeClient.payment_intents.create(preauth_params)
+          end
         rescue Stripe::StripeError => e
           failure = {error_class: e.class.name, code: e.code, decline_code: e.error&.decline_code, message: e.message, payment_intent_id: e.error&.payment_intent&.id}
         else
-          unless payment_intent.status == "requires_capture"
+          if payment_intent_id && (payment_intent.customer != customer_stripe_id || payment_intent.payment_method != stripe_id)
+            failure = {payment_intent_mismatch: true, payment_intent_id: payment_intent.id}
+          elsif payment_intent.status == "requires_action"
+            three_d_secure_url = payment_intent.next_action.redirect_to_url.url
+          elsif payment_intent.status != "requires_capture"
             failure = {payment_intent_status: payment_intent.status, payment_intent_id: payment_intent.id}
           end
         end
@@ -215,6 +230,9 @@ class Clover
           raise_web_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
         end
 
+        r.redirect three_d_secure_url if three_d_secure_url
+
+        preauth_amount = payment_intent.amount
         DB.transaction do
           unless (billing_info = @project.billing_info)
             billing_info = BillingInfo.create(stripe_id: customer_stripe_id)
