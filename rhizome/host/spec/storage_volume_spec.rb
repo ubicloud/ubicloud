@@ -332,6 +332,15 @@ RSpec.describe StorageVolume do
 
       encrypted_sv.create_empty_disk_file
     end
+
+    it "preallocates the disk file when asked" do
+      expect(FileUtils).to receive(:touch).with(disk_file)
+      expect(File).to receive(:truncate).with(disk_file, 1024 * 1024 * 1024)
+      expect(encrypted_sv).to receive(:_run_command).with("fallocate", "-l", (1024 * 1024 * 1024).to_s, disk_file)
+      expect(encrypted_sv).to receive(:set_disk_file_permissions)
+
+      encrypted_sv.create_empty_disk_file(disk_size_mib: 1024, preallocate: true)
+    end
   end
 
   describe "#vhost_backend_disk_size_mib" do

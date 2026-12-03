@@ -48,6 +48,7 @@ class StorageVolume
     @track_written = params.fetch("track_written", false)
     @stripe_sector_count_shift = Integer(params.fetch("stripe_sector_count_shift", 11))
     @allow_disposable_volume_optimizations = params.fetch("allow_disposable_volume_optimizations", false)
+    @preallocate = params.fetch("preallocate", false)
     @allowed_cpus = params["allowed_cpus"]
     @archive_source = params["archive_source"]
     @remote_source = params["remote_source"]
@@ -84,7 +85,7 @@ class StorageVolume
     encryption_key = generate_data_encryption_key
 
     if @vhost_backend_version
-      create_empty_disk_file(disk_size_mib: vhost_backend_disk_size_mib)
+      create_empty_disk_file(disk_size_mib: vhost_backend_disk_size_mib, preallocate: @preallocate)
       prep_vhost_backend(encryption_key, key_wrapping_secrets)
       return
     end
@@ -665,9 +666,10 @@ class StorageVolume
     [nominal_mib, source_mib].max
   end
 
-  def create_empty_disk_file(disk_size_mib: @disk_size_gib * 1024)
+  def create_empty_disk_file(disk_size_mib: @disk_size_gib * 1024, preallocate: false)
     FileUtils.touch(disk_file)
     File.truncate(disk_file, disk_size_mib * 1024 * 1024)
+    r "fallocate", "-l", (disk_size_mib * 1024 * 1024).to_s, disk_file if preallocate
 
     set_disk_file_permissions
   end
