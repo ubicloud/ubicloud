@@ -105,7 +105,7 @@ class Clover
     # Same as above, moved the size validation here to not allow users to
     # pass gpu instance while creating a VM.
     if assemble_params[:size]
-      parsed_size = (Option::VmSizes.find { it.gpu_count && it.name == assemble_params[:size] } if @location.dedicated) ||
+      parsed_size = (Option::VmSizes.find { it.dedicated && it.name == assemble_params[:size] } if @location.dedicated) ||
         Validation.validate_vm_size(assemble_params[:size], "x64", only_visible: true)
     end
 
@@ -249,18 +249,19 @@ class Clover
     end
 
     gpu_size_devices = Option::VmSizes.filter_map(&:gpu_device).uniq
-    options.add_option(name: "size", values: Option::VmSizes.select { it.visible || it.gpu_count }.map(&:display_name), parent: (@show_gpu == false) ? "family" : "gpu") do |location, family, *gpu, size|
+    options.add_option(name: "size", values: Option::VmSizes.select { it.visible || it.dedicated }.map(&:display_name), parent: (@show_gpu == false) ? "family" : "gpu") do |location, family, *gpu, size|
       vm_size = Option::VmSizes.find { it.display_name == size && it.arch == "x64" }
       next false unless vm_size.family == family
+      next false if vm_size.dedicated && !location.dedicated
 
       if vm_size.gpu_count
-        location.dedicated && gpu == ["#{vm_size.gpu_count}:#{vm_size.gpu_device}"]
+        gpu == ["#{vm_size.gpu_count}:#{vm_size.gpu_device}"]
       else
         !(location.dedicated && gpu_size_devices.include?(gpu.first.to_s.split(":", 2).last))
       end
     end
 
-    options.add_option(name: "storage_size", values: ["10", "20", "40", "80", "160", "320", "600", "640", "1200", "1600", "2400", "3200"], parent: "size") do |location, family, *, size, storage_size|
+    options.add_option(name: "storage_size", values: ["10", "20", "40", "80", "160", "320", "600", "640", "800", "1200", "1600", "2400", "3200"], parent: "size") do |location, family, *, size, storage_size|
       vm_size = Option::VmSizes.find { it.display_name == size && it.arch == "x64" }
       vm_size.storage_size_options.include?(storage_size.to_i)
     end

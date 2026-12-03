@@ -678,6 +678,19 @@ RSpec.describe Clover, "vm" do
         expect(size_classes["standard-30"]).to include(include("form_location_#{ps.ubid}", "form_gpu_4:3182"))
       end
 
+      it "offers sizes for dedicated locations without gpus only in dedicated locations" do
+        dedicated = Location[name: "eu-west-u1-dedicated"]
+        Prog::Vm::HostNexus.assemble("::1", location_id: dedicated.id).subject.update(project_id: project.id)
+
+        visit "#{project.path}/vm/create"
+
+        size_classes = ->(size) { page.all("input[name=size][value=#{size}]", visible: :all).map { it.find(:xpath, "..", visible: :all)[:class].split } }
+        expect(size_classes["standard-120"]).not_to be_empty
+        expect(size_classes["standard-120"]).to all(include("form_location_#{dedicated.ubid}"))
+        expect(size_classes["standard-60"]).to include(include("form_location_#{Location[Location::HETZNER_FSN1_ID].ubid}"))
+        expect(page).to have_content "120 vCPUs / 480 GB RAM"
+      end
+
       it "cannot create a virtual machine with gpu if feature switch is disabled" do
         project
         vmh = Prog::Vm::HostNexus.assemble("::1", location_id: Location::HETZNER_FSN1_ID).subject

@@ -422,6 +422,35 @@ RSpec.describe Clover, "vm" do
       end
     end
 
+    describe "with a size for dedicated locations without gpus" do
+      before do
+        create_vm_host(location_id: Location[name: "eu-west-u1-dedicated"].id, project_id: project.id)
+      end
+
+      it "succeeds in dedicated locations with one volume, exempt from the vcpu quota" do
+        post "/project/#{project.ubid}/location/eu-west-u1-dedicated/vm/test-vm", {public_key: "ssh key", size: "standard-120", storage_size: 1600}.to_json
+
+        expect(last_response.status).to eq(200)
+        vm = Vm.first(name: "test-vm")
+        expect(vm.values.slice(:family, :vcpus, :memory_gib)).to eq(family: "standard", vcpus: 120, memory_gib: 480)
+        frame = vm.strand.stack.first
+        expect(frame["storage_volumes"].map { it["size_gib"] }).to eq([1600])
+        expect(frame["gpu_count"]).to eq(0)
+      end
+
+      it "fails outside dedicated locations" do
+        post "/project/#{project.ubid}/location/#{TEST_LOCATION}/vm/test-vm", {public_key: "ssh key", size: "standard-120"}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: size", {"size" => "\"standard-120\" is not a valid virtual machine size. Available sizes: #{Option::VmSizes.select { it.visible && it.arch == "x64" }.map(&:name)}"})
+      end
+
+      it "fails with another storage size" do
+        post "/project/#{project.ubid}/location/eu-west-u1-dedicated/vm/test-vm", {public_key: "ssh key", size: "standard-120", storage_size: 40}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: storage_size", {"storage_size" => "Storage size must be one of the following: 800, 1600"})
+      end
+    end
+
     it "succeeds with gpu count of zero" do
       post "/project/#{project.ubid}/location/#{TEST_LOCATION}/vm/test-vm", {
         public_key: "ssh key",
