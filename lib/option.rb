@@ -227,13 +227,15 @@ module Option
   IoLimits = Data.define(:max_read_mbytes_per_sec, :max_write_mbytes_per_sec)
   NO_IO_LIMITS = IoLimits.new(nil, nil)
 
-  VmSize = Struct.new(:name, :family, :vcpus, :cpu_percent_limit, :cpu_burst_percent_limit, :memory_gib, :storage_size_options, :io_limits, :vring_workers, :visible, :arch, :gpu_count, :gpu_device) do
+  VmSize = Struct.new(:name, :family, :vcpus, :cpu_percent_limit, :cpu_burst_percent_limit, :memory_gib, :storage_size_options, :io_limits, :vring_workers, :visible, :arch, :gpu_count, :gpu_device, :dedicated) do
     alias_method :display_name, :name
   end
   VmSizes = [2, 4, 8, 16, 30, 60].map {
     storage_size_options = [it * 20, it * 40]
     VmSize.new("standard-#{it}", "standard", it, it * 100, 0, it * 4, storage_size_options, NO_IO_LIMITS, vring_workers(it), true, "x64")
-  }.concat([2, 4, 8, 16, 30, 60].map {
+  }.push(
+    VmSize.new("standard-120", "standard", 120, 12000, 0, 480, [800, 1600], NO_IO_LIMITS, vring_workers(120), false, "x64", nil, nil, true),
+  ).concat([2, 4, 8, 16, 30, 60].map {
     storage_size_options = [it * 20, it * 40]
     VmSize.new("standard-#{it}", "standard", it, it * 100, 0, (it * 3.2).to_i, storage_size_options, NO_IO_LIMITS, vring_workers(it), false, "arm64")
   }).concat([2, 4, 8, 16, 30].map {
@@ -241,7 +243,7 @@ module Option
     VmSize.new("premium-#{it}", "premium", it, it * 100, 0, it * 4, storage_size_options, NO_IO_LIMITS, vring_workers(it), false, "x64")
   }).concat([1, 2, 4, 8].map { |gpu_count|
     vcpus = gpu_count * 24
-    VmSize.new("b300-#{gpu_count}", "standard", vcpus, vcpus * 100, 0, gpu_count * 216, [1600, 3200], NO_IO_LIMITS, vring_workers(16), false, "x64", gpu_count, "3182")
+    VmSize.new("b300-#{gpu_count}", "standard", vcpus, vcpus * 100, 0, gpu_count * 216, [1600, 3200], NO_IO_LIMITS, vring_workers(16), false, "x64", gpu_count, "3182", true)
   }).concat([1, 2].map {
     storage_size_options = [it * 10, it * 20]
     io_limits = IoLimits.new(it * 50, it * 50)
