@@ -7,10 +7,12 @@ class Prog::RolloutRhizome < Prog::Base
     :initial_vm_ids, :initial_vms_keypair
 
   def self.assemble(vm_project_id: Config.rollouts_project_id, gap: 30, auto_exit: false, started_by: nil)
+    unavailable_ids = Strand.where(label: "unavailable").select(:id)
     vm_host_ds = VmHost
       .order(Sequel.function(:random))
       .where(allocation_state: "accepting")
       .where { total_cores >= used_cores + 4 }
+      .exclude(id: unavailable_ids)
 
     vm_memory_gib = Option::VmSizes.find { it.name == Prog::Vm::Nexus::DEFAULT_SIZE && it.arch == "x64" }.memory_gib
 
@@ -52,7 +54,7 @@ class Prog::RolloutRhizome < Prog::Base
     ]
 
     remaining_host_ids = VmHost
-      .order(:created_at)
+      .order(Sequel.case({{id: unavailable_ids} => 1}, 0), :created_at)
       .exclude(id: initial_host_ids + initial_github_runner_host_ids)
       .where(location_id: location_ids)
       .select_map(:id)

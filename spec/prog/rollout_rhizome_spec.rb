@@ -83,6 +83,19 @@ RSpec.describe Prog::RolloutRhizome do
       expect(st.stack.first["initial_host_ids"]).to eq([wdc2_host.id])
     end
 
+    it "skips unavailable hosts as initial hosts and rolls out to them last" do
+      Strand.create_with_id(fsn1_host, prog: "Vm::HostNexus", label: "unavailable")
+      Strand.create_with_id(hel1_host, prog: "Vm::HostNexus", label: "wait")
+      ghr_hosts.each { Strand.create_with_id(it, prog: "Vm::HostNexus", label: "unavailable") }
+      Address.create(cidr: "1.1.1.0/30", routed_to_host_id: fsn1_host.id).populate_ipv4_addresses
+      Address.create(cidr: "2.1.1.0/30", routed_to_host_id: wdc2_host.id).populate_ipv4_addresses
+      frame = described_class.assemble(vm_project_id: project_id).stack.first
+
+      expect(frame["initial_host_ids"]).to eq([wdc2_host.id])
+      expect(frame["initial_github_runner_host_ids"]).to eq([])
+      expect(frame["remaining_host_ids"]).to eq([hel1_host.id, fsn1_host.id, *ghr_hosts.map(&:id)])
+    end
+
     it "skips an initial host without enough free hugepages for the rollout VM" do
       fsn1_host.update(total_hugepages_1g: 8, used_hugepages_1g: 8)
       Address.create(cidr: "1.1.1.0/30", routed_to_host_id: fsn1_host.id).populate_ipv4_addresses
