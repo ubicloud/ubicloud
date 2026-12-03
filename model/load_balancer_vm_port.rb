@@ -56,7 +56,7 @@ class LoadBalancerVmPort < Sequel::Model
     else
       kw[:address] = "#{load_balancer.hostname}:#{load_balancer_port.dst_port}:#{(address.version == 6) ? "[#{address}]" : address}"
       kw[:health_check_url] = load_balancer.health_check_url(use_endpoint: true)
-      "sudo ip netns exec :vm_name curl --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url"
+      "sudo ip netns exec :vm_name curl --globoff --disallow-username-in-url --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url"
     end
 
     [cmd, kw]

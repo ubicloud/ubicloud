@@ -46,13 +46,13 @@ RSpec.describe LoadBalancerVmPort do
       it "returns the correct command" do
         lb = lb_vm_port.load_balancer_port.load_balancer
         lb.update(health_check_protocol: "http")
-        expect(lb_vm_port.health_check_cmd(:ipv4)).to eq(["sudo ip netns exec :vm_name curl --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
+        expect(lb_vm_port.health_check_cmd(:ipv4)).to eq(["sudo ip netns exec :vm_name curl --globoff --disallow-username-in-url --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
           {address: "#{lb.hostname}:8080:192.168.1.1",
            dst_port: 8080,
            health_check_url: "http://#{lb.hostname}:8080/up",
            timeout: 15,
            vm_name: vm.inhost_name}])
-        expect(lb_vm_port.health_check_cmd(:ipv6)).to eq(["sudo ip netns exec :vm_name curl --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
+        expect(lb_vm_port.health_check_cmd(:ipv6)).to eq(["sudo ip netns exec :vm_name curl --globoff --disallow-username-in-url --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
           {address: "#{lb.hostname}:8080:[2a01:4f8:10a:128b:814c::2]",
            dst_port: 8080,
            health_check_url: "http://#{lb.hostname}:8080/up",
@@ -69,13 +69,13 @@ RSpec.describe LoadBalancerVmPort do
            vm_name: vm.inhost_name}])
 
         lb.update(health_check_protocol: "https")
-        expect(lb_vm_port.health_check_cmd(:ipv4)).to eq(["sudo ip netns exec :vm_name curl --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
+        expect(lb_vm_port.health_check_cmd(:ipv4)).to eq(["sudo ip netns exec :vm_name curl --globoff --disallow-username-in-url --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
           {address: "#{lb.hostname}:8080:192.168.1.1",
            dst_port: 8080,
            health_check_url: "https://#{lb.hostname}:8080/up",
            timeout: 15,
            vm_name: vm.inhost_name}])
-        expect(lb_vm_port.health_check_cmd(:ipv6)).to eq(["sudo ip netns exec :vm_name curl --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
+        expect(lb_vm_port.health_check_cmd(:ipv6)).to eq(["sudo ip netns exec :vm_name curl --globoff --disallow-username-in-url --insecure --resolve :address --max-time :timeout --silent --output /dev/null --write-out '%{http_code}' :health_check_url",
           {address: "#{lb.hostname}:8080:[2a01:4f8:10a:128b:814c::2]",
            dst_port: 8080,
            health_check_url: "https://#{lb.hostname}:8080/up",
