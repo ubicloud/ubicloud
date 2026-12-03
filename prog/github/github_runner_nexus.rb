@@ -45,9 +45,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   def pick_vm
     # Pool VMs are provisioned in github-runners without installation context,
-    # so allocate a fresh VM if the location preferences exclude github-runners.
-    excludes_pool_location = installation.allocator_preferences.values_at("location_filter", "location_preference").any? { it && !it.include?(Location::GITHUB_RUNNERS_ID) }
-    skip_pool = project.get_ff_skip_runner_pool || (alien_allowed? && github_runner.spill_over_set?) || excludes_pool_location
+    # so allocate a fresh VM if the location preferences exclude github-runners,
+    # or if the installation prefers specific server models.
+    prefs = installation.allocator_preferences
+    excludes_pool_location = prefs.values_at("location_filter", "location_preference").any? { it && !it.include?(Location::GITHUB_RUNNERS_ID) }
+    skip_pool = project.get_ff_skip_runner_pool || (alien_allowed? && github_runner.spill_over_set?) || excludes_pool_location || prefs["server_model_preference"]&.any?
 
     vm_size = if installation.premium_runner_enabled? || installation.free_runner_upgrade?
       "premium-#{label_data["vcpus"]}"

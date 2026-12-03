@@ -74,9 +74,9 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       gpu_count = self.gpu_count || 0
       gpu_device = self.gpu_device || nil
       runner = GithubRunner.first(vm_id: vm.id) if vm.location_id == Location::GITHUB_RUNNERS_ID
-      allocation_state_filter, location_filter, location_preference, host_filter, family_filter =
+      allocation_state_filter, location_filter, location_preference, server_model_preference, host_filter, family_filter =
         if force_host_id
-          [[], [], [], [force_host_id], []]
+          [[], [], [], [], [force_host_id], []]
         elsif vm.location_id == Location::GITHUB_RUNNERS_ID
           installation = runner&.installation
           prefs = installation&.allocator_preferences || {}
@@ -95,11 +95,12 @@ class Prog::Vm::Metal::Nexus < Prog::Base
             ["accepting"],
             prefs["location_filter"] || runner_location_filter,
             prefs["location_preference"] || [Location::GITHUB_RUNNERS_ID],
+            prefs["server_model_preference"] || [],
             [],
             runner_family_filter,
           ]
         else
-          [["accepting"], [vm.location_id], [], [], [vm.family]]
+          [["accepting"], [vm.location_id], [], [], [], [vm.family]]
         end
       family_filter = ["standard"] if vm.family == "burstable"
       os_filter = CH_VERSION_OS_VERSIONS[ch_version]
@@ -110,6 +111,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
         allocation_state_filter:,
         location_filter:,
         location_preference:,
+        server_model_preference:,
         host_filter:,
         host_exclusion_filter:,
         data_center_exclusion_filter:,
