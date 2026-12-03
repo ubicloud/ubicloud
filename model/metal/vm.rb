@@ -132,6 +132,7 @@ class Vm < Sequel::Model
       "stripe_sector_count_shift" => 6,
       "seg_count_max" => 64,
       "seg_size_max" => 4096,
+      "preallocate" => true,
     }.freeze
 
     def runner_storage_tuning?(volume)
