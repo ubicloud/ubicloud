@@ -654,6 +654,47 @@ RSpec.describe Clover, "billing" do
         expect(find_by_id("invoice-total").text).to eq "€%0.02f" % (content["cost"] * 0.5)
       end
 
+      it "shows the projected total on the current usage summary" do
+        allow(Time).to receive(:now).and_return(Time.utc(2026, 11, 15))
+        expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return({"name" => "John Doe", "address" => {"country" => "NL"}, "metadata" => {}}).once
+        br = billing_record(Time.utc(2026, 11), nil)
+        sub = (br.amount * 672 * 60 * br.billing_rate["unit_price"]).round(3)
+        cost = (sub + (sub * 0.21).round(3)).round(3)
+
+        visit "#{project.path}/billing/invoice/current"
+
+        expect(find_by_id("projected-total").text).to eq "Projected by November 30: #{"$%0.02f" % cost}"
+        expect(find_by_id("projected-caption").text).to eq "If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage."
+      end
+
+      it "does not show the projected total when nothing keeps running" do
+        allow(Time).to receive(:now).and_return(Time.utc(2026, 11, 15))
+        expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return({"name" => "John Doe", "address" => {"country" => "US"}, "metadata" => {}}).once
+        BillingRecord.create(
+          project_id: project.id,
+          resource_id: GithubRunner.generate_uuid,
+          resource_name: "runner",
+          span: Sequel::Postgres::PGRange.new(Time.utc(2026, 11, 2), Time.utc(2026, 11, 3)),
+          billing_rate_id: BillingRate.from_resource_properties("GitHubRunnerMinutes", "standard-2", "global", false, BILLING_RATE_ACTIVE_AT)["id"],
+          amount: 10_000,
+        )
+
+        visit "#{project.path}/billing/invoice/current"
+
+        expect(page.has_css?("#projected-total")).to be false
+      end
+
+      it "does not show the projected total before last month's invoice is saved" do
+        allow(Time).to receive(:now).and_return(Time.utc(2026, 12, 2))
+        expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return({"name" => "John Doe", "address" => {"country" => "US"}, "metadata" => {}}).once
+        billing_record(Time.utc(2026, 11, 25), nil)
+        Invoice.create(project_id: project.id, content: {"invoice_version" => 2, "resources" => [], "subtotal" => 1.0, "discounts" => [], "credits" => [], "discount" => 0.0, "credit" => 0.0, "cost" => 1.0}, begin_time: Time.utc(2026, 10), end_time: Time.utc(2026, 11), invoice_number: "1", status: "paid")
+
+        visit "#{project.path}/billing/invoice/current"
+
+        expect(page.has_css?("#projected-total")).to be false
+      end
+
       it "shows a named resource discount and credit on the per-item line" do
         expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "John Doe", "address" => {"country" => "NL"}, "metadata" => {}}).at_least(:once)
         bi = billing_record(Time.utc(2023, 6), Time.utc(2023, 7))

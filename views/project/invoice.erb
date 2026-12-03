@@ -25,6 +25,17 @@
     CONTENT
   end.join %>
 
+<% if @projected_invoice
+     month_day = (@projected_invoice.end_time - 1).strftime("%B %-d")
+     footer_content << <<~CONTENT
+       <dl id="projected-total" class="grid grid-cols-3 gap-x-3 text-sm">
+         <dt class="text-right text-gray-500 col-span-2">Projected by #{month_day}:</dt>
+         <dd class="text-gray-500">#{money(@projected_invoice.cost)}</dd>
+       </dl>
+       <p id="projected-caption" class="max-w-sm justify-self-end text-left text-xs text-gray-500">If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage.</p>
+     CONTENT
+   end %>
+
 <div class="grid gap-6">
   <div class="md:flex md:items-center md:justify-between text-2xl">
     <div class="min-w-0 flex-1">This invoice will be finalized on the first day of next month</div>

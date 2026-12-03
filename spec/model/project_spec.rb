@@ -192,6 +192,36 @@ RSpec.describe Project do
     end
   end
 
+  describe "#projected_invoice" do
+    def create_vm_record(span)
+      vm = create_vm(project_id: project.id)
+      BillingRecord.create(
+        project_id: project.id,
+        resource_id: vm.id,
+        resource_name: vm.name,
+        span:,
+        billing_rate_id: BillingRate.from_resource_properties("VmVCpu", vm.family, vm.location.name, false, BILLING_RATE_ACTIVE_AT)["id"],
+        amount: vm.vcpus,
+      )
+    end
+
+    it "projects an open vm record to the end of the month with the duration cap" do
+      br = create_vm_record(Sequel::Postgres::PGRange.new(Time.utc(2026, 11), nil))
+
+      invoice = project.projected_invoice(now: Time.utc(2026, 11, 15))
+
+      expect(invoice.begin_time).to eq(Time.utc(2026, 11))
+      expect(invoice.end_time).to eq(Time.utc(2026, 12))
+      expect(invoice.subtotal).to eq((br.amount * 672 * 60 * br.billing_rate["unit_price"]).round(3))
+    end
+
+    it "projects into the next year when the current month is December" do
+      invoice = project.projected_invoice(now: Time.utc(2026, 12, 15))
+
+      expect(invoice.end_time).to eq(Time.utc(2027, 1))
+    end
+  end
+
   it "sets and gets feature flags" do
     mod = Module.new
     described_class.feature_flag(:dummy_flag1, :dummy_flag2, into: mod)
