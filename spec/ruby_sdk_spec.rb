@@ -56,24 +56,33 @@ RSpec.describe Ubicloud do
     expect(ubi.vm.new(location: "eu-central-h1", name: "test-vm", firewalls: object).firewalls).to eq object
   end
 
-  it "Model.list retrieves all pages" do
+  it "Model.list retrieves only the first page by default" do
     adapter = instance_double(Ubicloud::Adapter)
-    expect(adapter).to receive(:get).with("vm", nil).and_return({items: [{id: "a"}, {id: "b"}], count: 3})
-    expect(adapter).to receive(:get).with("vm", {start_after: "b"}).and_return({items: [{id: "c"}], count: 3})
-    expect(Ubicloud::Vm.list(adapter).map { it.values[:id] }).to eq(%w[a b c])
+    expect(adapter).to receive(:get).with("vm").and_return({items: [{id: "a"}], count: 2})
+    expect(Ubicloud::Vm.list(adapter).map(&:id)).to eq(["a"])
   end
 
-  it "BaseList.list retrieves all pages" do
+  it "Model.list passes pagination and location to the API for each requested page" do
     adapter = instance_double(Ubicloud::Adapter)
-    expect(adapter).to receive(:get).with("github", nil).and_return({items: [{id: "a"}], count: 2})
-    expect(adapter).to receive(:get).with("github", {start_after: "a"}).and_return({items: [{id: "b"}], count: 2})
-    expect(Ubicloud::GithubInstallation.list(adapter).map { it.values[:id] }).to eq(%w[a b])
+    path = "location/eu-central-h1/vm"
+    expect(adapter).to receive(:get).with(path, {page_size: 1}).and_return({items: [{id: "a"}], count: 2})
+    expect(adapter).to receive(:get).with(path, {page_size: 1, start_after: "a"}).and_return({items: [{id: "b"}], count: 2})
+
+    first_page = Ubicloud::Vm.list(adapter, location: "eu-central-h1", page_size: 1)
+    expect(first_page.map(&:id)).to eq(["a"])
+    expect(Ubicloud::Vm.list(adapter, location: "eu-central-h1", page_size: 1, start_after: first_page.last.id).map(&:id)).to eq(["b"])
+  end
+
+  it "BaseList.list passes the pagination cursor and returns an empty array at the end" do
+    adapter = instance_double(Ubicloud::Adapter)
+    expect(adapter).to receive(:get).with("github", {start_after: "b"}).and_return({items: [], count: 2})
+    expect(Ubicloud::GithubInstallation.list(adapter, start_after: "b")).to eq([])
   end
 
   it "BaseList.list handles responses without count" do
     adapter = instance_double(Ubicloud::Adapter)
-    expect(adapter).to receive(:get).with("ssh-public-key", nil).and_return({items: [{id: "a"}, {id: "b"}]})
-    expect(Ubicloud::SshPublicKey.list(adapter).map { it.values[:id] }).to eq(%w[a b])
+    expect(adapter).to receive(:get).with("ssh-public-key").and_return({items: [{id: "a"}, {id: "b"}]})
+    expect(Ubicloud::SshPublicKey.list(adapter).map(&:id)).to eq(%w[a b])
   end
 
   it "Model.list raises for location including /" do

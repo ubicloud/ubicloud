@@ -24,10 +24,11 @@ module Ubicloud
         new(adapter, adapter.post("location/#{location}/#{fragment}/#{name}", _create_params(params)))
       end
 
-      # Return an array of all model instances you have access to in Ubicloud. If the
-      # +location+ keyword argument is given, only return model instances for that location.
-      # Retrieves all pages of results from the API.
-      def list(adapter, location: nil)
+      # Return an array of model instances from a single page. If +location+
+      # is given, only return model instances for that location. For paginated
+      # endpoints, use +page_size+ to limit the page and +start_after+ to
+      # continue after the last instance's id.
+      def list(adapter, location: nil, page_size: nil, start_after: nil)
         path = if location
           raise Error, "invalid location: #{location.inspect}" if location.include?("/")
 
@@ -36,7 +37,7 @@ module Ubicloud
           fragment
         end
 
-        _list_items(adapter, path).map { new(adapter, it) }
+        _list_page(adapter, path, page_size:, start_after:)
       end
     end
 

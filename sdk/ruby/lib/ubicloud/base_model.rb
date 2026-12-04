@@ -27,9 +27,11 @@ module Ubicloud
   end
 
   module BaseList
-    # Return a list of model instances.
-    def list(adapter)
-      _list_items(adapter, fragment).map { new(adapter, it) }
+    # Return an array of model instances from a single page. For paginated
+    # endpoints, use +page_size+ to limit the page and +start_after+ to
+    # continue after the last instance's id.
+    def list(adapter, page_size: nil, start_after: nil)
+      _list_page(adapter, fragment, page_size:, start_after:)
     end
   end
 
@@ -55,22 +57,15 @@ module Ubicloud
 
       private
 
-      # Retrieve all items at the given path, following the start_after
-      # cursor until every page has been read.  Endpoints that do not paginate
-      # (no +count+ in the response) return a single page.
-      def _list_items(adapter, path)
-        items = []
-        params = nil
-        loop do
-          page = adapter.get(path, params)
-          page_items = page[:items]
-          items.concat(page_items)
-          count = page[:count]
-          break if count.nil? || page_items.empty? || items.length >= count
-
-          params = {start_after: page_items.last[:id]}
+      # Build model instances from a single API request.
+      def _list_page(adapter, path, page_size:, start_after:)
+        response = if page_size.nil? && start_after.nil?
+          adapter.get(path)
+        else
+          adapter.get(path, {page_size:, start_after:}.compact)
         end
-        items
+
+        response[:items].map { new(adapter, it) }
       end
 
       # Used by models to set defaults for parameters.  Overrides the _create_params
