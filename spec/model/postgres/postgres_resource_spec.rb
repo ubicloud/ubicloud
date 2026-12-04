@@ -1723,6 +1723,70 @@ RSpec.describe PostgresResource do
     end
   end
 
+  describe "upgrade retries" do
+    let(:primary) do
+      create_postgres_server(resource: postgres_resource, timeline:).tap do |server|
+        server.update(version: "17")
+        server.strand.update(label: "wait")
+      end
+    end
+    let(:failed_workflow) do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id,
+        schedule: Time.now + 6 * 60 * 60, stack: [{"subject_id" => postgres_resource.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+    end
+
+    before do
+      primary
+      postgres_resource.update(target_version: "18")
+      failed_workflow
+    end
+
+    it "wakes the existing workflow at the same target version and reports the retry as running" do
+      expect(postgres_resource.upgrade_retryable?).to be true
+      postgres_resource.retry_upgrade
+
+      expect(failed_workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+      expect(failed_workflow.reload.schedule).to be <= Time.now
+      expect(postgres_resource.reload.target_version).to eq("18")
+      expect(postgres_resource.upgrade_stage).to eq("start")
+      expect(postgres_resource.upgrade_status).to eq("running")
+      expect(postgres_resource.upgrade_failure).to eq({})
+      expect(postgres_resource.upgrade_retryable?).to be false
+      expect(postgres_resource.strand.children_dataset.count).to eq(1)
+    end
+
+    it "rejects a retry without a failed workflow" do
+      failed_workflow.destroy
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+    end
+
+    it "rejects failures that require recovery" do
+      failed_workflow.update(stack: [{"subject_id" => postgres_resource.id}])
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+    end
+
+    it "rejects a retry when the primary is unavailable" do
+      primary.strand.update(label: "unavailable")
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+    end
+
+    it "rejects a retry when fencing is queued" do
+      primary.incr_fence
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+    end
+
+    it "rejects a retry during failover" do
+      primary.incr_planned_take_over
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+    end
+
+    it "does not queue duplicate retries" do
+      postgres_resource.retry_upgrade
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+      expect(failed_workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+    end
+  end
+
   describe "#can_upgrade?" do
     it "returns true if the postgres resource can be upgraded" do
       postgres_resource.update(target_version: "16")

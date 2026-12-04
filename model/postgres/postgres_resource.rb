@@ -503,7 +503,11 @@ class PostgresResource < Sequel::Model
   end
 
   def upgrade_stage
-    strand.children_dataset.first(prog: "Postgres::ConvergePostgresResource")&.label
+    workflow = strand.children_dataset.first(prog: "Postgres::ConvergePostgresResource")
+    return unless workflow
+    return "start" if workflow.label == "upgrade_failed" && !workflow.semaphores_dataset.where(name: "retry_upgrade").empty?
+
+    workflow.label
   end
 
   def upgrade_status
@@ -518,7 +522,26 @@ class PostgresResource < Sequel::Model
 
   def upgrade_failure
     strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+      .exclude(id: Semaphore.where(name: "retry_upgrade").select(:strand_id))
       .get(:stack)&.first || {}
+  end
+
+  def upgrade_retryable?(failure: upgrade_failure)
+    failure["upgrade_retryable"] == true && ready_for_upgrade_retry?
+  end
+
+  def ready_for_upgrade_retry?
+    representative_server.strand.label == "wait" && !representative_server.fence_set?(cached: false) && !ongoing_failover?
+  end
+
+  def retry_upgrade
+    DB.transaction do
+      lock!
+      workflow = strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed").for_update.first
+      fail Validation::ValidationFailed.new({upgrade: "This upgrade cannot be retried while the database is unavailable or requires recovery"}) unless workflow && upgrade_retryable?
+
+      Semaphore.incr(workflow.id, :retry_upgrade)
+    end
   end
 
   def can_upgrade?

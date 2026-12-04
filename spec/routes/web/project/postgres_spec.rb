@@ -2049,6 +2049,7 @@ RSpec.describe Clover, "postgres" do
 
         visit "#{project.path}#{pg.path}/upgrade"
         expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_css("#upgrade-stage-start")
       end
 
       it "shows database unavailability when upgrade is in progress" do
@@ -2073,6 +2074,7 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "Database upgrade failed"
         expect(page).to have_css('[role="alert"]', text: "Database upgrade failed")
         expect(page).to have_no_css('[id^="upgrade-stage-"]')
+        expect(page).to have_no_button("Retry Upgrade")
       end
 
       it "shows latest version message if the database is already on the latest version" do
@@ -2104,6 +2106,38 @@ RSpec.describe Clover, "postgres" do
         end
         expect(page).to have_no_css("#flash-error")
         expect(page).to have_no_css('[id^="upgrade-stage-"]')
+      end
+
+      it "lets the user retry an eligible failed upgrade at its existing target version" do
+        pg.strand.update(label: "wait")
+        pg.representative_server.strand.update(label: "wait")
+        pg.update(target_version: "17")
+        workflow = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        click_button "Retry Upgrade"
+
+        expect(page).to have_flash_notice("Database upgrade retry requested")
+        expect(page).to have_content("Database upgrade is in progress")
+        expect(page).to have_no_css('[role="alert"]')
+        expect(page).to have_no_button("Retry Upgrade")
+        expect(pg.reload.target_version).to eq("17")
+        expect(workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+      end
+
+      it "does not offer a retry to a read-only user" do
+        AccessControlEntry.create(project_id: project_wo_permissions.id, subject_id: user.id, action_id: ActionType::NAME_MAP["Postgres:view"])
+        pg_wo_permission.strand.update(label: "wait")
+        pg_wo_permission.representative_server.strand.update(label: "wait")
+        pg_wo_permission.update(target_version: "17")
+        Strand.create(parent_id: pg_wo_permission.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg_wo_permission.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        visit "#{project_wo_permissions.path}#{pg_wo_permission.path}/upgrade"
+
+        expect(page).to have_content("Preflight failed")
+        expect(page).to have_no_button("Retry Upgrade")
       end
 
       it "shows correct error page if upgrade validation fails" do
