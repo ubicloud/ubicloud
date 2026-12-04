@@ -4,6 +4,8 @@ require "time"
 require "stripe"
 
 class InvoiceGenerator
+  include InvoiceRules
+
   CURRENT_INVOICE_VERSION = 2
 
   def initialize(begin_time, end_time, save_result: false, project_ids: [], discounts_and_credits_hashes: nil, eur_rate: nil)
@@ -45,13 +47,7 @@ class InvoiceGenerator
         project_content[:project_id] = project.id
         project_content[:project_name] = project.name
         bi = project.billing_info
-        country = bi&.country
-        is_eu = country&.in_eu_vat?
-        project_content[:billing_info] = bi&.stripe_data&.merge({
-          "id" => bi.id,
-          "ubid" => bi.ubid,
-          "in_eu_vat" => !!is_eu,
-        })
+        project_content[:billing_info] = billing_info_content(bi)
 
         if (convert_usd_to_eur = @eur_rate && project.get_ff_invoice_in_eur)
           # This duplicates the setting in the VAT section, but this is for a different purpose.
@@ -60,7 +56,7 @@ class InvoiceGenerator
           project_content[:usd_to_eur_rate] = @eur_rate
         end
 
-        invoice_from = bi&.invoice_from || ((is_eu || convert_usd_to_eur) ? "bv" : "inc")
+        invoice_from = invoice_from(bi, convert_usd_to_eur)
 
         if bi && bi.payment_methods.empty?
           project_content[:due_date] = (Date.today + 30).to_s
@@ -112,13 +108,6 @@ class InvoiceGenerator
             state: "CA",
             postal_code: "94127",
           }
-        end
-        vat_info = if is_eu && invoice_from != "inc"
-          if (tax_id = project_content[:billing_info]["tax_id"]) && !tax_id.empty? && country.alpha2 != "NL" && bi.valid_vat == true
-            {rate: 0, reversed: true}
-          else
-            {rate: Config.annual_non_dutch_eu_sales_exceed_threshold ? country.vat_rates["standard"] : 21, reversed: false, eur_rate: @eur_rate}
-          end
         end
         resource_discounts = all_resource_discounts[project.id] || []
         resource_credits = all_resource_credits[project.id] || []
@@ -258,9 +247,7 @@ class InvoiceGenerator
         project_content[:credits] = credits_by_name.map { |name, amount| {name:, amount: amount.round(3)} }
         project_content[:cost] = project_content[:cost].round(3)
 
-        if project_content[:cost] < Config.minimum_invoice_charge_threshold
-          vat_info = nil
-        end
+        vat_info = vat_info(bi, invoice_from:, cost: project_content[:cost], eur_rate: @eur_rate)
         project_content[:vat_info] = vat_info
 
         if vat_info && !vat_info[:reversed]

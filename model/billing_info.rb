@@ -87,6 +87,10 @@ class BillingInfo < Sequel::Model
     ISO3166::Country.new(stripe_data["country"])
   end
 
+  def in_eu_vat?
+    !!country&.in_eu_vat?
+  end
+
   def after_destroy
     if Config.stripe_secret_key
       StripeClient.customers.delete(stripe_id)
