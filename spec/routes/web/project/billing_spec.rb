@@ -654,8 +654,9 @@ RSpec.describe Clover, "billing" do
         expect(find_by_id("invoice-total").text).to eq "€%0.02f" % (content["cost"] * 0.5)
       end
 
-      it "shows the projected total on the current usage summary" do
-        allow(Time).to receive(:now).and_return(Time.utc(2026, 11, 15))
+      it "shows the projected total and the usage chart on the current usage summary" do
+        now = Time.utc(2026, 11, 15)
+        allow(Time).to receive(:now).and_return(now)
         expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return({"name" => "John Doe", "address" => {"country" => "NL"}, "metadata" => {}}).once
         br = billing_record(Time.utc(2026, 11), nil)
         sub = (br.amount * 672 * 60 * br.billing_rate["unit_price"]).round(3)
@@ -665,9 +666,16 @@ RSpec.describe Clover, "billing" do
 
         expect(find_by_id("projected-total").text).to eq "Projected by November 30: #{"$%0.02f" % cost}"
         expect(find_by_id("projected-caption").text).to eq "If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage."
+
+        data = JSON.parse(find_by_id("billing-usage-chart")["data-usage-chart"])
+        expect(data["actual"].last[0]).to eq(now.to_i * 1000)
+        expect("$%0.02f" % data["actual"].last[1]).to eq(find_by_id("invoice-subtotal").text)
+        expect(data["projected"].last).to eq([Time.utc(2026, 12).to_i * 1000, sub.to_f])
+        expect(data["cap_ms"]).to eq(Time.utc(2026, 11, 29).to_i * 1000)
+        expect(find_by_id("billing-usage-caption").text).to eq("Before discounts, credits and VAT.")
       end
 
-      it "does not show the projected total when nothing keeps running" do
+      it "shows the usage chart but no projected total when nothing keeps running" do
         allow(Time).to receive(:now).and_return(Time.utc(2026, 11, 15))
         expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return({"name" => "John Doe", "address" => {"country" => "US"}, "metadata" => {}}).once
         BillingRecord.create(
@@ -682,6 +690,10 @@ RSpec.describe Clover, "billing" do
         visit "#{project.path}/billing/invoice/current"
 
         expect(page.has_css?("#projected-total")).to be false
+        data = JSON.parse(find_by_id("billing-usage-chart")["data-usage-chart"])
+        expect(data["projected"].last[1]).to eq(data["actual"].last[1])
+        expect(data["cap_ms"]).to be_nil
+        expect(find_by_id("billing-usage-caption").text).to eq("Before discounts, credits and VAT. After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.")
       end
 
       it "does not show the projected total before last month's invoice is saved" do
@@ -693,6 +705,7 @@ RSpec.describe Clover, "billing" do
         visit "#{project.path}/billing/invoice/current"
 
         expect(page.has_css?("#projected-total")).to be false
+        expect(page.has_css?("#billing-usage-chart")).to be false
       end
 
       it "right-aligns the usage and amount headers" do
@@ -742,6 +755,7 @@ RSpec.describe Clover, "billing" do
         click_link href: "#{project.path}/billing/invoice/current"
         expect(page).to have_content "Current Usage Summary"
         expect(page).to have_content "No resources"
+        expect(page.has_css?("#billing-usage-chart")).to be false
       end
 
       it "list current invoice with last month usage" do

@@ -42,6 +42,16 @@
     <div class="text-right"><%= @invoice_data.begin_time %> to <%= @invoice_data.end_time %></div>
   </div>
 
+  <% if @usage_chart %>
+    <% @enable_echarts = true %>
+    <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
+      <div class="px-4 py-5 sm:p-6">
+        <div id="billing-usage-chart" class="h-80 w-full" data-usage-chart="<%= @usage_chart.to_json %>"></div>
+        <p id="billing-usage-caption" class="mt-4 text-xs text-gray-500">Before discounts, credits and VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.<% end %></p>
+      </div>
+    </div>
+  <% end %>
+
   <!-- Invoice Card -->
   <%== part(
       "components/table_card",

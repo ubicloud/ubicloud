@@ -33,7 +33,10 @@ class Clover
         r.get true do
           if invoice.status == "current"
             projected = @project.projected_invoice(now: invoice.end_time, billing_info:)
-            @projected_invoice = projected if projected.begin_time == invoice.begin_time && projected.cost > invoice.cost
+            if projected.begin_time == invoice.begin_time
+              @projected_invoice = projected if projected.cost > invoice.cost
+              @usage_chart = BillingUsage.new(@project, projected.begin_time, projected.end_time, now: invoice.end_time).series if web?
+            end
             if api?
               Serializers::InvoiceApi.serialize(invoice, detailed: true).merge!(projected_total: @projected_invoice&.cost)
             else
