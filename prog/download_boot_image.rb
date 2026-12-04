@@ -397,8 +397,8 @@ class Prog::DownloadBootImage < Prog::Base
     when "Failed"
       restarted = self.restarted || 0
       if restarted < 10
-        sshable.cmd("cat var/log/:daemon_name.stderr || true", daemon_name:)
-        sshable.cmd("cat var/log/:daemon_name.stdout || true", daemon_name:)
+        sshable.cmd("cat var/log/:daemon_name.stderr || true", daemon_name:, log: true)
+        sshable.cmd("cat var/log/:daemon_name.stdout || true", daemon_name:, log: true)
         sshable.cmd("common/bin/daemonizer --clean :daemon_name", daemon_name:)
         self.restarted = restarted + 1
       else

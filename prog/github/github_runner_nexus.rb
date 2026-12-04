@@ -14,6 +14,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   frame_accessor :boot_bug_checked, :vm_family, :concurrency_limited
 
   SHOW_RUNNER_SCRIPT_SUBSTATE = "systemctl show -p SubState --value runner-script"
+  DOCKERHUB_LOW_REMAINING_RATIO = 0.2
   RUNNER_SCRIPT_SUBSTATE_COMMAND = "sudo #{SHOW_RUNNER_SCRIPT_SUBSTATE} 2>/dev/null || #{SHOW_RUNNER_SCRIPT_SUBSTATE}".freeze
 
   KNOWN_KERNEL_BOOT_BUG_SIGNATURES = [
@@ -248,6 +249,15 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   def observe_duration(stage, duration)
     github_runner.observe_duration(stage, duration, concurrency_limited: !!concurrency_limited)
+  end
+
+  def admission_log_fields
+    {installation_ubid: installation.ubid, installation_name: installation.name, repository_name: github_runner.repository_name, label: github_runner.label}
+  end
+
+  def log_admitted_after_waiting(admission)
+    return unless concurrency_limited
+    Clog.emit("runner admitted after waiting", {runner_admitted: {**admission_log_fields, admission:, waited: seconds_in_label.round(1)}})
   end
 
   def log_registered
@@ -507,24 +517,29 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   label def wait_concurrency_limit
     # An operator can set the spill over semaphore by hand to override the checks below.
-    hop_allocate_vm if spill_over_set? && alien_allowed?
+    if spill_over_set? && alien_allowed?
+      log_admitted_after_waiting("spill_over_override")
+      hop_allocate_vm
+    end
 
     if quota_available?
+      log_admitted_after_waiting("quota_available")
       hop_apply_custom_label_quota if github_runner.custom_label
       hop_wait_allocation_slot
     end
 
-    self.concurrency_limited = true unless concurrency_limited
+    first_check = !concurrency_limited
+    self.concurrency_limited = true if first_check
 
     if project.reputation == "limited"
       ControlPlaneMetrics.count_runner_admission(decision: "limited_reputation")
-      Clog.emit("not allowed because of limited reputation", {limited_reputation: {label: github_runner.label, repository_name: github_runner.repository_name}})
+      Clog.emit("not allowed because of limited reputation", {limited_reputation: admission_log_fields}) if first_check
       nap rand(5..15)
     end
 
     if project.get_ff_hard_runner_concurrency_limit
       ControlPlaneMetrics.count_runner_admission(decision: "hard_concurrency_limit")
-      Clog.emit("not allowed because of hard concurrency limit", {hard_concurrency_limit: {label: github_runner.label, repository_name: github_runner.repository_name}})
+      Clog.emit("not allowed because of hard concurrency limit", {hard_concurrency_limit: admission_log_fields}) if first_check
       nap rand(5..15)
     end
 
@@ -566,13 +581,14 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         end
 
         ControlPlaneMetrics.count_runner_admission(decision: "spilled_over")
+        log_admitted_after_waiting("spilled_over") unless first_check
         Clog.emit("spilled over runner", {spilled_over_runner: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
         github_runner.incr_spill_over
         hop_allocate_vm
       end
 
       ControlPlaneMetrics.count_runner_admission(decision: "high_utilization")
-      Clog.emit("not allowed because of high utilization", {reached_concurrency_limit: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
+      Clog.emit("not allowed because of high utilization", {reached_concurrency_limit: {**admission_log_fields, family_utilization:, arch:}}) if first_check
       nap rand(5..15)
     end
 
@@ -580,7 +596,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       github_runner.incr_not_upgrade_premium
     end
     ControlPlaneMetrics.count_runner_admission(decision: "low_utilization")
-    Clog.emit("allowed because of low utilization", {exceeded_concurrency_limit: {family_utilization:, label: github_runner.label, repository_name: github_runner.repository_name}})
+    log_admitted_after_waiting("low_utilization") unless first_check
 
     hop_apply_custom_label_quota if github_runner.custom_label
     hop_wait_allocation_slot
@@ -926,7 +942,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       # while systemd lines provide valuable insights into the lifecycle of
       # the runner script, including OOM issues.
       # We exclude the 'Started' line to avoid exposing the JIT token.
-      vm.sshable.cmd("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started")
+      vm.sshable.cmd("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started", log: true)
     end
 
     # We log the remaining limit DockerHub rate limit to analyze it
@@ -944,7 +960,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         remaining_window: remaining_window.to_i,
         source: quota_output[/^docker-ratelimit-source:\s*(\S+)/, 1],
       }
-      Clog.emit("Remaining DockerHub rate limits", {dockerhub_rate_limits:})
+      Clog.emit("Remaining DockerHub rate limits", {dockerhub_rate_limits:}) if remaining.to_i < limit.to_i * DOCKERHUB_LOW_REMAINING_RATIO
     end
 
     if (cache_proxy_log = vm.sshable.cmd(%q(sudo test -f /var/log/cacheproxy.log && sudo grep -vE -e '"level":"INFO"' -e '"error_type":"backend".*"status_code":(204|409)[,}]' /var/log/cacheproxy.log | tail -n 200), log: false))
