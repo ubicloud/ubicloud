@@ -13,6 +13,8 @@ class Invoice < Sequel::Model
 
   plugin ResourceMethods
 
+  include InvoiceRules
+
   alias_method :admin_label, :invoice_number
 
   def serialized
@@ -44,15 +46,15 @@ class Invoice < Sequel::Model
     content["usd_to_eur_rate"]
   end
 
-  def total_humanized
-    "#{usd_to_eur_rate ? "€" : "$"}%0.02f" % (charge_amount_cents / 100.0)
+  def total_humanized(cost: self.cost)
+    "%s%0.02f" % [usd_to_eur_rate ? "€" : "$", charge_amount_cents(cost:) / 100.0]
   end
 
   def charge_currency
     usd_to_eur_rate ? "eur" : "usd"
   end
 
-  def charge_amount_cents
+  def charge_amount_cents(cost: self.cost)
     amount = cost.to_f
     if (rate = usd_to_eur_rate)
       amount *= rate
@@ -94,6 +96,66 @@ class Invoice < Sequel::Model
 
   def name
     begin_time.utc.strftime("%B %Y")
+  end
+
+  class ReissueError < StandardError; end
+
+  def reissuable?
+    issued_at = created_at.getutc
+    (status == "paid" || status == "unpaid") && Time.now < Time.utc(issued_at.year, issued_at.month, 11)
+  end
+
+  def reissue_content
+    fail ReissueError, "Only paid or unpaid invoices can be reissued, until the 10th of the month they were issued in" unless reissuable?
+
+    bi = project.billing_info
+    unless (billing_info = billing_info_content(bi))
+      fail ReissueError, "Project has no billing info"
+    end
+
+    vat_info = content["vat_info"]
+    old_treatment = vat_treatment(vat_info)
+    cost_before_vat = (old_treatment == "VAT") ? (cost - vat_info["amount"]).round(3) : cost
+    invoice_from = invoice_from(bi, usd_to_eur_rate)
+    new_vat_info = vat_info(bi, invoice_from:, cost: cost_before_vat)&.transform_keys!(&:to_s)
+    new_treatment = vat_treatment(new_vat_info)
+    new_content = content.merge("billing_info" => billing_info)
+
+    if old_treatment == "VAT" && new_treatment == "reverse charge"
+      if status == "paid" && !content["payment_intent"]
+        fail ReissueError, "Invoice was paid without a Stripe payment intent, so its VAT can't be refunded"
+      end
+      new_content["vat_info"] = new_vat_info
+      new_content["cost"] = cost_before_vat
+    elsif old_treatment != new_treatment
+      fail ReissueError, "Reissuing would change the VAT from #{old_treatment} to #{new_treatment}"
+    elsif new_treatment == "VAT" && reverse_charge_tax_id?(bi)
+      fail ReissueError, "Tax ID #{billing_info["tax_id"]} is not validated for reverse charge (valid_vat: #{bi.valid_vat.inspect})"
+    end
+
+    new_content
+  end
+
+  def reissue_refund_cents(new_content)
+    (status == "paid" && !content["refund"]) ? charge_amount_cents - charge_amount_cents(cost: new_content["cost"]) : 0
+  end
+
+  def reissue
+    refund = nil
+    DB.transaction do
+      lock!(:no_key_update)
+      new_content = reissue_content
+      refund_cents = reissue_refund_cents(new_content)
+      if refund_cents > 0
+        stripe_refund = StripeClient.refunds.create({payment_intent: content["payment_intent"], amount: refund_cents}, {idempotency_key: "invoice-#{ubid}-reissue-refund"})
+        refund = {"id" => stripe_refund.id, "amount_cents" => refund_cents, "created_at" => Time.now.utc}
+        new_content["refund"] = refund
+      end
+      delete_pdf
+      update(content: new_content)
+    end
+    persist(generate_pdf)
+    refund
   end
 
   def charge
@@ -409,6 +471,16 @@ class Invoice < Sequel::Model
       request_checksum_calculation: "when_required",
       response_checksum_validation: "when_required",
     )
+  end
+
+  private
+
+  def vat_treatment(vat_info)
+    if vat_info
+      vat_info["reversed"] ? "reverse charge" : "VAT"
+    else
+      "no VAT"
+    end
   end
 end
 
