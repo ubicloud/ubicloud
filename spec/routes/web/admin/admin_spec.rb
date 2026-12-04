@@ -867,6 +867,80 @@ RSpec.describe CloverAdmin do
     expect { visit path }.to raise_error(RuntimeError, "admin route not handled: #{path}")
   end
 
+  it "supports reissuing an invoice under VAT reverse charge" do
+    expect(Config).to receive(:stripe_secret_key).and_return("secret_key").at_least(:once)
+    expect(Time).to receive(:now).and_return(Time.utc(2026, 12, 3)).at_least(:once)
+    customers_service = instance_double(Stripe::CustomerService)
+    expect(StripeClient).to receive(:customers).and_return(customers_service).at_least(:once)
+    expect(customers_service).to receive(:retrieve).with("cus_123").and_return({"name" => "ACME", "email" => "billing@example.com", "metadata" => {"tax_id" => "ES44914581C"}, "address" => {"line1" => "Calle Mayor 1", "country" => "ES"}}).at_least(:once)
+    billing_info = BillingInfo.create(stripe_id: "cus_123")
+    invoice = Invoice.create(
+      project: Project.create(name: "stuff", billing_info_id: billing_info.id),
+      invoice_number: "2611-reissue-01",
+      content: {cost: 33.118, subtotal: 27.37, credit: 0, discount: 0, resources: [], billing_info: {id: billing_info.id, name: "ACME", email: "billing@example.com", country: "ES"}, vat_info: {rate: 21, reversed: false, amount: 5.748}, payment_intent: "pi_123"},
+      begin_time: Time.utc(2026, 11),
+      end_time: Time.utc(2026, 12),
+      created_at: Time.utc(2026, 12),
+      status: "paid",
+    )
+    preview_rows = -> { page.all(".invoice-reissue-table tbody tr").map { |tr| tr.all("td").map(&:text) } }
+
+    visit "/model/Invoice/#{invoice.ubid}"
+    click_link "Reissue"
+    path = page.current_path
+    expect(page).to have_content "Tax ID ES44914581C is not validated for reverse charge (valid_vat: nil)"
+
+    billing_info.update(valid_vat: true)
+    visit path
+    billing_info_id = "#{billing_info.id} [#{billing_info.ubid}]"
+    expect(preview_rows.call).to eq [
+      ["name", "ACME", "ACME"],
+      ["email", "billing@example.com", "billing@example.com"],
+      ["address", "", "Calle Mayor 1"],
+      ["country", "ES", "ES"],
+      ["city", "", ""],
+      ["state", "", ""],
+      ["postal_code", "", ""],
+      ["tax_id", "", "ES44914581C"],
+      ["company_name", "", ""],
+      ["note", "", ""],
+      ["id", billing_info_id, billing_info_id],
+      ["ubid", "", billing_info.ubid],
+      ["in_eu_vat", "", "true"],
+      ["vat_info", "{\"rate\":21,\"amount\":5.748,\"reversed\":false}", "{\"rate\":0,\"reversed\":true}"],
+      ["Total", "$33.12", "$27.37"],
+      ["Refund", "", "5.75 USD"],
+    ]
+
+    refunds_service = instance_double(Stripe::RefundService)
+    expect(StripeClient).to receive(:refunds).and_return(refunds_service).twice
+    expect(refunds_service).to receive(:create).with({payment_intent: "pi_123", amount: 575}, {idempotency_key: "invoice-#{invoice.ubid}-reissue-refund"}).and_raise(Stripe::InvalidRequestError.new("Charge ch_123 has already been refunded.", "amount"))
+    click_button "Reissue"
+    expect(page).to have_flash_error("Charge ch_123 has already been refunded.")
+    expect(page.title).to eq "Ubicloud Admin - Invoice #{invoice.ubid}"
+
+    expect(refunds_service).to receive(:create).with({payment_intent: "pi_123", amount: 575}, {idempotency_key: "invoice-#{invoice.ubid}-reissue-refund"}).and_return(Stripe::Refund.construct_from(id: "re_123"))
+    client = instance_double(Aws::S3::Client)
+    expect(Invoice).to receive(:blob_storage_client).and_return(client).exactly(4).times
+    expect(client).to receive(:delete_object).with(bucket: Config.invoices_bucket_name, key: "2026/11/eu/Ubicloud-2026-11-2611-reissue-01.pdf")
+    expect(client).to receive(:delete_object).with(bucket: Config.invoices_bucket_name, key: "2026/11/eu_vat_reversed/Ubicloud-2026-11-2611-reissue-01.pdf")
+    expect(client).to receive(:put_object).with(bucket: Config.invoices_bucket_name, key: "2026/11/eu_vat_reversed/Ubicloud-2026-11-2611-reissue-01.pdf", body: instance_of(String), content_type: "application/pdf", if_none_match: "*").twice
+    expect(Clog).to receive(:emit).with("Invoice reissued", {invoice_reissued: {ubid: invoice.ubid, refund: {"id" => "re_123", "amount_cents" => 575, "created_at" => Time.utc(2026, 12, 3)}, admin: "admin"}}).and_call_original
+    click_link "Reissue"
+    click_button "Reissue"
+    expect(page).to have_flash_notice("Invoice reissued and 5.75 USD refunded")
+    expect(invoice.reload.content["vat_info"]).to eq({"rate" => 0, "reversed" => true})
+
+    expect(Clog).to receive(:emit).with("Invoice reissued", {invoice_reissued: {ubid: invoice.ubid, refund: nil, admin: "admin"}}).and_call_original
+    click_link "Reissue"
+    expect(preview_rows.call.last).to eq ["Refund", "", "0.00 USD"]
+    click_button "Reissue"
+    expect(page).to have_flash_notice("Invoice reissued")
+
+    invoice.update(status: "waiting_transfer")
+    expect { visit path }.to raise_error(RuntimeError, "admin route not handled: #{path}")
+  end
+
   it "supports updating invoice status" do
     invoice = Invoice.create(
       project: Project.create(name: "stuff"),

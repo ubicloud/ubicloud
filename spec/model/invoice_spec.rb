@@ -379,6 +379,176 @@ RSpec.describe Invoice do
     end
   end
 
+  describe ".reissuable?" do
+    before { invoice.update(created_at: Time.utc(2026, 12, 1), status: "paid") }
+
+    it "is true for paid and unpaid invoices through the 10th of the month they were issued in" do
+      expect(Time).to receive(:now).and_return(Time.utc(2026, 12, 10, 23, 59, 59)).twice
+      expect(invoice.reissuable?).to be true
+      invoice.status = "unpaid"
+      expect(invoice.reissuable?).to be true
+    end
+
+    it "is false after the 10th of the month the invoice was issued in, and for other statuses" do
+      expect(Time).to receive(:now).and_return(Time.utc(2026, 12, 11))
+      expect(invoice.reissuable?).to be false
+      invoice.status = "waiting_transfer"
+      expect(invoice.reissuable?).to be false
+    end
+  end
+
+  describe ".reissue" do
+    let(:customers_service) { instance_double(Stripe::CustomerService) }
+    let(:refunds_service) { instance_double(Stripe::RefundService) }
+    let(:eu_key) { "2026/11/eu/Ubicloud-2026-11-2611-4ddfa430e8-0001.pdf" }
+    let(:reversed_key) { "2026/11/eu_vat_reversed/Ubicloud-2026-11-2611-4ddfa430e8-0001.pdf" }
+    let(:vat_invoice) do
+      described_class.create(project_id: project.id, begin_time: Time.utc(2026, 11), end_time: Time.utc(2026, 12), invoice_number: "2611-4ddfa430e8-0001", created_at: Time.utc(2026, 12, 1), status: "paid", content: {
+        "cost" => 33.118, "subtotal" => 27.37, "credit" => 0, "discount" => 0, "resources" => [],
+        "billing_info" => {"id" => billing_info.id, "name" => "ACME", "email" => "billing@example.com", "country" => "ES", "in_eu_vat" => true},
+        "vat_info" => {"rate" => 21, "reversed" => false, "amount" => 5.748, "eur_rate" => 0.92},
+        "payment_intent" => "pi_123",
+      })
+    end
+
+    def stripe_customer(tax_id: "ES44914581C", country: "ES")
+      {"name" => "ACME", "email" => "billing@example.com", "metadata" => {"tax_id" => tax_id, "company_name" => "ACME S.L."}, "address" => {"line1" => "Calle Mayor 1", "city" => "Madrid", "postal_code" => "28013", "country" => country}}
+    end
+
+    def reissued_billing_info(tax_id: "ES44914581C")
+      {"name" => "ACME", "email" => "billing@example.com", "address" => "Calle Mayor 1", "country" => "ES", "city" => "Madrid", "state" => nil, "postal_code" => "28013", "tax_id" => tax_id, "company_name" => "ACME S.L.", "note" => nil, "id" => billing_info.id, "ubid" => billing_info.ubid, "in_eu_vat" => true}
+    end
+
+    def expect_refund(amount)
+      expect(StripeClient).to receive(:refunds).and_return(refunds_service)
+      expect(refunds_service).to receive(:create).with({payment_intent: "pi_123", amount:}, {idempotency_key: "invoice-#{vat_invoice.ubid}-reissue-refund"})
+    end
+
+    def expect_pdf_replaced(old_key, new_key)
+      expect(client).to receive(:delete_object).with(bucket: Config.invoices_bucket_name, key: old_key)
+      expect(client).to receive(:put_object).with(bucket: Config.invoices_bucket_name, key: new_key, body: instance_of(String), content_type: "application/pdf", if_none_match: "*")
+    end
+
+    before do
+      allow(Time).to receive(:now).and_return(Time.utc(2026, 12, 3))
+      allow(StripeClient).to receive(:customers).and_return(customers_service)
+      # Each reload of the project's billing info fetches the Stripe customer again.
+      allow(customers_service).to receive(:retrieve).with("cs_1234567890").and_return(stripe_customer)
+      project.update(billing_info_id: billing_info.id)
+    end
+
+    it "removes the VAT and refunds it once the project qualifies for reverse charge" do
+      billing_info.update(valid_vat: true)
+      content = vat_invoice.content.to_h
+      expect_refund(575).ordered.and_return(Stripe::Refund.construct_from(id: "re_123"))
+      expect(client).to receive(:delete_object).with(bucket: Config.invoices_bucket_name, key: eu_key).ordered
+      pdf = nil
+      expect(client).to receive(:put_object).with(bucket: Config.invoices_bucket_name, key: reversed_key, body: instance_of(String), content_type: "application/pdf", if_none_match: "*").ordered do |**args|
+        pdf = args[:body]
+      end
+
+      expect(vat_invoice.reissue).to eq({"id" => "re_123", "amount_cents" => 575, "created_at" => Time.utc(2026, 12, 3)})
+      expect(vat_invoice.reload.content).to eq(content.merge(
+        "billing_info" => reissued_billing_info,
+        "vat_info" => {"rate" => 0, "reversed" => true},
+        "cost" => 27.37,
+        "refund" => {"id" => "re_123", "amount_cents" => 575, "created_at" => "2026-12-03 00:00:00 UTC"},
+      ))
+      text = PDF::Reader.new(StringIO.new(pdf)).pages.map(&:text).join(" ")
+      expect(text).to include("VAT ID: ES44914581C")
+      expect(text).to include("VAT subject to reverse charge")
+    end
+
+    it "refunds the VAT in EUR for an invoice charged in EUR" do
+      billing_info.update(valid_vat: true)
+      vat_invoice.update(content: vat_invoice.content.merge("usd_to_eur_rate" => 0.9183))
+      expect_refund(528).and_return(Stripe::Refund.construct_from(id: "re_123"))
+      expect_pdf_replaced(eu_key, reversed_key)
+      expect(vat_invoice.reissue).to eq({"id" => "re_123", "amount_cents" => 528, "created_at" => Time.utc(2026, 12, 3)})
+    end
+
+    it "removes the VAT from an unpaid invoice without a refund" do
+      billing_info.update(valid_vat: true)
+      vat_invoice.update(status: "unpaid")
+      content = vat_invoice.content.to_h
+      expect(StripeClient).not_to receive(:refunds)
+      expect_pdf_replaced(eu_key, reversed_key)
+      expect(vat_invoice.reissue).to be_nil
+      expect(vat_invoice.reload.content).to eq(content.merge("billing_info" => reissued_billing_info, "vat_info" => {"rate" => 0, "reversed" => true}, "cost" => 27.37))
+    end
+
+    it "refreshes the billing info and keeps the VAT for a customer without a tax ID" do
+      expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return(stripe_customer(tax_id: nil)).at_least(:once)
+      content = vat_invoice.content.to_h
+      expect(StripeClient).not_to receive(:refunds)
+      expect_pdf_replaced(eu_key, eu_key)
+      expect(vat_invoice.reissue).to be_nil
+      expect(vat_invoice.reload.content).to eq(content.merge("billing_info" => reissued_billing_info(tax_id: nil)))
+    end
+
+    it "does not refund the VAT again when reissued a second time" do
+      billing_info.update(valid_vat: true)
+      expect_refund(575).and_return(Stripe::Refund.construct_from(id: "re_123"))
+      expect(client).to receive(:delete_object).with(bucket: Config.invoices_bucket_name, key: eu_key)
+      expect(client).to receive(:delete_object).with(bucket: Config.invoices_bucket_name, key: reversed_key)
+      expect(client).to receive(:put_object).with(bucket: Config.invoices_bucket_name, key: reversed_key, body: instance_of(String), content_type: "application/pdf", if_none_match: "*").twice
+      vat_invoice.reissue
+      expect(vat_invoice.reissue).to be_nil
+      expect(vat_invoice.reload.content["refund"]).to eq({"id" => "re_123", "amount_cents" => 575, "created_at" => "2026-12-03 00:00:00 UTC"})
+    end
+
+    it "removes the VAT without a refund when the invoice already records a refund" do
+      billing_info.update(valid_vat: true)
+      refund = {"id" => "re_123", "amount_cents" => 575, "created_at" => "2026-12-02 00:00:00 UTC"}
+      vat_invoice.update(content: vat_invoice.content.merge("refund" => refund))
+      content = vat_invoice.content.to_h
+      expect(StripeClient).not_to receive(:refunds)
+      expect_pdf_replaced(eu_key, reversed_key)
+      expect(vat_invoice.reissue).to be_nil
+      expect(vat_invoice.reload.content).to eq(content.merge("billing_info" => reissued_billing_info, "vat_info" => {"rate" => 0, "reversed" => true}, "cost" => 27.37))
+    end
+
+    it "leaves the invoice and its PDF unchanged when the refund fails" do
+      billing_info.update(valid_vat: true)
+      content = vat_invoice.content.to_h
+      expect_refund(575).and_raise(Stripe::InvalidRequestError.new("Charge ch_123 has already been refunded.", "amount"))
+      expect { vat_invoice.reissue }.to raise_error(Stripe::InvalidRequestError, "Charge ch_123 has already been refunded.")
+      expect(vat_invoice.reload.content).to eq(content)
+    end
+
+    it "refuses while the tax ID is not validated for reverse charge" do
+      content = vat_invoice.content.to_h
+      expect { vat_invoice.reissue }.to raise_error(described_class::ReissueError, "Tax ID ES44914581C is not validated for reverse charge (valid_vat: nil)")
+      expect(vat_invoice.reload.content).to eq(content)
+    end
+
+    it "refuses to drop the VAT outside reverse charge" do
+      expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return(stripe_customer(country: "US")).at_least(:once)
+      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Reissuing would change the VAT from VAT to no VAT")
+    end
+
+    it "refuses to add VAT" do
+      vat_invoice.update(content: vat_invoice.content.merge("vat_info" => nil, "cost" => 27.37))
+      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Reissuing would change the VAT from no VAT to VAT")
+    end
+
+    it "refuses a paid invoice without a payment intent to refund" do
+      billing_info.update(valid_vat: true)
+      vat_invoice.update(content: vat_invoice.content.merge("payment_intent" => nil))
+      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Invoice was paid without a Stripe payment intent, so its VAT can't be refunded")
+    end
+
+    it "refuses when the project has no billing info" do
+      project.update(billing_info_id: nil)
+      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Project has no billing info")
+    end
+
+    it "refuses an invoice that is not reissuable" do
+      vat_invoice.update(status: "waiting_transfer")
+      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Only paid or unpaid invoices can be reissued, until the 10th of the month they were issued in")
+    end
+  end
+
   describe ".generate_download_link" do
     it "generates a presigned URL for PDF" do
       url_presigner = instance_double(Aws::S3::Presigner)
