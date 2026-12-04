@@ -6,6 +6,7 @@ $(function () {
   setupFormOptionUpdates();
   setupPlayground();
   setupMetricsCharts();
+  setupBillingUsageChart();
   setupPgConfigCard();
   setupStructuredDataCard();
   setupLogDestinationForm();
@@ -674,6 +675,123 @@ const colorPalette = [
     class: 'orange-500',
   }
 ];
+
+function setupBillingUsageChart() {
+  const chartElement = document.querySelector('#billing-usage-chart');
+  if (!chartElement) {
+    return;
+  }
+
+  const data = JSON.parse(chartElement.dataset.usageChart);
+  const chart = echarts.init(chartElement);
+  const day = 24 * 3600 * 1000;
+  const lastDay = new Date(data.month_end_ms - day).getUTCDate();
+  const lineColor = '#1f2937';
+  const mutedColor = '#6b7280';
+  const monthName = new Date(data.month_start_ms).toLocaleDateString('en-US', {month: 'long', timeZone: 'UTC'});
+  const shortMonth = new Date(data.month_start_ms).toLocaleDateString('en-US', {month: 'short', timeZone: 'UTC'});
+  const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', useGrouping: false, roundingMode: 'halfEven'}).format;
+  const lastActual = data.actual[data.actual.length - 1];
+  const lastProjected = data.projected[data.projected.length - 1];
+  const nowMs = lastActual[0];
+  const dateLabel = (timestamp) => {
+    if (timestamp === nowMs) {
+      return 'Today';
+    }
+    if (timestamp === data.month_start_ms) {
+      return `Start of ${monthName}`;
+    }
+    return `Through ${monthName} ${new Date(timestamp - day).getUTCDate()}`;
+  };
+  const weekTicks = [1, 8, 15, 22, 29].filter((tick) => tick <= lastDay).map((tick) => data.month_start_ms + (tick - 1) * day);
+  const pointLabel = (caption, value, align) => ({
+    formatter: `{muted|${caption}}\n{strong|${money(value)}}`,
+    position: 'top',
+    align,
+    distance: 6,
+    backgroundColor: '#fff',
+    padding: [2, 4],
+    rich: {
+      muted: {color: mutedColor, fontSize: 11, align},
+      strong: {color: '#111827', fontSize: 13, fontWeight: 'bold', align}
+    }
+  });
+
+  chart.setOption({
+    tooltip: {
+      trigger: 'axis',
+      formatter: function (params) {
+        const [timestamp, value] = params[0].value;
+        const projected = (timestamp > nowMs) ? ' <span class="text-gray-500">(projected)</span>' : '';
+        const capNote = (data.cap_ms != null && timestamp > data.cap_ms) ? '<br/><span class="text-xs text-gray-500">Resources running all month are billed for 672 hours at most.</span>' : '';
+        return `<strong>${dateLabel(timestamp)}</strong>${projected}<br/>Subtotal: ${money(value)}${capNote}`;
+      }
+    },
+    xAxis: {
+      type: 'time',
+      min: data.month_start_ms,
+      max: data.month_end_ms,
+      splitLine: {show: false},
+      axisTick: {customValues: weekTicks},
+      axisLabel: {customValues: weekTicks, formatter: (timestamp) => `${shortMonth} ${new Date(timestamp).getUTCDate()}`, color: mutedColor},
+      axisLine: {lineStyle: {color: '#d1d5db'}}
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      boundaryGap: [0, '20%'],
+      splitLine: {lineStyle: {color: '#f3f4f6'}},
+      axisLabel: {formatter: (value) => `$${value}`, color: mutedColor}
+    },
+    grid: {containLabel: true, left: 0, right: 16, top: 40, bottom: 0},
+    series: [
+      {
+        type: 'line',
+        data: data.actual,
+        showSymbol: false,
+        lineStyle: {width: 2, color: lineColor},
+        itemStyle: {color: lineColor},
+        areaStyle: {color: lineColor, opacity: 0.15},
+        markPoint: {
+          symbol: 'circle',
+          symbolSize: 9,
+          itemStyle: {color: lineColor, borderColor: '#fff', borderWidth: 2},
+          label: pointLabel('Today', lastActual[1], (nowMs - data.month_start_ms < 4 * day) ? 'left' : 'right'),
+          data: [{coord: lastActual}]
+        }
+      },
+      {
+        type: 'line',
+        data: data.projected,
+        showSymbol: false,
+        lineStyle: {width: 2, color: lineColor, type: 'dashed', opacity: 0.6},
+        itemStyle: {color: lineColor},
+        areaStyle: {color: lineColor, opacity: 0.05},
+        markArea: {
+          silent: true,
+          itemStyle: {color: 'rgba(148, 163, 184, 0.08)'},
+          data: [[{xAxis: nowMs}, {xAxis: data.month_end_ms}]]
+        },
+        markLine: (data.cap_ms == null) ? undefined : {
+          silent: true,
+          symbol: 'none',
+          lineStyle: {type: 'dashed', color: '#9ca3af', width: 1},
+          label: {formatter: '672-hour cap', position: 'end', distance: 6, align: 'right', color: mutedColor, fontSize: 11},
+          data: [{xAxis: data.cap_ms}]
+        },
+        markPoint: {
+          symbol: 'circle',
+          symbolSize: 7,
+          itemStyle: {color: mutedColor},
+          label: {...pointLabel(`${shortMonth} ${lastDay}`, lastProjected[1], 'right'), show: data.month_end_ms - nowMs > 2 * day},
+          data: [{coord: lastProjected}]
+        }
+      }
+    ]
+  });
+
+  window.addEventListener('resize', debounce(chart.resize, 300));
+}
 
 function setupMetricsCharts() {
   const metricsContainer = document.querySelector('#metrics-container');
