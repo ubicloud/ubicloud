@@ -266,7 +266,11 @@ class PostgresResource < Sequel::Model
   end
 
   def family_migration_candidate
-    servers.reject(&:is_representative).select { it.image_family == target_image_family }.max_by(&:created_at)
+    target_family_standbys.max_by(&:created_at)
+  end
+
+  def target_family_standbys
+    servers.reject { it.is_representative || it.image_family != target_image_family }
   end
 
   # Whether the primary must run synchronous replication (ANY-1 quorum commit).

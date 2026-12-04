@@ -38,8 +38,7 @@ class PostgresResource < Sequel::Model
       eligible_image_names = PgGceImage
         .where(Sequel.pg_array_op(:pg_versions).contains(Sequel.pg_array([target_version], :text)))
         .select_map(:gce_image_name)
-      servers
-        .reject(&:is_representative)
+      target_family_standbys
         .select { |server| eligible_image_names.include?(server.vm.boot_image.split("/").last) }
         .max_by(&:created_at)
     end

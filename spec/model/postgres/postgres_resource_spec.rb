@@ -864,7 +864,7 @@ RSpec.describe PostgresResource do
       )
     }
 
-    def create_server_with_boot_image(boot_image_version:, is_representative: false, created_offset: 0)
+    def create_server_with_boot_image(boot_image_version:, is_representative: false, created_offset: 0, image_family: "ubuntu-2204")
       vm = create_hosted_vm(project, private_subnet, "pg-vm-#{SecureRandom.hex(4)}")
       boot_image = BootImage.create(
         name: "postgres-ubuntu-#{SecureRandom.hex(4)}", version: boot_image_version,
@@ -876,7 +876,7 @@ RSpec.describe PostgresResource do
       )
       PostgresServer.create(
         timeline:, resource_id: postgres_resource.id, vm_id: vm.id,
-        is_representative:,
+        is_representative:, image_family:,
         created_at: Time.now + created_offset,
         synchronization_status: "ready", timeline_access: "push", version: "17",
       )
@@ -891,6 +891,16 @@ RSpec.describe PostgresResource do
 
       # Should return the standby with latest created_at
       expect(postgres_resource.upgrade_candidate_server).to eq(standby2)
+    end
+
+    it "skips a standby that is not on the target image family, as it would still need recycling after the upgrade" do
+      create_server_with_boot_image(boot_image_version: "20240801", is_representative: true)
+      create_server_with_boot_image(boot_image_version: "20240801", created_offset: 0)
+      postgres_resource.update(target_image_family: "ubuntu-2604")
+      expect(postgres_resource.reload.upgrade_candidate_server).to be_nil
+
+      new_family = create_server_with_boot_image(boot_image_version: "20260824.1.0", created_offset: -3600, image_family: "ubuntu-2604")
+      expect(postgres_resource.reload.upgrade_candidate_server).to eq(new_family)
     end
 
     it "returns nil when candidate is not available and location is not aws" do
