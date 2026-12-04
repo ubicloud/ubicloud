@@ -66,33 +66,6 @@ echo \[Login\]'
 'KillOnlyUsers\=rhizome'
 'KillUserProcesses\=yes'
 ' | sudo tee /etc/systemd/logind.conf.d/rhizome.conf > /dev/null
-echo \#\ Supported\ HostKey\ algorithms\ by\ order\ of\ preference.'
-'HostKey\ /etc/ssh/ssh_host_ed25519_key'
-'HostKey\ /etc/ssh/ssh_host_rsa_key'
-'HostKey\ /etc/ssh/ssh_host_ecdsa_key'
-''
-'KexAlgorithms\ curve25519-sha256@libssh.org,ecdh-sha2-nistp521,ecdh-sha2-nistp384,ecdh-sha2-nistp256,diffie-hellman-group-exchange-sha256'
-''
-'Ciphers\ chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr'
-''
-'MACs\ hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256,umac-128@openssh.com'
-''
-'\#\ Password\ based\ logins\ are\ disabled\ -\ only\ public\ key\ based\ logins\ are\ allowed.'
-'AuthenticationMethods\ publickey'
-''
-'\#\ LogLevel\ VERBOSE\ logs\ user\'s\ key\ fingerprint\ on\ login.\ Needed\ to\ have\ a\ clear\ audit\ track\ of\ which\ key\ was\ using\ to\ log\ in.'
-'LogLevel\ VERBOSE'
-''
-'\#\ Terminate\ sessions\ with\ clients\ that\ cannot\ return\ packets\ rapidly.'
-'ClientAliveInterval\ 2'
-'ClientAliveCountMax\ 20'
-''
-'\#\ Increase\ the\ maximum\ number\ of\ concurrent\ unauthenticated\ connections.'
-'MaxStartups\ 50:1:150'
-''
-'\#\ Reduce\ the\ time\ allowed\ for\ login.'
-'LoginGraceTime\ 20s'
-' | sudo tee /etc/ssh/sshd_config.d/10-clover.conf > /dev/null
 if [ -f /etc/pam.d/sshd ] && ! grep -q 'pam_succeed_if.so quiet user = rhizome' /etc/pam.d/sshd; then
   sudo sed -i -E '/^session[[:blank:]]+optional[[:blank:]]+pam_motd[.]so/i session [success=1 default=ignore] pam_succeed_if.so quiet user = rhizome' /etc/pam.d/sshd
 fi
@@ -100,12 +73,23 @@ echo ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASK
 sync
 FIXTURE
 
-      expect { br.setup }.to hop("start", "InstallRhizome")
+      expect { br.setup }.to hop("start", "InstallRhizome") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("target_folder" => "host", "link" => ["BootstrapRhizome", "configure_sshd"])
+      }
     end
+  end
 
-    it "exits once InstallRhizome has returned" do
-      st.update(retval: {"msg" => "installed rhizome"})
-      expect { br.setup }.to exit({"msg" => "rhizome user bootstrapped and source installed"})
+  describe "#configure_sshd" do
+    it "pushes SetupSshdConfig, returning to finish" do
+      expect { br.configure_sshd }.to hop("start", "SetupSshdConfig") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("link" => ["BootstrapRhizome", "finish"])
+      }
+    end
+  end
+
+  describe "#finish" do
+    it "pops" do
+      expect { br.finish }.to exit({"msg" => "rhizome user bootstrapped and source installed"})
     end
   end
 end
