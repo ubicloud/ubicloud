@@ -842,9 +842,16 @@ NFTABLES_CONF
     end
 
     it "can setup hugepages" do
+      expect(vs).to receive(:_run_command).with("mountpoint", "-q", "/vm/test/hugepages").and_raise(CommandFail.new("", "", ""))
       expect(FileUtils).to receive(:mkdir_p).with("/vm/test/hugepages")
       expect(FileUtils).to receive(:chown).with("test", "test", "/vm/test/hugepages")
       expect(vs).to receive(:_run_command).with("mount", "-t", "hugetlbfs", "-o", "uid=test,size=2G", "nodev", "/vm/test/hugepages")
+      vs.hugepages(2)
+    end
+
+    it "doesn't mount hugepages again if already mounted" do
+      expect(vs).to receive(:_run_command).with("mountpoint", "-q", "/vm/test/hugepages")
+      expect(FileUtils).not_to receive(:mkdir_p)
       vs.hugepages(2)
     end
   end
