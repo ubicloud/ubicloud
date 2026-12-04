@@ -193,7 +193,7 @@ module Metrics
         ),
       ],
     ),
-  }
+  }.freeze
 
   KUBERNETES_METRICS = {
     cpu_usage:
@@ -348,7 +348,7 @@ module Metrics
         ),
       ],
     ),
-  }
+  }.freeze
 
   ADMIN_POSTGRES_METRICS = {
     archival_backlog:
@@ -387,7 +387,7 @@ module Metrics
         ),
       ],
     ),
-  }
+  }.freeze
 
   GITHUB_RUNNER_METRICS = {
     cpu_usage:
