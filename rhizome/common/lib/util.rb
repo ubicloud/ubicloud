@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 # simplecov:disable
-require "bundler/setup" if File.directory?(File.expand_path("../../host", __dir__))
+require "bundler/setup" if defined?(Gem) && File.directory?(File.expand_path("../../host", __dir__))
 # simplecov:enable
 require "fileutils"
 require "open3"
 require "shellwords"
-require "openssl"
 require_relative "command"
 
 class CommandFail < RuntimeError

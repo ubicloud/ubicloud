@@ -1,4 +1,4 @@
-#!/bin/env ruby
+#!/bin/env -S ruby --disable-gems
 # frozen_string_literal: true
 
 require "fileutils"
