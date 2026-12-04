@@ -167,12 +167,28 @@ RSpec.describe Prog::Test::GithubRunner do
   end
 
   describe "#wait_vm_pool_to_be_ready" do
-    it "hops to trigger_test_run when the pool is ready" do
-      pool = instance_double(VmPool, size: 1)
-      expect(VmPool).to receive(:[]).and_return(pool)
-      expect(pool).to receive(:vms_dataset).and_return(instance_double(Sequel::Dataset, exclude: [instance_double(Vm)]))
-      expect(pool).to receive(:update).with(size: 0)
-      expect { gr_test.wait_vm_pool_to_be_ready }.to hop("trigger_test_run")
+    it "verifies the systemd units and slices of the pool VMs and pushes VmHostSlices when the pool is ready" do
+      pool = VmPool.create(size: 1, vm_size: "standard-2", boot_image: "github-ubuntu-2204", storage_size_gib: 86, location_id: Location::GITHUB_RUNNERS_ID)
+      vm_host = create_vm_host
+      vm = create_vm(pool_id: pool.id, provisioned_at: Time.now, vm_host_id: vm_host.id)
+      slice = create_vm_host_slice(name: "standard_#{vm.inhost_name}", vm_host_id: vm_host.id)
+      vm.update(vm_host_slice_id: slice.id)
+      refresh_frame(gr_test, new_values: {"vm_pool_id" => pool.id})
+      expect(VmPool).to receive(:[]).with(pool.id).and_return(pool)
+
+      vm_service, dnsmasq_service = ["#{vm.inhost_name}.service", "#{vm.inhost_name}-dnsmasq.service"]
+      host_sshable = pool.vms.first.vm_host.sshable
+      expect(host_sshable).to receive(:_cmd).with("systemctl show -p LoadState -p ActiveState -p NeedDaemonReload -p ControlGroup -p MainPID #{vm_service} #{dnsmasq_service} #{slice.inhost_name}").and_return(
+        ["/#{slice.inhost_name}/#{vm_service}", "/#{slice.inhost_name}/#{dnsmasq_service}", "/#{slice.inhost_name}"].map { |cgroup|
+          "MainPID=1234\nLoadState=loaded\nActiveState=active\nNeedDaemonReload=no\nControlGroup=#{cgroup}\n"
+        }.join("\n"),
+      )
+      expect(host_sshable).to receive(:_cmd).with("cat /proc/1234/cgroup").and_return("0::/#{slice.inhost_name}/#{vm_service}\n")
+
+      expect { gr_test.wait_vm_pool_to_be_ready }.to hop("start", "Test::VmHostSlices") {
+        it.strand_update_args[:stack].first.values_at("slice_ids", "link") == [[slice.id], ["Test::GithubRunner", "trigger_test_run"]]
+      }
+      expect(pool.reload.size).to eq(0)
     end
 
     it "naps if the vm in the pool not provisioned yet" do
