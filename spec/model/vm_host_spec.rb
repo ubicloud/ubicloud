@@ -518,6 +518,7 @@ RSpec.describe VmHost do
       allow(ssh_session).to receive(:_exec!).with(dns_probe_cmd("8.8.8.8")).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       allow(ssh_session).to receive(:_exec!).with(dns_probe_cmd("2606:4700:4700::1111")).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       allow(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("0\n", 0))
+      allow(ssh_session).to receive(:_exec!).with("df -B1 --output=avail /var/storage/").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("Avail\n#{120 * 1024**3}\n", 0))
     end
 
     it "checks pulse" do
@@ -577,6 +578,7 @@ RSpec.describe VmHost do
 
     it "runs smartctl without -d scsi on non-sd, non-nvme devices" do
       StorageDevice.create(vm_host_id: vm_host.id, name: "EXTRA", total_storage_gib: 100, available_storage_gib: 100, unix_device_list: ["wwn-random-id2"])
+      expect(ssh_session).to receive(:_exec!).with("df -B1 --output=avail /var/storage/ /var/storage/devices/EXTRA").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("Avail\n#{120 * 1024**3}\n#{120 * 1024**3}\n", 0))
       expect(ssh_session).to receive(:_exec!).with("readlink -f /dev/disk/by-id/wwn-random-id2").and_return("vda")
       expect(ssh_session).to receive(:_exec!).with("sudo smartctl -j -H /dev/sda -d scsi | jq .smart_status.passed").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("true\n", 0))
       expect(ssh_session).to receive(:_exec!).with("sudo smartctl -j -H /dev/vda | jq .smart_status.passed").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("false\n", 0))
@@ -814,6 +816,73 @@ RSpec.describe VmHost do
       stub_smartctl_sda_fails
       expect(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_raise(IOError.new("closed stream"))
       expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
+    end
+
+    def stub_df(output, paths: "/var/storage/")
+      expect(ssh_session).to receive(:_exec!).with("df -B1 --output=avail #{paths}").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new(output, 0))
+    end
+
+    def df_output(*gibs)
+      "Avail\n" + gibs.map { "#{it * 1024**3}\n" }.join
+    end
+
+    it "reads storage slack up and resolves an active page" do
+      Prog::PageNexus.assemble("#{vm_host.ubid} storage slack below 10 GiB: investigate unaccounted disk usage", ["VmHostStorageSlack", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
+      page = Page.from_tag_parts("VmHostStorageSlack", vm_host.id)
+      stub_smartctl_sda_fails
+      stub_df(df_output(110))
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse[:storage_slack]).to eq("up")
+      expect(pulse[:storage_slack_rpt]).to eq(1)
+      expect(page.resolve_set?(cached: false)).to be true
+    end
+
+    it "does not page while low storage slack is recent" do
+      stub_smartctl_sda_fails
+      stub_df(df_output(105))
+      previous = {storage_slack: "down", storage_slack_rpt: 4, storage_slack_chg: Time.now - 60}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:storage_slack]).to eq("down")
+      expect(pulse[:storage_slack_rpt]).to eq(5)
+      expect(pulse[:storage_slack_chg]).to eq(previous[:storage_slack_chg])
+      expect(Page.from_tag_parts("VmHostStorageSlack", vm_host.id)).to be_nil
+    end
+
+    it "pages with the slack of every device when storage slack stays low" do
+      StorageDevice.create(vm_host_id: vm_host.id, name: "disk1", total_storage_gib: 500, available_storage_gib: 400, unix_device_list: [])
+      StorageDevice.create(vm_host_id: vm_host.id, name: "disk2", total_storage_gib: 500, available_storage_gib: 400, unix_device_list: [], enabled: false)
+      stub_smartctl_sda_fails
+      stub_df(df_output(150, 405), paths: "/var/storage/ /var/storage/devices/disk1")
+      previous = {storage_slack: "down", storage_slack_rpt: 4, storage_slack_chg: Time.now - 600}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:storage_slack_rpt]).to eq(5)
+      page = Page.from_tag_parts("VmHostStorageSlack", vm_host.id)
+      expect(page.severity).to eq("warning")
+      expect(page.summary).to eq("#{vm_host.ubid} storage slack below 10 GiB: investigate unaccounted disk usage")
+      expect(page.details["slack_gib"]).to eq("DEFAULT" => 50, "disk1" => 5)
+      expect(page.resource_id).to eq(vm_host.id)
+    end
+
+    it "keeps the previous storage slack reading when df output is unexpected" do
+      stub_health_checks_pass
+      stub_df("Avail\n")
+      expect(Clog).to receive(:emit).with("Storage slack read exception on VmHost #{vm_host.ubid}", instance_of(Hash)).and_call_original
+      previous = {storage_slack: "down", storage_slack_rpt: 2, storage_slack_chg: Time.now - 60}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse.slice(:storage_slack, :storage_slack_rpt, :storage_slack_chg)).to eq(previous)
+    end
+
+    it "reraises connection errors from the storage slack read" do
+      stub_smartctl_sda_fails
+      expect(ssh_session).to receive(:_exec!).with("df -B1 --output=avail /var/storage/").and_raise(IOError.new("closed stream"))
+      expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
+    end
+
+    it "skips the storage slack check on a host without enabled storage devices" do
+      vm_host.storage_devices_dataset.update(enabled: false)
+      stub_smartctl_sda_fails
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse).not_to have_key(:storage_slack)
     end
   end
 
