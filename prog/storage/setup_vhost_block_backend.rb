@@ -7,16 +7,6 @@ class Prog::Storage::SetupVhostBlockBackend < Prog::Base
   SUPPORTED_VHOST_BLOCK_BACKEND_VERSIONS = [
     ["v0.7.0", "x64"],
     ["v0.7.0", "arm64"],
-    ["v0.6.0", "x64"],
-    ["v0.6.0", "arm64"],
-    ["v0.5.1", "x64"],
-    ["v0.5.1", "arm64"],
-    ["v0.4.2", "x64"],
-    ["v0.4.2", "arm64"],
-    ["v0.3.1", "x64"],
-    ["v0.3.1", "arm64"],
-    ["v0.2.2", "x64"],
-    ["v0.2.2", "arm64"],
   ].freeze.each(&:freeze)
 
   def self.assemble(vm_host_id, version, allocation_weight: 100, disable_others: true, parent_id: nil)
