@@ -797,7 +797,7 @@ DNSMASQ_SERVICE
 
     vp.write_systemd_service(vm_service)
 
-    r "systemctl daemon-reload"
+    daemon_reload_if_stale(vp.dnsmasq_service, vp.systemd_service)
   end
 
   def enable_bursting(slice_name, cpu_burst_percent_limit)
