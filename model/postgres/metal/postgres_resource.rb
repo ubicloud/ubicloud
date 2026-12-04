@@ -26,8 +26,7 @@ class PostgresResource < Sequel::Model
     end
 
     def metal_upgrade_candidate_server
-      servers
-        .reject(&:is_representative)
+      target_family_standbys
         .select { |server| server.vm.vm_storage_volumes.filter { it.boot }.any? { it.boot_image.version >= UPGRADE_IMAGE_MIN_VERSIONS.dig(server.image_family, target_version) } }
         .max_by(&:created_at)
     end
