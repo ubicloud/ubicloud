@@ -3,7 +3,7 @@
 # rubocop:disable Naming/ConstantName
 StripeClient = if Config.test?
   # rubocop:enable Naming/ConstantName
-  Struct.new(:checkout, :customers, :payment_intents, :payment_methods, :setup_intents).new
+  Struct.new(:checkout, :customers, :payment_intents, :payment_methods, :refunds, :setup_intents).new
   # simplecov:disable
 elsif Config.stripe_secret_key
   require "stripe"

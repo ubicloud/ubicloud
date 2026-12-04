@@ -714,6 +714,43 @@ class CloverAdmin < Roda
         end
       end
 
+      action "reissue", "Reissue" do
+        type :content
+        pass_request!
+        allow_if(&:reissuable?)
+        humanized_cents = ->(obj, cents) { "%0.02f %s" % [(cents / 100.0), obj.charge_currency.upcase] }
+        run do |obj, request:|
+          scope = request.scope
+          if request.post?
+            begin
+              refund = obj.reissue
+            rescue Invoice::ReissueError, Stripe::InvalidRequestError => e
+              scope.flash["error"] = e.message
+            else
+              Clog.emit("Invoice reissued", {invoice_reissued: {ubid: obj.ubid, refund:, admin: scope.rodauth.account_from_session[:login]}})
+              scope.flash["notice"] = refund ? "Invoice reissued and #{humanized_cents.call(obj, refund["amount_cents"])} refunded" : "Invoice reissued"
+            end
+            request.redirect("/model/Invoice/#{obj.ubid}")
+          end
+
+          begin
+            new_content = obj.reissue_content
+          rescue Invoice::ReissueError => e
+            "<p>#{Erubi.h(e.message)}</p>"
+          else
+            old_billing_info = obj.content["billing_info"] || {}
+            rows = new_content["billing_info"].map do |key, value|
+              {"Field" => key, "Current" => old_billing_info[key], "Reissued" => value}
+            end
+            rows << {"Field" => "vat_info", "Current" => obj.content["vat_info"].to_json, "Reissued" => new_content["vat_info"].to_json}
+            rows << {"Field" => "Total", "Current" => obj.total_humanized, "Reissued" => obj.total_humanized(cost: new_content["cost"])}
+            rows << {"Field" => "Refund", "Current" => nil, "Reissued" => humanized_cents.call(obj, obj.reissue_refund_cents(new_content))}
+            scope.part("components/table", title: "Reissue #{obj.invoice_number}", table_class: "invoice-reissue-table", data: rows, use_admin_label: false) <<
+              scope.form({method: :post}, button: "Reissue")
+          end
+        end
+      end
+
       action "update_status", "Update Status" do
         flash "Invoice status updated"
         param :status, typecast: :nonempty_str!, type: "select", options: INVOICE_STATUSES, value: :status.to_proc
