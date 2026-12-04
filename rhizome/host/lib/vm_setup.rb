@@ -243,10 +243,18 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
 
   def hugepages(mem_gib)
     return unless @hugepages
+    return if hugepages_mounted?
 
     FileUtils.mkdir_p vp.hugepages
     FileUtils.chown @vm_name, @vm_name, vp.hugepages
     r "mount", "-t", "hugetlbfs", "-o", "uid=#{@vm_name},size=#{mem_gib}G", "nodev", vp.hugepages
+  end
+
+  def hugepages_mounted?
+    r "mountpoint", "-q", vp.hugepages
+    true
+  rescue CommandFail
+    false
   end
 
   def interfaces(nics, multiqueue)
