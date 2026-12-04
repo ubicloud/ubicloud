@@ -48,7 +48,7 @@ module Util
 
   def self.create_certificate(subject:, duration:, extensions: [], issuer_cert: nil, issuer_key: nil)
     cert = OpenSSL::X509::Certificate.new
-    key = OpenSSL::PKey::EC.generate("prime256v1")
+    key = OpenSSL::PKey::EC.generate("secp384r1")
 
     # If the issuer is nil, we will create a self-signed certificate.
     if issuer_cert.nil?
