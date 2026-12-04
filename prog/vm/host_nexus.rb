@@ -463,6 +463,10 @@ TIMER
       hop_upgrade_ubiblk
     end
 
+    when_remove_leaked_vm_homes_set? do
+      hop_remove_leaked_vm_homes
+    end
+
     when_patch_set? do
       unless vm_host.allocation_state == "draining"
         vm_host.update(allocation_state: "draining")
@@ -543,6 +547,25 @@ TIMER
 
   label def wait_upgrade_ubiblk
     reap(:wait)
+  end
+
+  label def remove_leaked_vm_homes
+    removed = sshable.cmd(<<~COMMAND).split("\n")
+      set -ueo pipefail
+      for home in /vm/vm*; do
+        name=$(basename "$home")
+        [[ $name =~ ^vm[0-9a-z]{6}$ ]] || continue
+        if ! id "$name" &>/dev/null; then
+          sudo rm -rf -- "$home"
+          echo "$home"
+        fi
+      done
+    COMMAND
+    removed.each do |home|
+      Clog.emit("Removed leaked VM home", removed_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home:})
+    end
+    decr_remove_leaked_vm_homes
+    hop_wait
   end
 
   label def unavailable
