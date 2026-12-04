@@ -20,6 +20,10 @@ class GithubRunner < Sequel::Model
     VictoriaMetricsResource.client_for_project(Config.github_runner_metrics_project_id)
   end
 
+  def self.alien_location_ids
+    [Config.github_runner_aws_location_id, Config.github_runner_gcp_location_id].compact
+  end
+
   dataset_module do
     def total_active_runner_vcpus
       left_join(:strand, id: Sequel[:github_runner][:id])
@@ -30,7 +34,7 @@ class GithubRunner < Sequel::Model
 
     def metal_active_runner_vcpus
       ds = self
-      unless (alien_location_ids = [Config.github_runner_aws_location_id, Config.github_runner_gcp_location_id].compact).empty?
+      unless (alien_location_ids = GithubRunner.alien_location_ids).empty?
         ds = ds.where(Sequel.~(location_id: alien_location_ids) | {location_id: nil})
       end
       ds.total_active_runner_vcpus
@@ -44,6 +48,12 @@ class GithubRunner < Sequel::Model
 
     def runner_metrics_enabled
       where(project: Project.where(Sequel.pg_jsonb_op(:feature_flags).get_text("github_runner_metrics") => "true"))
+    end
+
+    # Ready alien runners of projects with runner metrics. Without a host
+    # agent, monitor exports their metrics directly.
+    def alien_metrics_targets
+      exclude(ready_at: nil).where(location_id: GithubRunner.alien_location_ids).runner_metrics_enabled
     end
   end
 
@@ -119,6 +129,58 @@ class GithubRunner < Sequel::Model
 
   def strand_label
     strand&.label
+  end
+
+  # Metrics export of alien runners, which have no host agent.
+  def metrics_config
+    {project_id: Config.github_runner_metrics_project_id}
+  end
+
+  def init_metrics_export_session
+    {ssh_session: nil, last_seq: 0}
+  end
+
+  # Exports when there is a free slot, as the guest controls how long it takes.
+  def export_metrics(session:, tsdb_client:)
+    # The VM is destroyed before monitor's next scan drops the runner.
+    return 0 if session[:stopped] || !vm
+
+    unless tsdb_client
+      Clog.emit("VictoriaMetrics server is not configured for GitHub runner metrics.")
+      return 0
+    end
+    return 0 unless (slot = GithubRunnerMetrics::ALIEN_EXPORT_SLOTS.pop(timeout: 0))
+
+    begin
+      export_ring(session, tsdb_client)
+    ensure
+      GithubRunnerMetrics::ALIEN_EXPORT_SLOTS.push(slot)
+    end
+  end
+
+  # Returns the number of samples. The guest controls the ring file and its
+  # reading, so invalid data, too much of it, or no answer stops collection.
+  def export_ring(session, tsdb_client)
+    ssh_session = session[:ssh_session] ||= vm.sshable.start_fresh_session
+    last_seq = session[:last_seq]
+    reads = 0
+    begin
+      reads += 1
+      output = vm.sshable.cmd(GithubRunnerMetrics::RING_FILE_READ_COMMAND, last_seq:, session: ssh_session, timeout: 10, max_output: GithubRunnerMetrics::Entry::RING_SIZE, log: false)
+      samples, newest_seq = GithubRunnerMetrics.parse_ring(output, {"ubicloud_resource_id" => ubid, "vm" => vm.ubid}, after: last_seq)
+    rescue GithubRunnerMetrics::Entry::Invalid, Sshable::SshTimeout, Sshable::SshOutputTooLarge => ex
+      # A line read while the guest writes it can be torn, so read once more.
+      retry if reads == 1 && ex.is_a?(GithubRunnerMetrics::Entry::Invalid)
+
+      Clog.emit("Stopped collecting runner metrics", {runner_metrics_stopped: {ubid:, reason: ex.message}})
+      ssh_session.shutdown!
+      session[:stopped] = true
+      return 0
+    end
+
+    tsdb_client.import_prometheus(VictoriaMetrics::Client::Scrape.new(time: Time.now, samples:)) unless samples.empty?
+    session[:last_seq] = newest_seq
+    samples.count("\n")
   end
 
   def has_workflow_job_info?

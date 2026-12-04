@@ -4,7 +4,8 @@ require "base64"
 require_relative "../rhizome/common/lib/runner_metrics_entry"
 
 # sysstat in a runner VM writes a sample every 15 seconds into a ring of
-# fixed-size JSON lines on its unencrypted metrics disk.
+# fixed-size JSON lines: its unencrypted metrics disk on metal, or a tmpfs
+# file elsewhere.
 module GithubRunnerMetrics
   Entry = RunnerMetricsEntry
 
@@ -15,7 +16,15 @@ module GithubRunnerMetrics
     export LC_ALL=C
     ring=$1
     slot_size=4096
-    slots=$(($(blockdev --getsize64 "$ring") / slot_size))
+    if [ -b "$ring" ]; then
+      size=$(blockdev --getsize64 "$ring")
+      # Past the guest page cache, so the host reads each write.
+      direct=(oflag=direct)
+    else
+      size=$(stat -c %s "$ring")
+      direct=()
+    fi
+    slots=$((size / slot_size))
     # On tmpfs, so that a full root disk doesn't stop the samples.
     sa=$RUNTIME_DIRECTORY/sa
     # Ubuntu 26.04 moved sadc to libexec.
@@ -70,9 +79,9 @@ module GithubRunnerMetrics
         echo "skipping a sample with a missing metric" >&2
         continue
       fi
-      # Pad to one slot and write it at seq % slots, past the page cache.
+      # Pad to one slot and write it at seq % slots.
       printf '%-*s\n' $((slot_size - 1)) "$line" |
-        dd of="$ring" bs="$slot_size" seek=$((seq % slots)) count=1 iflag=fullblock oflag=direct conv=notrunc status=none
+        dd of="$ring" bs="$slot_size" seek=$((seq % slots)) count=1 iflag=fullblock "${direct[@]}" conv=notrunc status=none
     done
   WRITER
 
@@ -90,9 +99,26 @@ module GithubRunnerMetrics
     RestartSec=5
   UNIT
 
+  # Without a host to read a disk, the ring is a file monitor reads over SSH.
+  FILE_UNIT = <<~UNIT
+    [Unit]
+    Description=Ubicloud runner metrics writer
+    ConditionPathExists=|/usr/lib/sysstat/sadc
+    ConditionPathExists=|/usr/libexec/sysstat/sadc
+
+    [Service]
+    RuntimeDirectory=ubicloud-metrics
+    RuntimeDirectoryPreserve=yes
+    ExecStartPre=/usr/bin/truncate -s #{Entry::RING_SIZE} /run/ubicloud-metrics/ring
+    ExecStart=/usr/local/bin/ubicloud-metrics-writer /run/ubicloud-metrics/ring
+    Restart=always
+    RestartSec=5
+  UNIT
+
   # Base64 survives the comment stripping in setup_environment.
-  def self.install_command
-    NetSsh.command(<<~COMMAND, writer: Base64.strict_encode64(GUEST_WRITER), unit: Base64.strict_encode64(DISK_UNIT))
+  def self.install_command(metal:)
+    unit = metal ? DISK_UNIT : FILE_UNIT
+    NetSsh.command(<<~COMMAND, writer: Base64.strict_encode64(GUEST_WRITER), unit: Base64.strict_encode64(unit))
       echo :writer | base64 -d | sudo tee /usr/local/bin/ubicloud-metrics-writer > /dev/null
       sudo chmod 755 /usr/local/bin/ubicloud-metrics-writer
       echo :unit | base64 -d | sudo tee /etc/systemd/system/ubicloud-metrics-writer.service > /dev/null
@@ -100,6 +126,13 @@ module GithubRunnerMetrics
       sudo systemctl start ubicloud-metrics-writer.service
     COMMAND
   end
+
+  # Prints the ring file's lines newer than :last_seq, without their padding.
+  RING_FILE_READ_COMMAND = %q(tr -d '\0' < /run/ubicloud-metrics/ring | awk -F '[:,]' -v last=:last_seq '/^\{"seq":/ && $2 > last { sub(/ +$/, ""); print }')
+
+  # Alien runners can be slow to answer on purpose, so this bounds how many of
+  # monitor's threads they can hold up, for other resources to keep exporting.
+  ALIEN_EXPORT_SLOTS = Queue.new(Array.new(10, true))
 
   # samples: Prometheus samples to import
   # acks: "<vm> <file>" lines of the files they are from
@@ -135,6 +168,25 @@ module GithubRunnerMetrics
     end
 
     result
+  end
+
+  # Returns the Prometheus samples of the ring file lines newer than seq after,
+  # and the newest seq. The lines come straight from the guest, so each must
+  # pass the entry checks, which raise otherwise.
+  def self.parse_ring(output, labels, after:, now: Time.now)
+    label_text = label_text(labels)
+    samples = +""
+    newest_seq = after
+    output.each_line(chomp: true) do |line|
+      entry = Entry.parse(line, "ring line")
+      seq = entry["seq"]
+      fail Entry::Invalid, "ring line has seq #{seq}, not newer than #{after}" unless seq > after
+
+      newest_seq = seq if seq > newest_seq
+      add_samples(samples, entry, label_text) if Entry.current?(entry, now)
+    end
+
+    [samples, newest_seq]
   end
 
   def self.label_text(labels)
