@@ -12,6 +12,27 @@ RSpec.describe Prog::SetupSshdConfig do
 
   let(:sshable) { Sshable.create(host: "192.168.1.100", raw_private_key_1: SshKey.generate.keypair) }
 
+  describe "#install_rhizome" do
+    subject(:nx) {
+      described_class.new(Strand.create(prog: "SetupSshdConfig", label: "install_rhizome", stack: [{"subject_id" => sshable.id, "target_folder" => "postgres"}]))
+    }
+
+    it "installs rhizome before running the script" do
+      expect { nx.install_rhizome }.to hop("start", "InstallRhizome") { |hop|
+        stack = hop.strand_update_args[:stack]
+        expect(stack.first).to include("subject_id" => sshable.id, "target_folder" => "postgres", "link" => ["SetupSshdConfig", "start"])
+        expect(stack[1]["deadline_at"]).not_to be_nil
+        expect(stack[1]["deadline_message"]).to eq("configure sshd on #{UBID.to_ubid(sshable.id)}")
+      }
+    end
+
+    it "pops when the sshable is gone" do
+      sshable.destroy
+
+      expect { nx.install_rhizome }.to exit({"msg" => "sshable is gone"})
+    end
+  end
+
   describe "#start" do
     it "registers a deadline naming the machine and hops to apply_config" do
       expect(nx.sshable).not_to receive(:_cmd)
