@@ -319,14 +319,18 @@ RSpec.describe VmSetup do
   describe "#purge" do
     it "can purge" do
       expect(vs).to receive(:_run_command).with("ip", "netns", "del", "test")
-      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service")
-      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
-      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test.service")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test.service.d")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test-dnsmasq.service")
       expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
       expect(vs).to receive(:purge_storage)
       expect(vs).to receive(:purge_prep_stdin)
       expect(vs).to receive(:unmount_hugepages)
       expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test")
+      expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      home_parent = instance_double(File)
+      expect(File).to receive(:open).with("/vm").and_yield(home_parent)
+      expect(home_parent).to receive(:fsync)
       expect(vs).to receive(:block_ip4)
 
       vs.purge
@@ -930,10 +934,23 @@ NFTABLES_CONF
   end
 
   describe "#purge_user" do
-    it "silently ignores 'user does not exist' error" do
+    it "removes what deluser leaves in the home directory" do
+      expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test")
+      expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      home_parent = instance_double(File)
+      expect(File).to receive(:open).with("/vm").and_yield(home_parent)
+      expect(home_parent).to receive(:fsync)
+      vs.purge_user
+    end
+
+    it "silently ignores 'user does not exist' error, and removes the home directory" do
       expect(vs).to receive(:_run_command).with("deluser", "--remove-home", "test").and_raise(
         CommandFail.new("err", "", "The user `test' does not exist."),
       )
+      expect(FileUtils).to receive(:rm_r).with("/vm/test")
+      home_parent = instance_double(File)
+      expect(File).to receive(:open).with("/vm").and_yield(home_parent)
+      expect(home_parent).to receive(:fsync)
       expect { vs.purge_user }.not_to raise_error
     end
 
@@ -992,6 +1009,23 @@ NFTABLES_CONF
       expect(StorageVolume).to receive(:new).with("test", vol_2_params).and_return(sv_2)
       expect(sv_2).to receive(:purge_spdk_artifacts)
       expect(sv_2).to receive(:storage_root).and_return("/var/storage/test")
+      expect(FileUtils).to receive(:rm_r).with("/var/storage/test").twice
+      storage_parent = instance_double(File)
+      expect(File).to receive(:open).with("/var/storage").twice.and_yield(storage_parent)
+      expect(storage_parent).to receive(:fsync).twice
+
+      vs.purge_storage
+    end
+
+    it "doesn't sync a storage root whose device directory doesn't exist" do
+      expect(File).to receive(:exist?).with("/vm/test/prep.json").and_return(true)
+      expect(File).to receive(:read).with("/vm/test/prep.json").and_return(JSON.generate({storage_volumes: [vol_1_params]}))
+      sv_1 = instance_double(StorageVolume)
+      expect(StorageVolume).to receive(:new).with("test", vol_1_params).and_return(sv_1)
+      expect(sv_1).to receive(:purge_spdk_artifacts)
+      expect(sv_1).to receive(:storage_root).and_return("/var/storage/devices/missing/test")
+      expect(FileUtils).to receive(:rm_r).with("/var/storage/devices/missing/test").and_raise(Errno::ENOENT)
+      expect(File).to receive(:open).with("/var/storage/devices/missing").and_raise(Errno::ENOENT)
 
       vs.purge_storage
     end

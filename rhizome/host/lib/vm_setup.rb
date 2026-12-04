@@ -193,9 +193,15 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
   end
 
   def purge_user
-    r "deluser", "--remove-home", @vm_name
-  rescue CommandFail => ex
-    raise unless /The user `.*' does not exist./.match?(ex.stderr)
+    begin
+      r "deluser", "--remove-home", @vm_name
+    rescue CommandFail => ex
+      raise unless /The user `.*' does not exist./.match?(ex.stderr)
+    end
+
+    home = File.join("", "vm", @vm_name)
+    rm_if_exists(home)
+    sync_parent_dir(home)
   end
 
   def purge_storage
@@ -220,6 +226,7 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
 
     storage_roots.each { |path|
       rm_if_exists(path)
+      sync_parent_dir(path, ignore_missing: true)
     }
   end
 
