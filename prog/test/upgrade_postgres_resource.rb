@@ -20,9 +20,7 @@ class Prog::Test::UpgradePostgresResource < Prog::Test::PostgresBase
   SQL
 
   def self.assemble(provider: "metal", start_version: "17", **)
-    st = super(provider:, project_name: "Postgres-Upgrade-Test-Project", **)
-    st.update(stack: [st.stack.first.merge("start_version" => start_version)])
-    st
+    super(provider:, project_name: "Postgres-Upgrade-Test-Project", frame: {"start_version" => start_version}, **)
   end
 
   label def start
