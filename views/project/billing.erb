@@ -155,11 +155,11 @@ end
                   <%== part(
                     "components/form/text",
                     name: "tax_id",
-                    label: billing_info.country&.in_eu_vat? ? "VAT ID" : "Tax ID",
+                    label: billing_info.in_eu_vat? ? "VAT ID" : "Tax ID",
                     value: stripe_data["tax_id"]
                   ) %>
 
-                  <% if billing_info.country&.in_eu_vat? %>
+                  <% if billing_info.in_eu_vat? %>
                     <div class="mt-2 text-sm text-gray-500">
                       <% if billing_info.valid_vat == false %>
                         The VAT ID you entered could not be verified in the VIES database. Please enter a valid VAT ID,
