@@ -8,16 +8,6 @@ class VhostBlockBackend
   SHA256_BY_VERSION_AND_ARCH = {
     ["v0.7.0", :x64] => "45026c7a64ff6891ad41f28111b6185bb8234515de327f99a11312e62c328c6d",
     ["v0.7.0", :arm64] => "c87425c4e7cb9003eebb3a49a6f44927ff51c02da28fcbb27e0f6de3f18292b0",
-    ["v0.6.0", :x64] => "3004276a17c36d64d73436afd8b547d5fe4f7dc4f461383a503eef9ec0f0c7f9",
-    ["v0.6.0", :arm64] => "477e636719d77507135c6fdfa8ea89e8450a8da09f732d6893c6127650c88554",
-    ["v0.5.1", :x64] => "7b82f4769a7ee52b1fa71d17f12dbe02a4795e4bdb5e8fe4cea98bb3a7913972",
-    ["v0.5.1", :arm64] => "f538c4ee0618274a738d5cb3695c720004a46d3edef89bce6c17a0a0df12b719",
-    ["v0.4.2", :x64] => "e7e430f2e722a2d5d7c18a4f609360e003798d481e26da6db380e698ccb079eb",
-    ["v0.4.2", :arm64] => "ada92fe076e49f731f5d343d445b1e80d7685b811c33cde7fe88918e93649093",
-    ["v0.3.1", :x64] => "3b4a6d3387a8da7c914d85203955c0a879168518aed76679a334070403630262",
-    ["v0.3.1", :arm64] => "d7cd297468569a0fa197d48eb7d21b64aea9598895d1b5b97da8bec5e307d57b",
-    ["v0.2.2", :x64] => "f5b7b2b88fa18e5070ff319b15363aed671e496d9f6cccec3bbcc48a6f38a44a",
-    ["v0.2.2", :arm64] => "7f4a5818fdab4e7524855096352d9ceaa038ff254de2b52c88d491f76a05686f",
   }.freeze
 
   SHA256_BY_VERSION_AND_ARCH.each_key(&:freeze)
@@ -62,12 +52,7 @@ class VhostBlockBackend
   end
 
   def url
-    dir = "https://github.com/ubicloud/ubiblk/releases/download/#{@version}"
-    if @v0_4_or_later
-      "#{dir}/ubiblk-#{Arch.sym}.tar.gz"
-    else
-      "#{dir}/vhost-backend-#{Arch.sym}.tar.gz"
-    end
+    "https://github.com/ubicloud/ubiblk/releases/download/#{@version}/ubiblk-#{Arch.sym}.tar.gz"
   end
 
   def dir

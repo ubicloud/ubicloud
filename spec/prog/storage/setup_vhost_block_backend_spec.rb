@@ -7,7 +7,7 @@ RSpec.describe Prog::Storage::SetupVhostBlockBackend do
     described_class.new(described_class.assemble(vm_host.id, version, allocation_weight: 50))
   }
 
-  let(:version) { "v0.4.2" }
+  let(:version) { "v0.7.0" }
 
   let(:sshable) { setup_vhost_block_backend.sshable }
   let(:vm_host) { create_vm_host(used_hugepages_1g: 0, total_hugepages_1g: 20, total_cpus: 96, os_version: "ubuntu-24.04") }
@@ -31,6 +31,12 @@ RSpec.describe Prog::Storage::SetupVhostBlockBackend do
       expect {
         described_class.assemble(vm_host.id, "v1.0")
       }.to raise_error RuntimeError, "Unsupported version: v1.0, x64"
+    end
+
+    it "fails for versions older than v0.7.0" do
+      expect {
+        described_class.assemble(vm_host.id, "v0.6.0")
+      }.to raise_error RuntimeError, "Unsupported version: v0.6.0, x64"
     end
 
     it "fails if the backend is not enabled but the other ones are disabled" do
