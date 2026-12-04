@@ -175,7 +175,6 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
     rm_if_exists(service)
     rm_if_exists(service + ".d")
     rm_if_exists(vp.dnsmasq_service)
-    r "systemctl daemon-reload"
 
     purge_storage
     purge_prep_stdin

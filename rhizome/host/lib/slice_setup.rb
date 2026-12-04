@@ -22,7 +22,6 @@ class SliceSetup
   def purge
     r("systemctl", "stop", @slice_name, expect: [0, 5])
     rm_if_exists systemd_service
-    r "systemctl daemon-reload"
   end
 
   def install_systemd_unit(allowed_cpus)
