@@ -14,24 +14,11 @@
 <main>
   <div class="flex flex-col lg:flex-row rounded-lg bg-white shadow lg:divide-x p-6 lg:p-8">
     <div class="flex-none pb-6 lg:pb-0 lg:pr-8">
-      <aside>
-        <nav id="<%= type %>-submenu" class="flex flex-row flex-wrap gap-1 lg:flex-col lg:gap-0 lg:space-y-1">
-          <% tabs.each do |label, page, icon| %>
-            <% if @page == page
-               url_class = "border-orange-600 bg-orange-50 text-orange-600 hover:bg-orange-50 hover:text-orange-700 group flex items-center border-l-4 px-3 py-2 text-sm font-medium"
-               icon_class = "text-orange-600 group-hover:text-orange-600"
-       else
-               url_class = "border-transparent text-gray-900 hover:bg-gray-50 hover:text-gray-900 group flex items-center border-l-4 px-3 py-2 text-sm font-medium"
-               icon_class = "text-gray-400 group-hover:text-gray-500"
-            end %>
-
-            <a href="<%= "#{path(object)}/#{page}" %>" class="<%= url_class %>">
-              <%== part("components/icon", name: icon, classes: icon_class + " -ml-1 mr-3 h-6 w-6 flex-shrink-0") %>
-              <span class="truncate"><%= label %></span>
-            </a>
-          <% end %>
-        </nav>
-      </aside>
+      <%== part(
+        "components/submenu",
+        id: "#{type}-submenu",
+        tabs: tabs.map { |label, page, icon| [label, "#{path(object)}/#{page}", page, icon] }
+      ) %>
     </div>
 
     <div class="flex-auto min-w-0 border-t lg:border-t-0 pt-6 lg:pt-0 lg:pl-8">

@@ -61,7 +61,7 @@
 
   <%== part(
     "components/table_card",
-    headers: ["Repository", "Runner", "Workflow Job", "", ""],
+    headers: ["Repository", "Runner", "Workflow Job", "", *("" if @project.get_ff_github_runner_metrics), ""],
     rows:
       @runners.map do |runner|
         os = runner.label_data["boot_image"].match(/(ubuntu-\d{2})\d{2}/)[1]
@@ -134,6 +134,7 @@
             else
               ""
             end,
+            *([["Metrics", {link: "#{path(@installation)}/runner/#{runner.ubid}"}]] if @project.get_ff_github_runner_metrics),
             [
               "delete_button",
               {

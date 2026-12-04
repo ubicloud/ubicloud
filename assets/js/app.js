@@ -889,7 +889,13 @@ function queryAndUpdateChart(chartInstance, start_time, end_time) {
   const url = $("#metrics-container").data("metrics-url") + "/metrics?" + queryString;
 
   fetch(url, {headers: {'Accept': 'application/json'}})
-    .then(response => response.json())
+    .then(response => {
+      if (!response.ok) {
+        throw new Error(`Response status: ${response.status}`);
+      }
+
+      return response.json();
+    })
     .then(data => {
       const metrics = data.metrics || [];
 
@@ -985,9 +991,22 @@ function queryAndUpdateChart(chartInstance, start_time, end_time) {
 
 function updateMetricsCharts() {
   let start_time, end_time;
+  // A window (data-start, and data-end or now) bounds the charts to a job.
+  const windowStart = $('#metrics-container').attr('data-start');
   if (metricsZoomRange) {
     start_time = metricsZoomRange.start;
     end_time = metricsZoomRange.end;
+  } else if (windowStart) {
+    const windowEnd = $('#metrics-container').attr('data-end');
+    const timeRange = $('#metrics-container #time-range').val() || 'window';
+    // The start is the server's time, so a browser clock that is behind can't
+    // put the end before it.
+    end_time = new Date(windowEnd || Math.max(Date.now(), new Date(windowStart).getTime()));
+    if (timeRange === 'window') {
+      start_time = new Date(windowStart);
+    } else {
+      start_time = new Date(end_time.getTime() - durationToSeconds(timeRange) * 1000);
+    }
   } else {
     const timeDuration = $('#metrics-container #time-range').val() || "1h";
     const timeDurationSeconds = durationToSeconds(timeDuration);

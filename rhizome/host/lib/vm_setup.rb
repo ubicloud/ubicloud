@@ -2,6 +2,7 @@
 
 require_relative "../../common/lib/util"
 require_relative "../../common/lib/network"
+require_relative "../../common/lib/runner_metrics_entry"
 
 require "etc"
 require "fileutils"
@@ -20,13 +21,19 @@ require_relative "veth_gro_setup"
 class VmSetup
   Nic = Struct.new(:net6, :net4, :tap, :mac, :private_ipv4_gateway)
 
-  def initialize(vm_name, hugepages: true, hypervisor: "ch", ch_version: nil, firmware_version: nil, append_serial_console: false)
+  RUNNER_METRICS_DISK_SERIAL = "ubicloud-metrics"
+  # Pinned high so the NIC keeps its slot and its ens3 name.
+  RUNNER_METRICS_DISK_PCI_SLOT = 30
+  RUNNER_METRICS_AGENT_ROOT = "/opt/runner-metrics"
+
+  def initialize(vm_name, hugepages: true, hypervisor: "ch", ch_version: nil, firmware_version: nil, append_serial_console: false, runner_metrics: false)
     @vm_name = vm_name
     @hugepages = hugepages
     @hypervisor = hypervisor
     @ch_version = CloudHypervisor::Version[ch_version] || no_valid_ch_version
     @firmware_version = CloudHypervisor::Firmware[firmware_version] || no_valid_firmware_version
     @append_serial_console = append_serial_console
+    @runner_metrics = runner_metrics
   end
 
   private def no_valid_ch_version
@@ -175,7 +182,9 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
     rm_if_exists(service)
     rm_if_exists(service + ".d")
     rm_if_exists(vp.dnsmasq_service)
+    rm_if_exists(vp.runner_metrics_service)
     r "systemctl daemon-reload"
+    rm_if_exists(vp.runner_metrics_disk)
 
     purge_storage
     purge_prep_stdin
@@ -751,6 +760,11 @@ DNSMASQ_SERVICE
     limit_memlock = pci_devices.empty? ? "" : "LimitMEMLOCK=#{(mem_gib * 1.25 * 1073741824).to_i}"
     cpu_quota = (cpu_percent_limit == 0) ? "" : "CPUQuota=#{cpu_percent_limit}%"
 
+    runner_metrics_wants = if runner_metrics?
+      install_runner_metrics_agent
+      "Wants=#{@vm_name}-metrics.service"
+    end
+
     vm_header = <<~VM_HEADER
       [Unit]
       Description=#{@vm_name}
@@ -761,6 +775,7 @@ DNSMASQ_SERVICE
       #{spdk_requires}
       #{vhost_user_block_requires}
       Wants=#{@vm_name}-dnsmasq.service
+      #{runner_metrics_wants}
     VM_HEADER
 
     vm_footer = <<~VM_FOOTER
@@ -801,6 +816,57 @@ DNSMASQ_SERVICE
     r "systemctl daemon-reload"
   end
 
+  # Cloud Hypervisor before 53 can't pin the metrics disk's PCI slot.
+  def runner_metrics?
+    @runner_metrics && @hypervisor == "ch" && Gem::Version.new(@ch_version.version) >= Gem::Version.new("53")
+  end
+
+  # The agent runs as a user of its own with a read-only handle to the metrics
+  # disk, and writes to a directory only it and rhizome can access. It runs
+  # from a copy, as it can't read the rhizome home.
+  def install_runner_metrics_agent
+    {
+      "host/bin/runner-metrics-agent" => 0o755,
+      "host/lib/runner_metrics_agent.rb" => 0o644,
+      "common/lib/runner_metrics_entry.rb" => 0o644,
+    }.each do |path, perm|
+      dest = File.join(RUNNER_METRICS_AGENT_ROOT, path)
+      FileUtils.mkdir_p(File.dirname(dest))
+      safe_write_to_file(dest, File.read(File.join(__dir__, "..", "..", path)), perm: perm)
+    end
+
+    FileUtils.mkdir_p(File.dirname(vp.runner_metrics_disk))
+    FileUtils.touch(vp.runner_metrics_disk)
+    FileUtils.chown(@vm_name, @vm_name, vp.runner_metrics_disk)
+    FileUtils.chmod(0o600, vp.runner_metrics_disk)
+
+    vp.write_runner_metrics_service <<RUNNER_METRICS_SERVICE
+[Unit]
+Description=Runner metrics agent for #{@vm_name}
+After=#{@vm_name}.service
+BindsTo=#{@vm_name}.service
+PartOf=#{@vm_name}.service
+CollectMode=inactive-or-failed
+
+[Service]
+DynamicUser=yes
+OpenFile=#{vp.runner_metrics_disk}:metrics-disk:read-only
+RuntimeDirectory=runner-metrics/#{@vm_name}
+RuntimeDirectoryMode=0770
+ExecStartPre=+/usr/bin/setfacl -m u:rhizome:rwx,d:u:rhizome:rw #{vp.runner_metrics_dir}
+ExecStart=#{RUNNER_METRICS_AGENT_ROOT}/host/bin/runner-metrics-agent #{vp.runner_metrics_dir}
+MemoryMax=64M
+CPUQuota=10%
+ProtectHome=yes
+ProtectProc=invisible
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RUNNER_METRICS_SERVICE
+  end
+
   def enable_bursting(slice_name, cpu_burst_percent_limit)
     # Convert cpu_burst_percent limit to a usec value. This is the additional quota every
     # 100,000 use that the VM is occasionally allowed to burst to.
@@ -828,6 +894,16 @@ DNSMASQ_SERVICE
       end
     }
     disk_params << "path=#{vp.cloudinit_img}"
+
+    # Zeroed on start, so the guest can't leave an image header to be probed.
+    metrics_disk_lines = ""
+    if runner_metrics?
+      disk_params << "path=#{vp.runner_metrics_disk},serial=#{RUNNER_METRICS_DISK_SERIAL},image_type=raw,pci_device_id=#{RUNNER_METRICS_DISK_PCI_SLOT}"
+      metrics_disk_lines = <<~METRICS_DISK
+        ExecStartPre=/usr/bin/truncate -s 0 #{vp.runner_metrics_disk}
+        ExecStartPre=/usr/bin/truncate -s #{RunnerMetricsEntry::RING_SIZE} #{vp.runner_metrics_disk}
+      METRICS_DISK
+    end
 
     disk_args =
       if Gem::Version.new(@ch_version.version) >= Gem::Version.new("36")
@@ -871,7 +947,7 @@ DNSMASQ_SERVICE
   [Service]
   Slice=#{slice_name}
   NetworkNamespacePath=/var/run/netns/#{@vm_name}
-  #{serial_output}ExecStartPre=/usr/bin/rm -f #{vp.ch_api_sock}
+  #{serial_output}#{metrics_disk_lines}ExecStartPre=/usr/bin/rm -f #{vp.ch_api_sock}
 
   ExecStart=#{exec_start_cmd}
 

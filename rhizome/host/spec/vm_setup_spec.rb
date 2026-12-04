@@ -322,7 +322,9 @@ RSpec.describe VmSetup do
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
+      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-metrics.service")
       expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:rm_if_exists).with("/var/lib/runner-metrics/test.raw")
       expect(vs).to receive(:purge_storage)
       expect(vs).to receive(:purge_prep_stdin)
       expect(vs).to receive(:unmount_hugepages)
@@ -911,7 +913,9 @@ NFTABLES_CONF
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
+      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-metrics.service")
       expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      expect(vs).to receive(:rm_if_exists).with("/var/lib/runner-metrics/test.raw")
       expect(vs).to receive(:purge_storage)
       expect(vs).to receive(:purge_prep_stdin)
       expect(vs).to receive(:unmount_hugepages)
@@ -1523,6 +1527,83 @@ NFTABLES_CONF
         expect(content).to include("--device path=/sys/bus/pci/devices/0000:00:01.0/")
         expect(content).not_to include("--device path=\n")
       }
+    end
+  end
+
+  describe "runner metrics" do
+    def install_runner_unit(ch_version, runner_metrics: true)
+      vs.instance_variable_set(:@runner_metrics, runner_metrics)
+      vs.instance_variable_set(:@ch_version, CloudHypervisor::Version.new(ch_version, "sha256_ch_bin", "sha256_ch_remote"))
+      vs.instance_variable_set(:@firmware_version, CloudHypervisor::Firmware.new("202311", "sha256"))
+      expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
+      vs.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [], "system.slice", 0, "github-ubuntu-2404")
+    end
+
+    it "gives runner VMs a zeroed metrics disk in a fixed PCI slot and an agent that reads it as its own user" do
+      vps = mock_vm_path.new("test")
+      expect(vs).to receive(:vp).and_return(vps).at_least(:once)
+      expect(FileUtils).to receive(:mkdir_p).with("/opt/runner-metrics/host/bin")
+      expect(FileUtils).to receive(:mkdir_p).with("/opt/runner-metrics/host/lib")
+      expect(FileUtils).to receive(:mkdir_p).with("/opt/runner-metrics/common/lib")
+      expect(vs).to receive(:safe_write_to_file).with("/opt/runner-metrics/host/bin/runner-metrics-agent", File.read(File.expand_path("../bin/runner-metrics-agent", __dir__)), perm: 0o755)
+      expect(vs).to receive(:safe_write_to_file).with("/opt/runner-metrics/host/lib/runner_metrics_agent.rb", File.read(File.expand_path("../lib/runner_metrics_agent.rb", __dir__)), perm: 0o644)
+      expect(vs).to receive(:safe_write_to_file).with("/opt/runner-metrics/common/lib/runner_metrics_entry.rb", File.read(File.expand_path("../../common/lib/runner_metrics_entry.rb", __dir__)), perm: 0o644)
+      expect(FileUtils).to receive(:mkdir_p).with("/var/lib/runner-metrics")
+      expect(FileUtils).to receive(:touch).with("/var/lib/runner-metrics/test.raw")
+      expect(FileUtils).to receive(:chown).with("test", "test", "/var/lib/runner-metrics/test.raw")
+      expect(FileUtils).to receive(:chmod).with(0o600, "/var/lib/runner-metrics/test.raw")
+
+      install_runner_unit("53.0")
+
+      service = vps.writes["test.service"]
+      expect(service).to include("Wants=test-metrics.service\n")
+      expect(service).to include("--disk path=/vm/test/cloudinit.img path=/var/lib/runner-metrics/test.raw,serial=ubicloud-metrics,image_type=raw,pci_device_id=30 \\\n")
+      expect(service).to include("ExecStartPre=/usr/bin/truncate -s 0 /var/lib/runner-metrics/test.raw\nExecStartPre=/usr/bin/truncate -s 524288 /var/lib/runner-metrics/test.raw\nExecStartPre=/usr/bin/rm -f /vm/test/ch-api.sock\n")
+      expect(vps.writes["test-metrics.service"]).to eq(<<~SERVICE)
+        [Unit]
+        Description=Runner metrics agent for test
+        After=test.service
+        BindsTo=test.service
+        PartOf=test.service
+        CollectMode=inactive-or-failed
+
+        [Service]
+        DynamicUser=yes
+        OpenFile=/var/lib/runner-metrics/test.raw:metrics-disk:read-only
+        RuntimeDirectory=runner-metrics/test
+        RuntimeDirectoryMode=0770
+        ExecStartPre=+/usr/bin/setfacl -m u:rhizome:rwx,d:u:rhizome:rw /run/runner-metrics/test
+        ExecStart=/opt/runner-metrics/host/bin/runner-metrics-agent /run/runner-metrics/test
+        MemoryMax=64M
+        CPUQuota=10%
+        ProtectHome=yes
+        ProtectProc=invisible
+        PrivateNetwork=yes
+        PrivateDevices=yes
+        ProtectKernelTunables=yes
+        ProtectKernelModules=yes
+        ProtectControlGroups=yes
+      SERVICE
+    end
+
+    it "gives runner VMs no metrics disk on versions that can't pin its PCI slot" do
+      vps = mock_vm_path.new("test")
+      expect(vs).to receive(:vp).and_return(vps).at_least(:once)
+
+      install_runner_unit("46.0")
+
+      expect(vps.writes["test.service"]).to include("--disk path=/vm/test/cloudinit.img \\\n")
+      expect(vps.writes.keys).to eq(["test-dnsmasq.service", "test.service"])
+    end
+
+    it "gives runner VMs without runner metrics no metrics disk" do
+      vps = mock_vm_path.new("test")
+      expect(vs).to receive(:vp).and_return(vps).at_least(:once)
+
+      install_runner_unit("53.0", runner_metrics: false)
+
+      expect(vps.writes["test.service"]).to include("--disk path=/vm/test/cloudinit.img \\\n")
+      expect(vps.writes.keys).to eq(["test-dnsmasq.service", "test.service"])
     end
   end
 

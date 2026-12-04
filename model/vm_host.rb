@@ -429,6 +429,97 @@ class VmHost < Sequel::Model
     }
   end
 
+  def export_metrics(session:, tsdb_client:)
+    begin
+      count = super
+    rescue *Sshable::SSH_CONNECTION_ERRORS
+      raise
+    rescue => export_error
+      # Runner metrics go away with the VM, so export them before re-raising.
+      nil
+    end
+
+    begin
+      export_github_runner_metrics(session)
+    rescue Sshable::SshTimeout, *Sshable::SSH_CONNECTION_ERRORS => ex
+      # Keep the host's own failure, which monitor logs as the cause.
+      raise ex, cause: export_error
+    rescue => ex
+      # Raising would drop the session, and so delay the host's own metrics.
+      @github_runner_metrics_client = nil
+      Clog.emit("GitHub runner metrics export has failed.", {github_runner_metrics_export_failure: Util.exception_to_hash(ex, into: {ubid:})})
+    end
+
+    raise export_error if export_error
+
+    count
+  end
+
+  def export_github_runner_metrics(session)
+    return unless Config.github_runner_metrics_project_id
+
+    runners = GithubRunner.where(vm_id: vms_dataset.select(:id)).runner_metrics_enabled.select_map([:id, :vm_id, :ready_at])
+    return if runners.empty?
+
+    ready_vm_names = []
+    labels_by_vm_name = runners.to_h do |runner_id, vm_id, ready_at|
+      vm_ubid = UBID.to_ubid(vm_id)
+      vm_name = Vm.ubid_to_name(vm_ubid)
+      ready_vm_names << vm_name if ready_at
+      [vm_name, {"ubicloud_resource_id" => UBID.to_ubid(runner_id), "vm" => vm_ubid, "vm_host" => ubid}]
+    end
+    cmd_args = {session: session[:ssh_session], timeout: 30, log: false}
+    output = sshable.cmd("host/bin/runner-metrics-collect read :shelljoin_vm_names", shelljoin_vm_names: labels_by_vm_name.keys, **cmd_args)
+    result = GithubRunnerMetrics.parse(output, labels_by_vm_name)
+    log_missing_github_runner_metrics_agents(result.missing & ready_vm_names, labels_by_vm_name)
+
+    # The agents write only validated entries, so anything else means a broken
+    # or compromised host.
+    if !result.errors.empty?
+      Clog.emit("Invalid GitHub runner metrics", {invalid_github_runner_metrics: {ubid:, errors: result.errors}})
+      Prog::PageNexus.assemble("Invalid GitHub runner metrics on #{ubid}", github_runner_metrics_page_tag, ubid, resource_id: id)
+      @github_runner_metrics_valid = false
+    elsif !result.acks.empty?
+      resolve_github_runner_metrics_page
+    end
+    return if result.acks.empty?
+
+    unless (tsdb_client = @github_runner_metrics_client ||= GithubRunner.victoria_metrics_client)
+      Clog.emit("VictoriaMetrics server is not configured for GitHub runner metrics.")
+      return
+    end
+
+    tsdb_client.import_prometheus(VictoriaMetrics::Client::Scrape.new(time: Time.now, samples: result.samples))
+    sshable.cmd("host/bin/runner-metrics-collect ack", stdin: result.acks.join("\n"), **cmd_args)
+  end
+
+  # An agent stops for good if its guest writes invalid data, but also with the
+  # VM, shortly before the runner is gone. So log, once, that it isn't running
+  # after it wasn't in 12 exports, about a minute. This state, the page's and
+  # the client are kept on the host, as a failing host export renews sessions.
+  def log_missing_github_runner_metrics_agents(vm_names, labels_by_vm_name)
+    counts = @github_runner_metrics_missing ||= {}
+    counts.keep_if { |vm_name, _| vm_names.include?(vm_name) }
+    vm_names.each do |vm_name|
+      counts[vm_name] = counts.fetch(vm_name, 0) + 1
+      next unless counts[vm_name] == 12
+
+      Clog.emit("GitHub runner metrics agent is not running", {github_runner_metrics_missing: labels_by_vm_name[vm_name]})
+    end
+  end
+
+  def github_runner_metrics_page_tag
+    ["GithubRunnerMetricsInvalid", id]
+  end
+
+  # Looks for the page once, and again after paging.
+  def resolve_github_runner_metrics_page
+    return if @github_runner_metrics_valid
+
+    Page.from_tag_parts(*github_runner_metrics_page_tag)&.incr_resolve
+    @github_runner_metrics_valid = true
+  end
+
   def disk_device_ids
     storage_devices.flat_map { |sd| sd.unix_device_list }
   end
