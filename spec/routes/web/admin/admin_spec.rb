@@ -2938,6 +2938,17 @@ RSpec.describe CloverAdmin do
       expect(st.semaphores.map(&:name)).to eq ["pause"]
     end
 
+    it "shows sshd config rollout strands and allows destroying them" do
+      sshable = Sshable.create(host: "192.168.1.100")
+      st = Prog::RolloutSshdConfig.assemble(target_folder: "host", sshable_ids: [sshable.id], concurrency: 1, started_by: "admin")
+      page.refresh
+      expect(page.all(".rollouts-table td").map(&:text)).to eq ["RolloutSshdConfig", "wait", "0", st.ubid, "admin", "{}", "", "", ""]
+
+      click_button "Destroy"
+      expect(page).to have_flash_notice("Strand #{st.ubid} destroyed")
+      expect(st.semaphores.map(&:name)).to eq ["destroy"]
+    end
+
     it "allows destroying strands" do
       click_button "Start Rhizome Rollout"
 
