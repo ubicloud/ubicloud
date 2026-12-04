@@ -125,6 +125,11 @@ class PostgresServer < Sequel::Model
       configs["allow_alter_system"] = "off"
     end
 
+    # ubuntu-2204 ships with OpenSSL 3.0, which does not support X25519MLKEM768.
+    if version.to_i >= 18 && image_family != "ubuntu-2204"
+      configs["ssl_groups"] = "'X25519MLKEM768:X25519:prime256v1'"
+    end
+
     caught_up_standbys = nil
     if timeline.blob_storage
       configs[:archive_mode] = "on"
