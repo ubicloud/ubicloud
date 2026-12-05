@@ -65,7 +65,16 @@ keyword argument:
 UBI.vm.list(location: "eu-central-h1")
 ```
 
-`UBI.type.list` returns a array of objects.  For example `UBI.vm.list`
+For endpoints that support pagination, use the optional `page_size` and
+`start_after` keywords. Each call returns one page. To request the next page,
+pass the last object's ID as `start_after`. An empty page ends the list.
+
+```ruby
+page = UBI.vm.list(page_size: 100)
+next_page = UBI.vm.list(page_size: 100, start_after: page.last.id) unless page.empty?
+```
+
+`UBI.type.list` returns an array of objects.  For example `UBI.vm.list`
 returns an array of `Ubicloud::Vm` objects.  Each of these objects is partially
 populated.  If you need to fully populate the object, you can call `info`
 on the object:
