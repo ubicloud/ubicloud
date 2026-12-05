@@ -1,0 +1,528 @@
+# frozen_string_literal: true
+
+require_relative "../lib/vpp_setup"
+
+RSpec.describe VppSetup do
+  subject(:vpp) { described_class.new }
+
+  let(:version) { "26.10" }
+  let(:dir) { "/opt/vpp/#{version}" }
+  let(:lock) { instance_double(File) }
+  let(:triplet) { Arch.render(x64: "x86_64-linux-gnu", arm64: "aarch64-linux-gnu") }
+  let(:lib_dir) { "#{dir}/usr/lib/#{triplet}" }
+  let(:vppctl) { "#{dir}/usr/bin/vppctl" }
+  let(:probe) do
+    ["timeout", described_class::PROBE_TIMEOUT.to_s, "env", "LD_LIBRARY_PATH=#{lib_dir}",
+      vppctl, "-s", described_class::CLI_SOCK, "show", "version"]
+  end
+  let(:journal_command) { ["journalctl", "-u", described_class::SERVICE, "-n", "20", "--no-pager"] }
+  let(:pid_command) { ["systemctl", "show", "-p", "MainPID", "--value", described_class::SERVICE] }
+  let(:url) { "https://example.com/vpp.tar.gz" }
+  let(:sha256) { "abc" }
+  let(:tmpdir) { "/opt/vpp/download123" }
+  let(:tarball) { "#{tmpdir}/vpp.tar.gz" }
+  let(:staging) { "#{tmpdir}/root" }
+  let(:commands) { [] }
+  let(:calls) { [] }
+  let(:tar_command) { ["tar", "-xzf", tarball, "-C", staging, "--no-same-owner"] }
+  let(:sync_command) { ["sync", "-f", staging] }
+  let(:daemon_reload) { ["systemctl", "daemon-reload"] }
+  let(:enable_command) { ["systemctl", "enable", "--now", described_class::SERVICE] }
+  let(:disable_command) { ["systemctl", "disable", "--now", described_class::SERVICE] }
+
+  def stub_commands(outputs)
+    allow(vpp).to receive(:_run_command) do |*command, **kw|
+      calls << command
+      commands << (kw.empty? ? command : [*command, kw])
+      outputs.fetch(command, "")
+    end
+  end
+
+  def expect_lock
+    expect(File).to receive(:open).with(described_class::LOCK_PATH, File::RDWR | File::CREAT).and_yield(lock)
+    expect(lock).to receive(:flock).with(File::LOCK_EX) { calls << :lock }
+  end
+
+  def expect_download
+    expect(File).to receive(:exist?).with(dir).and_return(false)
+    expect(FileUtils).to receive(:mkdir_p).with(described_class::ROOT) { calls << :mkdir_root }
+    expect(Dir).to receive(:mktmpdir).with("download", described_class::ROOT).and_yield(tmpdir)
+    expect(vpp).to receive(:curl_file).with(url, tarball) do
+      calls << :curl
+      sha256
+    end
+    expect(File).to receive(:zero?).with(tarball).and_return(false)
+    expect(FileUtils).to receive(:mkdir).with(staging) { calls << :mkdir_staging }
+    expect(File).to receive(:rename).with(staging, dir) { calls << :rename }
+  end
+
+  def expect_service_install
+    expect(FileUtils).to receive(:mkdir_p).with(described_class::CONF_DIR) { calls << :mkdir_conf }
+    expect(File).to receive(:write).with(described_class::CONF_PATH, vpp.startup_conf(2)) { calls << :conf }
+    expect(File).to receive(:write).with(described_class::UNIT_PATH, vpp.unit(version, 2)) { calls << :unit }
+  end
+
+  describe "#dir" do
+    it "puts the version under the install root" do
+      expect(vpp.dir(version)).to eq(dir)
+    end
+  end
+
+  describe "#bin" do
+    it "names the relocated vpp binary" do
+      expect(vpp.bin(version)).to eq("#{dir}/usr/bin/vpp")
+    end
+  end
+
+  describe "#vppctl" do
+    it "names the relocated vppctl binary" do
+      expect(vpp.vppctl(version)).to eq(vppctl)
+    end
+  end
+
+  describe "#lib_dir" do
+    it "names the library directory for the host triplet" do
+      expect(vpp.lib_dir(version)).to eq(lib_dir)
+    end
+  end
+
+  describe "#startup_conf" do
+    it "keeps the main thread small and the buffer pool in small pages" do
+      expect(vpp.startup_conf(2)).to eq(<<~CONF)
+        unix {
+          nodaemon
+          cli-listen /run/vpp/cli.sock
+          poll-sleep-usec 1000
+        }
+        cpu {
+          main-core 2
+        }
+        memory {
+          main-heap-size 128M
+          default-hugepage-size 2M
+        }
+        buffers {
+          buffers-per-numa 16384
+          page-size 4K
+        }
+        plugins {
+          plugin default { disable }
+        }
+      CONF
+    end
+  end
+
+  describe "#unit" do
+    it "runs the relocated binary with the host triplet libraries on the main core" do
+      expect(vpp.unit(version, 2)).to eq(<<~UNIT)
+        [Unit]
+        Description=VPP dataplane
+        After=network.target
+
+        [Service]
+        Type=simple
+        RuntimeDirectory=vpp
+        Environment=LD_LIBRARY_PATH=#{lib_dir}
+        ExecStart=#{dir}/usr/bin/vpp -c /etc/ubicloud-vpp/startup.conf
+        CPUAffinity=2
+        Restart=on-failure
+        RestartSec=5
+
+        [Install]
+        WantedBy=multi-user.target
+      UNIT
+    end
+  end
+
+  describe "#download" do
+    it "skips the download when the version directory exists" do
+      expect(File).to receive(:exist?).with(dir).and_return(true)
+      expect(Dir).not_to receive(:mktmpdir)
+      expect(vpp).not_to receive(:curl_file)
+
+      vpp.download(version, url, sha256)
+    end
+
+    it "verifies the digest, extracts, syncs, and publishes the directory by rename" do
+      expect(File).to receive(:exist?).with(dir).and_return(false)
+      expect(FileUtils).to receive(:mkdir_p).with(described_class::ROOT)
+      expect(Dir).to receive(:mktmpdir).with("download", described_class::ROOT).and_yield(tmpdir)
+      expect(vpp).to receive(:curl_file).with(url, tarball).and_return(sha256)
+      expect(File).to receive(:zero?).with(tarball).and_return(false)
+      expect(FileUtils).to receive(:mkdir).with(staging)
+      stub_commands({})
+      expect(File).to receive(:rename).with(staging, dir) { calls << :rename }
+
+      vpp.download(version, url, sha256)
+      expect(calls).to eq([tar_command, sync_command, :rename])
+    end
+
+    it "fails without extracting or renaming when the digest does not match" do
+      expect(File).to receive(:exist?).with(dir).and_return(false)
+      expect(FileUtils).to receive(:mkdir_p).with(described_class::ROOT)
+      expect(Dir).to receive(:mktmpdir).with("download", described_class::ROOT).and_yield(tmpdir)
+      expect(vpp).to receive(:curl_file).with(url, tarball).and_return("def")
+      expect(File).to receive(:zero?).with(tarball).and_return(false)
+      expect(FileUtils).not_to receive(:mkdir)
+      expect(vpp).not_to receive(:_run_command)
+      expect(File).not_to receive(:rename)
+
+      expect { vpp.download(version, url, sha256) }.to raise_error(RuntimeError, "Invalid SHA-256 digest")
+    end
+
+    it "fails clearly when the URL returns an empty file" do
+      expect(File).to receive(:exist?).with(dir).and_return(false)
+      expect(FileUtils).to receive(:mkdir_p).with(described_class::ROOT)
+      expect(Dir).to receive(:mktmpdir).with("download", described_class::ROOT).and_yield(tmpdir)
+      expect(vpp).to receive(:curl_file).with(url, tarball).and_return("")
+      expect(File).to receive(:zero?).with(tarball).and_return(true)
+      expect(FileUtils).not_to receive(:mkdir)
+      expect(vpp).not_to receive(:_run_command)
+      expect(File).not_to receive(:rename)
+
+      expect { vpp.download(version, url, sha256) }.to raise_error(RuntimeError, "Downloaded nothing from the VPP package URL")
+    end
+  end
+
+  describe "#cli_ready?" do
+    it "is true when the CLI answers with the VPP version" do
+      stub_commands(probe => "vpp v26.10-release built by root\n")
+
+      expect(vpp.cli_ready?(version)).to be true
+      expect(commands).to eq([probe])
+    end
+
+    it "is false when the CLI answers without a version" do
+      stub_commands(probe => "")
+
+      expect(vpp.cli_ready?(version)).to be false
+    end
+
+    it "is false when the CLI command fails" do
+      expect(vpp).to receive(:_run_command).with(*probe)
+        .and_raise(CommandFail.new("vppctl failed", "", "connection refused"))
+
+      expect(vpp.cli_ready?(version)).to be false
+    end
+
+    it "is false when the probe times out" do
+      expect(vpp).to receive(:_run_command).with(*probe)
+        .and_raise(CommandFail.new("command failed: timeout 2 env", "", ""))
+
+      expect(vpp.cli_ready?(version)).to be false
+    end
+  end
+
+  describe "#wait_cli" do
+    it "returns without sleeping when the CLI is ready" do
+      expect(vpp).to receive(:_run_command).with(*probe).once do |*command|
+        commands << command
+        "vpp v26.10-release built by root\n"
+      end
+      expect(vpp).not_to receive(:sleep)
+
+      vpp.wait_cli(version)
+      expect(commands).to eq([probe])
+    end
+
+    it "sleeps once when the CLI answers on the second try" do
+      outputs = ["", "vpp v26.10-release built by root\n"]
+      expect(vpp).to receive(:_run_command).with(*probe).twice do |*command|
+        commands << command
+        outputs.shift
+      end
+      expect(vpp).to receive(:sleep).with(1).once
+
+      vpp.wait_cli(version)
+      expect(commands).to eq([probe, probe])
+    end
+
+    it "fails with the journal after exhausting the retries" do
+      tries = described_class::CLI_TRIES
+      expect(vpp).to receive(:_run_command).with(*probe).exactly(tries).times do |*command|
+        commands << command
+        ""
+      end
+      expect(vpp).to receive(:sleep).with(1).exactly(tries).times
+      journal = "main: vpp died\n"
+      expect(vpp).to receive(:_run_command).with(*journal_command).and_return(journal)
+
+      expect { vpp.wait_cli(version) }.to raise_error(
+        RuntimeError, "VPP did not answer on #{described_class::CLI_SOCK}\n#{journal}",
+      )
+      expect(commands).to eq([probe] * tries)
+    end
+  end
+
+  describe "#check_footprint" do
+    it "passes when VPP holds no hugepages and stays under the RSS limit" do
+      expect(vpp).to receive(:_run_command).with(*pid_command).and_return("1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status").once
+        .and_return("HugetlbPages:\t       0 kB\nVmRSS:\t    204800 kB\n")
+
+      expect(vpp.check_footprint).to be_nil
+    end
+
+    it "fails when VPP holds hugepages" do
+      expect(vpp).to receive(:_run_command).with(*pid_command).and_return("1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status").once
+        .and_return("HugetlbPages:\t 1048576 kB\nVmRSS:\t    1024 kB\n")
+
+      expect { vpp.check_footprint }.to raise_error(
+        described_class::ResourceViolation, "VPP holds hugepages, which belong to the VMs",
+      )
+    end
+
+    it "fails when VPP uses more resident memory than allowed" do
+      expect(vpp).to receive(:_run_command).with(*pid_command).and_return("1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status").once
+        .and_return("HugetlbPages:\t       0 kB\nVmRSS:\t 204801 kB\n")
+
+      expect { vpp.check_footprint }.to raise_error(
+        described_class::ResourceViolation, "VPP uses 204801 kB of memory, more than 204800 kB",
+      )
+    end
+  end
+
+  describe "#install" do
+    it "downloads, writes the config and unit, enables VPP, and verifies it in order" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(false)
+      expect_lock
+      expect_download
+      expect_service_install
+      stub_commands(probe => "vpp v26.10-release built by root\n", pid_command => "1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status")
+        .and_return("HugetlbPages:\t       0 kB\nVmRSS:\t    1024 kB\n")
+      expect(FileUtils).not_to receive(:rm_f)
+      expect(FileUtils).not_to receive(:rm_rf)
+
+      vpp.install(version, url, sha256, 2)
+      expect(calls).to eq([
+        :lock,
+        :mkdir_root,
+        :curl,
+        :mkdir_staging,
+        tar_command,
+        sync_command,
+        :rename,
+        :mkdir_conf,
+        :conf,
+        :unit,
+        daemon_reload,
+        enable_command,
+        probe,
+        pid_command,
+      ])
+    end
+
+    it "removes the service when the CLI never answers" do
+      journal = "main: vpp died\n"
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(false, true)
+      expect_lock
+      expect_download
+      expect_service_install
+      stub_commands(probe => "", journal_command => journal)
+      expect(vpp).to receive(:sleep).with(1).exactly(described_class::CLI_TRIES).times
+      expect(FileUtils).to receive(:rm_f).with(described_class::UNIT_PATH)
+      expect(FileUtils).not_to receive(:rm_rf)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(
+        RuntimeError, "VPP did not answer on #{described_class::CLI_SOCK}\n#{journal}",
+      )
+      expected = [
+        tar_command,
+        sync_command,
+        daemon_reload,
+        enable_command,
+        *([probe] * described_class::CLI_TRIES),
+        journal_command,
+        disable_command,
+        daemon_reload,
+      ]
+      expect(commands).to eq(expected)
+    end
+
+    it "removes the service when VPP holds hugepages" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(false, true)
+      expect_lock
+      expect_download
+      expect_service_install
+      stub_commands(probe => "vpp v26.10-release built by root\n", pid_command => "1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status")
+        .and_return("HugetlbPages:\t 1048576 kB\nVmRSS:\t    1024 kB\n")
+      expect(FileUtils).to receive(:rm_f).with(described_class::UNIT_PATH)
+      expect(FileUtils).not_to receive(:rm_rf)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(
+        described_class::ResourceViolation, "VPP holds hugepages, which belong to the VMs",
+      )
+      expected = [
+        tar_command,
+        sync_command,
+        daemon_reload,
+        enable_command,
+        probe,
+        pid_command,
+        disable_command,
+        daemon_reload,
+      ]
+      expect(commands).to eq(expected)
+    end
+
+    it "removes the service when VPP uses too much memory" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(false, true)
+      expect_lock
+      expect_download
+      expect_service_install
+      stub_commands(probe => "vpp v26.10-release built by root\n", pid_command => "1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status")
+        .and_return("HugetlbPages:\t       0 kB\nVmRSS:\t 204801 kB\n")
+      expect(FileUtils).to receive(:rm_f).with(described_class::UNIT_PATH)
+      expect(FileUtils).not_to receive(:rm_rf)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(
+        described_class::ResourceViolation, "VPP uses 204801 kB of memory, more than 204800 kB",
+      )
+      expected = [
+        tar_command,
+        sync_command,
+        daemon_reload,
+        enable_command,
+        probe,
+        pid_command,
+        disable_command,
+        daemon_reload,
+      ]
+      expect(commands).to eq(expected)
+    end
+
+    it "fails before writing or starting anything when the digest does not match" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(false)
+      expect(File).to receive(:exist?).with(dir).and_return(false)
+      expect_lock
+      expect(FileUtils).to receive(:mkdir_p).with(described_class::ROOT)
+      expect(Dir).to receive(:mktmpdir).with("download", described_class::ROOT).and_yield(tmpdir)
+      expect(vpp).to receive(:curl_file).with(url, tarball).and_return("def")
+      expect(File).to receive(:zero?).with(tarball).and_return(false)
+      expect(FileUtils).not_to receive(:mkdir)
+      expect(File).not_to receive(:rename)
+      expect(File).not_to receive(:write)
+      expect(vpp).not_to receive(:_run_command)
+      expect(FileUtils).not_to receive(:rm_f)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(RuntimeError, "Invalid SHA-256 digest")
+    end
+
+    it "enables an installed unit for the same version without downloading or writing" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(true)
+      expect_lock
+      expect(File).to receive(:read).with(described_class::UNIT_PATH).and_return(vpp.unit(version, 2))
+      stub_commands(probe => "vpp v26.10-release built by root\n", pid_command => "1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status")
+        .and_return("HugetlbPages:\t       0 kB\nVmRSS:\t    1024 kB\n")
+      expect(Dir).not_to receive(:mktmpdir)
+      expect(vpp).not_to receive(:curl_file)
+      expect(FileUtils).not_to receive(:mkdir_p)
+      expect(FileUtils).not_to receive(:mkdir)
+      expect(File).not_to receive(:write)
+      expect(FileUtils).not_to receive(:rm_f)
+
+      vpp.install(version, url, sha256, 2)
+      expect(commands).to eq([enable_command, probe, pid_command])
+    end
+
+    it "removes an existing unit that holds hugepages, then re-raises" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).twice.and_return(true)
+      expect_lock
+      expect(File).to receive(:read).with(described_class::UNIT_PATH).and_return(vpp.unit(version, 2))
+      stub_commands(probe => "vpp v26.10-release built by root\n", pid_command => "1234\n")
+      expect(File).to receive(:read).with("/proc/1234/status")
+        .and_return("HugetlbPages:\t 1048576 kB\nVmRSS:\t    1024 kB\n")
+      expect(FileUtils).to receive(:rm_f).with(described_class::UNIT_PATH)
+      expect(FileUtils).not_to receive(:rm_rf)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(
+        described_class::ResourceViolation, "VPP holds hugepages, which belong to the VMs",
+      )
+      expect(commands).to eq([enable_command, probe, pid_command, disable_command, daemon_reload])
+    end
+
+    it "leaves an existing unit as found when the CLI never answers" do
+      journal = "main: vpp died\n"
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(true)
+      expect_lock
+      expect(File).to receive(:read).with(described_class::UNIT_PATH).and_return(vpp.unit(version, 2))
+      stub_commands(probe => "", journal_command => journal)
+      expect(vpp).to receive(:sleep).with(1).exactly(described_class::CLI_TRIES).times
+      expect(FileUtils).not_to receive(:rm_f)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(
+        RuntimeError, "VPP did not answer on #{described_class::CLI_SOCK}\n#{journal}",
+      )
+      expect(commands).to eq([enable_command, *([probe] * described_class::CLI_TRIES), journal_command])
+    end
+
+    it "refuses to replace a unit installed for another version" do
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(true)
+      expect_lock
+      expect(File).to receive(:read).with(described_class::UNIT_PATH).and_return(vpp.unit("25.08", 2))
+      expect(vpp).not_to receive(:_run_command)
+      expect(File).not_to receive(:write)
+      expect(FileUtils).not_to receive(:rm_f)
+
+      expect { vpp.install(version, url, sha256, 2) }.to raise_error(
+        RuntimeError, "another VPP version is installed, uninstall it first",
+      )
+    end
+
+    [
+      ["../x", 2, 'invalid VPP version "../x"'],
+      [nil, 2, "invalid VPP version nil"],
+      ["26.10", "2", 'invalid main core "2"'],
+      ["26.10", -1, "invalid main core -1"],
+      ["26.10", nil, "invalid main core nil"],
+    ].each do |bad_version, bad_core, message|
+      it "rejects version #{bad_version.inspect} with main core #{bad_core.inspect} before taking the lock" do
+        expect(File).not_to receive(:open)
+
+        expect { vpp.install(bad_version, url, sha256, bad_core) }.to raise_error(RuntimeError, message)
+      end
+    end
+  end
+
+  describe "#uninstall" do
+    it "disables the unit and removes the config and install root under the lock" do
+      expect_lock
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(true)
+      expect(vpp).to receive(:_run_command).with(*disable_command) { calls << :disable }
+      expect(FileUtils).to receive(:rm_f).with(described_class::UNIT_PATH) { calls << :rm_unit }
+      expect(vpp).to receive(:_run_command).with(*daemon_reload) { calls << :reload }
+      expect(FileUtils).to receive(:rm_rf).with(described_class::CONF_DIR) { calls << :rm_conf }
+      expect(FileUtils).to receive(:rm_rf).with(described_class::ROOT) { calls << :rm_root }
+
+      vpp.uninstall
+      expect(calls).to eq([:lock, :disable, :rm_unit, :reload, :rm_conf, :rm_root])
+    end
+
+    it "removes the config and install root when no unit is installed" do
+      expect_lock
+      expect(File).to receive(:exist?).with(described_class::UNIT_PATH).and_return(false)
+      expect(vpp).not_to receive(:_run_command)
+      expect(FileUtils).not_to receive(:rm_f)
+      expect(FileUtils).to receive(:rm_rf).with(described_class::CONF_DIR) { calls << :rm_conf }
+      expect(FileUtils).to receive(:rm_rf).with(described_class::ROOT) { calls << :rm_root }
+
+      vpp.uninstall
+      expect(calls).to eq([:lock, :rm_conf, :rm_root])
+    end
+  end
+
+  describe "#with_lock" do
+    it "takes the host-wide lock while it yields" do
+      expect(File).to receive(:open).with(described_class::LOCK_PATH, File::RDWR | File::CREAT).and_yield(lock)
+      expect(lock).to receive(:flock).with(File::LOCK_EX)
+
+      expect { |b| vpp.with_lock(&b) }.to yield_control
+    end
+  end
+end

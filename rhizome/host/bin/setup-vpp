@@ -1,0 +1,18 @@
+#!/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require_relative "../lib/vpp_setup"
+
+setup = VppSetup.new
+
+case (action = ARGV.shift)
+when "install"
+  params = JSON.parse($stdin.read)
+  setup.install(params.fetch("version"), params.fetch("url"), params.fetch("sha256"), params.fetch("main_core"))
+when "uninstall"
+  setup.uninstall
+else
+  puts "invalid action #{action.inspect}, expected install or uninstall"
+  exit 1
+end
