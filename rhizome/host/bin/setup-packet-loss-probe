@@ -1,0 +1,16 @@
+#!/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/packet_loss_probe"
+
+probe = PacketLossProbe.new
+
+case (action = ARGV.shift)
+when "install"
+  probe.install(JSON.parse($stdin.read))
+when "uninstall"
+  probe.uninstall
+else
+  puts "invalid action #{action.inspect}, expected install or uninstall"
+  exit 1
+end

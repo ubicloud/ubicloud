@@ -28,12 +28,15 @@ class VmHost < Sequel::Model
   plugin ResourceMethods
   plugin SemaphoreMethods, :checkup, :reboot, :hardware_reset, :destroy, :graceful_reboot, :configure_metrics, :patch,
     :enable_csum_guard, :disable_csum_guard, :enable_veth_gro, :disable_veth_gro,
-    :upgrade_ubiblk, :configure_storage_trim, :configure_log_limits
+    :upgrade_ubiblk, :configure_storage_trim, :configure_log_limits,
+    :enable_packet_loss_probe, :disable_packet_loss_probe
   include HealthMonitorMethods
   include MetricsTargetMethods
 
   # Vm::HostNexus labels in which the host may be down
   DOWN_STRAND_LABELS = %w[unavailable prep_reboot reboot prep_hardware_reset hardware_reset].freeze
+
+  PACKET_LOSS_PROBE_PEER_COUNT = 4
 
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
@@ -201,6 +204,16 @@ class VmHost < Sequel::Model
       Sequel.&({Sequel[:vm_host][:project_id] => nil}, Sequel.~(Sequel[:vm_host][:location_id] => dedicated_location_ids)),
       {Sequel[:vm_host][:project_id] => project_id},
     )
+  end
+
+  def self.packet_loss_probe_assignments
+    hosts_by_location = exclude(allocation_state: "unprepared").order(:location_id, :data_center, :id).select_hash_groups(:location_id, :id)
+    hosts_by_location.each_value.with_object({}) do |ids, assignments|
+      count = [PACKET_LOSS_PROBE_PEER_COUNT, ids.size - 1].min
+      ids.each_with_index do |id, index|
+        assignments[id] = Array.new(count) { |offset| ids[(index + offset + 1) % ids.size] }
+      end
+    end
   end
 
   def io_cpu_count
@@ -580,32 +593,33 @@ end
 
 # Table: vm_host
 # Columns:
-#  id                 | uuid                     | PRIMARY KEY
-#  allocation_state   | allocation_state         | NOT NULL DEFAULT 'unprepared'::allocation_state
-#  ip6                | inet                     |
-#  net6               | cidr                     |
-#  total_mem_gib      | integer                  |
-#  total_sockets      | integer                  |
-#  total_cores        | integer                  |
-#  total_cpus         | integer                  |
-#  used_cores         | integer                  | NOT NULL DEFAULT 0
-#  ndp_needed         | boolean                  | NOT NULL DEFAULT false
-#  total_hugepages_1g | integer                  | NOT NULL DEFAULT 0
-#  used_hugepages_1g  | integer                  | NOT NULL DEFAULT 0
-#  last_boot_id       | text                     |
-#  created_at         | timestamp with time zone | NOT NULL DEFAULT now()
-#  data_center        | text                     |
-#  arch               | arch                     |
-#  total_dies         | integer                  |
-#  os_version         | text                     |
-#  accepts_slices     | boolean                  | NOT NULL DEFAULT false
-#  location_id        | uuid                     | NOT NULL
-#  family             | text                     | NOT NULL
-#  score_offset       | double precision         | NOT NULL DEFAULT 0
-#  project_id         | uuid                     |
-#  csum_guard_enabled | boolean                  | NOT NULL DEFAULT false
-#  ipv6_disabled      | boolean                  | NOT NULL DEFAULT false
-#  veth_gro_enabled   | boolean                  | NOT NULL DEFAULT false
+#  id                         | uuid                     | PRIMARY KEY
+#  allocation_state           | allocation_state         | NOT NULL DEFAULT 'unprepared'::allocation_state
+#  ip6                        | inet                     |
+#  net6                       | cidr                     |
+#  total_mem_gib              | integer                  |
+#  total_sockets              | integer                  |
+#  total_cores                | integer                  |
+#  total_cpus                 | integer                  |
+#  used_cores                 | integer                  | NOT NULL DEFAULT 0
+#  ndp_needed                 | boolean                  | NOT NULL DEFAULT false
+#  total_hugepages_1g         | integer                  | NOT NULL DEFAULT 0
+#  used_hugepages_1g          | integer                  | NOT NULL DEFAULT 0
+#  last_boot_id               | text                     |
+#  created_at                 | timestamp with time zone | NOT NULL DEFAULT now()
+#  data_center                | text                     |
+#  arch                       | arch                     |
+#  total_dies                 | integer                  |
+#  os_version                 | text                     |
+#  accepts_slices             | boolean                  | NOT NULL DEFAULT false
+#  location_id                | uuid                     | NOT NULL
+#  family                     | text                     | NOT NULL
+#  score_offset               | double precision         | NOT NULL DEFAULT 0
+#  project_id                 | uuid                     |
+#  csum_guard_enabled         | boolean                  | NOT NULL DEFAULT false
+#  ipv6_disabled              | boolean                  | NOT NULL DEFAULT false
+#  veth_gro_enabled           | boolean                  | NOT NULL DEFAULT false
+#  packet_loss_probe_peer_ids | uuid[]                   |
 # Indexes:
 #  vm_host_pkey             | PRIMARY KEY btree (id)
 #  vm_host_ip6_key          | UNIQUE btree (ip6)
