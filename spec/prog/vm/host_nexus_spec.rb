@@ -484,6 +484,43 @@ RSpec.describe Prog::Vm::HostNexus do
     end
   end
 
+  describe "#enable_vpp" do
+    it "pushes the setup program to enable VPP" do
+      expect { nx.enable_vpp }.to hop("start", "SetupVpp") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => true)
+      }
+    end
+
+    it "decrements the semaphore and hops to wait once VPP is installed" do
+      nx.incr_enable_vpp
+      nx.strand.retval = {"msg" => "vpp installed"}
+      expect { nx.enable_vpp }.to hop("wait")
+      expect(vm_host.enable_vpp_set?).to be false
+    end
+
+    it "decrements the semaphore and hops to wait after a failed install, which paged" do
+      nx.incr_enable_vpp
+      nx.strand.retval = {"msg" => "vpp install failed"}
+      expect { nx.enable_vpp }.to hop("wait")
+      expect(vm_host.enable_vpp_set?).to be false
+    end
+  end
+
+  describe "#disable_vpp" do
+    it "pushes the setup program to disable VPP" do
+      expect { nx.disable_vpp }.to hop("start", "SetupVpp") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => false)
+      }
+    end
+
+    it "decrements the semaphore and hops to wait once VPP is uninstalled" do
+      nx.incr_disable_vpp
+      nx.strand.retval = {"msg" => "vpp uninstalled"}
+      expect { nx.disable_vpp }.to hop("wait")
+      expect(vm_host.disable_vpp_set?).to be false
+    end
+  end
+
   describe "#upgrade_ubiblk" do
     let(:version) { Config.vhost_block_backend_version }
 
@@ -841,6 +878,22 @@ RSpec.describe Prog::Vm::HostNexus do
       nx.incr_enable_veth_gro
       nx.incr_disable_veth_gro
       expect { nx.wait }.to hop("enable_veth_gro")
+    end
+
+    it "hops to enable_vpp when needed" do
+      nx.incr_enable_vpp
+      expect { nx.wait }.to hop("enable_vpp")
+    end
+
+    it "hops to disable_vpp when needed" do
+      nx.incr_disable_vpp
+      expect { nx.wait }.to hop("disable_vpp")
+    end
+
+    it "enables VPP before disabling it when both are set" do
+      nx.incr_enable_vpp
+      nx.incr_disable_vpp
+      expect { nx.wait }.to hop("enable_vpp")
     end
 
     it "hops to unavailable based on the host's available status" do
