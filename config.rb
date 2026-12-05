@@ -355,4 +355,8 @@ module Config
 
   # Monitoring
   optional :monitoring_service_project_id, uuid
+  override :host_packet_loss_page_percent, 0.1, float
+  override :host_packet_loss_resolve_percent, 0.05, float
+  override :host_packet_loss_window_minutes, 60, int
+  override :host_packet_loss_min_pair_sent_per_hour, 5000, int
 end
