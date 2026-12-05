@@ -290,6 +290,32 @@ RSpec.describe "util" do
     end
   end
 
+  describe "daemon_reload_if_stale" do
+    def expect_unit_show(unit, fragment_path, need_daemon_reload)
+      expect(self).to receive(:_run_command).with("systemctl", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload", unit)
+        .and_return("FragmentPath=#{fragment_path}\nNeedDaemonReload=#{need_daemon_reload}\n")
+    end
+
+    it "does not reload if systemd loaded each unit from its current file" do
+      expect_unit_show("a.service", "/etc/systemd/system/a.service", "no")
+      expect_unit_show("b.slice", "/etc/systemd/system/b.slice", "no")
+      daemon_reload_if_stale("/etc/systemd/system/a.service", "/etc/systemd/system/b.slice")
+    end
+
+    it "reloads if systemd has not seen the new unit file" do
+      expect_unit_show("a.slice", "", "no")
+      expect(self).to receive(:_run_command).with("systemctl daemon-reload")
+      daemon_reload_if_stale("/etc/systemd/system/a.slice")
+    end
+
+    it "reloads if the unit file changed after systemd loaded it" do
+      expect_unit_show("a.service", "/etc/systemd/system/a.service", "no")
+      expect_unit_show("b.service", "/etc/systemd/system/b.service", "yes")
+      expect(self).to receive(:_run_command).with("systemctl daemon-reload")
+      daemon_reload_if_stale("/etc/systemd/system/a.service", "/etc/systemd/system/b.service")
+    end
+  end
+
   describe "rm_if_exists" do
     it "removes an existing path" do
       Dir.mktmpdir do |dir|
