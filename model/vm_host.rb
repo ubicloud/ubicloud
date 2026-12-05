@@ -606,6 +606,7 @@ end
 #  csum_guard_enabled | boolean                  | NOT NULL DEFAULT false
 #  ipv6_disabled      | boolean                  | NOT NULL DEFAULT false
 #  veth_gro_enabled   | boolean                  | NOT NULL DEFAULT false
+#  vpp_version        | text                     |
 # Indexes:
 #  vm_host_pkey             | PRIMARY KEY btree (id)
 #  vm_host_ip6_key          | UNIQUE btree (ip6)
