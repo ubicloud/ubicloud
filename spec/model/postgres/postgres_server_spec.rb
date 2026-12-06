@@ -167,6 +167,43 @@ RSpec.describe PostgresServer do
       expect(postgres_server.configure_hash[:configs]).to include("allow_alter_system" => "off")
     end
 
+    describe "ssl_groups" do
+      let(:mlkem_groups) { "'X25519MLKEM768:X25519:prime256v1'" }
+
+      before { postgres_server.update(version: "18", image_family: "ubuntu-2604") }
+
+      it "offers X25519MLKEM768 first, then the PostgreSQL default groups" do
+        expect(postgres_server.configure_hash[:configs]).to include("ssl_groups" => mlkem_groups)
+      end
+
+      it "falls back to exactly the PostgreSQL 18 default groups" do
+        default = Validation::PostgresConfigValidator.new("18").default("ssl_groups")
+        expect(postgres_server.configure_hash[:configs]["ssl_groups"]).to eq("'X25519MLKEM768:#{default}'")
+      end
+
+      it "is set for versions after 18" do
+        postgres_server.update(version: "19")
+        expect(postgres_server.configure_hash[:configs]).to include("ssl_groups" => mlkem_groups)
+      end
+
+      it "is not set before PostgreSQL 18" do
+        postgres_server.update(version: "17")
+        expect(postgres_server.configure_hash[:configs]).not_to have_key("ssl_groups")
+      end
+
+      it "is not set on images whose OpenSSL lacks ML-KEM" do
+        postgres_server.update(image_family: "ubuntu-2204")
+        expect(postgres_server.configure_hash[:configs]).not_to have_key("ssl_groups")
+      end
+
+      it "leaves a customer's ssl_groups in the user config" do
+        resource.update(user_config: {"ssl_groups" => "X25519"})
+        configure_hash = postgres_server.configure_hash
+        expect(configure_hash[:configs]).to include("ssl_groups" => mlkem_groups)
+        expect(configure_hash[:user_config]["ssl_groups"]).to eq("X25519")
+      end
+    end
+
     it "enables lz4 compression for WAL and TOAST by default" do
       expect(postgres_server.configure_hash[:configs]).to include("wal_compression" => "lz4", "default_toast_compression" => "lz4")
     end
