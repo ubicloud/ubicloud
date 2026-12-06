@@ -66,6 +66,7 @@ RSpec.describe Prog::Minio::MinioServerNexus do
       expect(MinioServer.count).to eq 1
       expect(st.label).to eq "start"
       expect(MinioServer.first.pool).to eq minio_pool
+      expect(st.subject.vm.boot_image).to eq "debian-13"
       expect(Vm.count).to eq 1
       expect(Vm.first.unix_user).to eq "ubi"
       expect(Vm.first.sshable.host).to eq "temp_#{Vm.first.id}"
