@@ -4,12 +4,12 @@
 - { name: github_runner_ubuntu_2204, images: ["github-ubuntu-2204"] }
 - { name: postgres_standard,         images: ["postgres-ubuntu-2204"] }
 - { name: postgres_ubuntu_2604,      images: ["postgres-ubuntu-2204", "postgres-ubuntu-2604"] }
-- { name: postgres_ha,               images: ["postgres-ubuntu-2204", "ubuntu-jammy"] }
-- { name: postgres_upgrade,          images: ["postgres-ubuntu-2204", "ubuntu-jammy"] }
-- { name: postgres_upgrade16,        images: ["postgres-ubuntu-2204", "ubuntu-jammy"] }
-- { name: postgres_upgrade18,        images: ["postgres-ubuntu-2604", "ubuntu-jammy"] }
+- { name: postgres_ha,               images: ["postgres-ubuntu-2204", "debian-13"] }
+- { name: postgres_upgrade,          images: ["postgres-ubuntu-2204", "debian-13"] }
+- { name: postgres_upgrade16,        images: ["postgres-ubuntu-2204", "debian-13"] }
+- { name: postgres_upgrade18,        images: ["postgres-ubuntu-2604", "debian-13"] }
 - { name: postgres_firewall,         images: ["postgres-ubuntu-2204"] }
-- { name: postgres_unarchive,        images: ["postgres-ubuntu-2204"] }
+- { name: postgres_unarchive,        images: ["postgres-ubuntu-2204", "debian-13"] }
 - { name: vpc_peering,               images: ["postgres-ubuntu-2204"] }
 - { name: kubernetes,                images: ["ubuntu-resolute"] }
 - { name: kubernetes_upgrade,        images: ["ubuntu-resolute"] }
