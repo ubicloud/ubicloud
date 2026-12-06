@@ -15,6 +15,7 @@ end
 #  numa_node        | integer |
 #  io               | boolean | NOT NULL
 #  core_number      | integer |
+#  vpp              | boolean | NOT NULL DEFAULT false
 # Indexes:
 #  vm_host_cpu_pkey                   | PRIMARY KEY btree (vm_host_id, cpu_number)
 #  vm_host_cpu_vm_host_slice_id_index | btree (vm_host_slice_id)

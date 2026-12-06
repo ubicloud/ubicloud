@@ -349,7 +349,7 @@ TIMER
   # cpu the host does not keep for IO.
   def net_pin_allowed_cpus
     vm.vm_host_slice&.allowed_cpus_cgroup ||
-      vm.vm_host.cpus_dataset.where(io: false).order(:cpu_number).select_map(:cpu_number).join(",")
+      vm.vm_host.cpus_dataset.where(io: false, vpp: false).order(:cpu_number).select_map(:cpu_number).join(",")
   end
 
   # Cloud-hypervisor gives each nic max_vcpus * 2 + 1 queues, which comes out
