@@ -628,6 +628,30 @@ RSpec.describe PrivateSubnet do
       expect(ps2.refresh_keys_set?).to be true
     end
 
+    it "cannot connect subnets that use different networking data paths" do
+      ps2 = Prog::Vnet::SubnetNexus.assemble(prj.id, name: "test-ps2", location_id: Location::HETZNER_FSN1_ID).subject
+      Prog::Vnet::NicNexus.assemble(ps1.id, name: "test-ps1-nic1").subject
+      Prog::Vnet::NicNexus.assemble(ps2.id, name: "test-ps2-nic1").subject
+      ps2.update(vpp: true)
+
+      expect { ps1.connect_subnet(ps2) }.to raise_error(CloverError, "Private subnets test-ps1 and test-ps2 cannot be connected because they use different networking data paths")
+      expect { ps2.connect_subnet(ps1) }.to raise_error(CloverError, "Private subnets test-ps2 and test-ps1 cannot be connected because they use different networking data paths")
+      expect(ConnectedSubnet.count).to eq 0
+      expect(IpsecTunnel.count).to eq 0
+      expect(ps1.refresh_keys_set?).to be false
+      expect(ps2.refresh_keys_set?).to be false
+    end
+
+    it "connects subnets that use the same networking data path" do
+      ps2 = Prog::Vnet::SubnetNexus.assemble(prj.id, name: "test-ps2", location_id: Location::HETZNER_FSN1_ID).subject
+      ps1.update(vpp: true)
+      ps2.update(vpp: true)
+
+      ps1.connect_subnet(ps2)
+
+      expect(ConnectedSubnet.count).to eq 1
+    end
+
     it "disconnect_subnet does not destroy in subnet tunnels" do
       ps2 = Prog::Vnet::SubnetNexus.assemble(prj.id, name: "test-ps2", location_id: Location::HETZNER_FSN1_ID).subject
       ps1_nic = Prog::Vnet::NicNexus.assemble(ps1.id, name: "test-ps1-nic1").subject

@@ -1036,6 +1036,19 @@ RSpec.describe Clover, "Kubernetes" do
           expect(DB[:audit_log].count).to eq 4
         end
 
+        it "shows error if the postgres subnet uses a different networking data path" do
+          pg_subnet.update(vpp: true)
+          visit "#{project.path}#{@kc_connectable.path}/networking"
+          expect(DB[:audit_log].count).to eq 0
+          rule_count = pg_subnet.firewalls.first.firewall_rules_dataset.count
+
+          click_button "Connect"
+
+          expect(page).to have_flash_error("Private subnets #{@kc_connectable.private_subnet.name} and pg-subnet cannot be connected because they use different networking data paths")
+          expect(DB[:audit_log].count).to eq 0
+          expect(pg_subnet.firewalls.first.firewall_rules_dataset.count).to eq rule_count
+        end
+
         it "shows error if firewall used is associated with more than one subnet" do
           visit "#{project.path}#{@kc_connectable.path}/networking"
           ps = PrivateSubnet.create(net6: "1::0", net4: "128.0.0.1", name: "mysubnet2", location_id: Location::HETZNER_FSN1_ID, project_id: project.id)
