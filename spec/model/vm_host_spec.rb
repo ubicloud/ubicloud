@@ -910,4 +910,75 @@ RSpec.describe VmHost do
       })
     end
   end
+
+  describe ".packet_loss_probe_assignments" do
+    def create_hosts(data_centers, location_id: Location::HETZNER_FSN1_ID)
+      data_centers.map { |data_center| create_vm_host(location_id:, data_center:) }
+    end
+
+    it "assigns each of six hosts the next four hosts, wrapping around the ring" do
+      h1, h2, h3, h4, h5, h6 = create_hosts(%w[dc1 dc2 dc3 dc4 dc5 dc6])
+
+      expect(described_class.packet_loss_probe_assignments).to eq({
+        h1.id => [h2.id, h3.id, h4.id, h5.id],
+        h2.id => [h3.id, h4.id, h5.id, h6.id],
+        h3.id => [h4.id, h5.id, h6.id, h1.id],
+        h4.id => [h5.id, h6.id, h1.id, h2.id],
+        h5.id => [h6.id, h1.id, h2.id, h3.id],
+        h6.id => [h1.id, h2.id, h3.id, h4.id],
+      })
+    end
+
+    it "assigns each of three hosts the other two in ring order" do
+      h1, h2, h3 = create_hosts(%w[dc1 dc2 dc3])
+
+      expect(described_class.packet_loss_probe_assignments).to eq({
+        h1.id => [h2.id, h3.id],
+        h2.id => [h3.id, h1.id],
+        h3.id => [h1.id, h2.id],
+      })
+    end
+
+    it "assigns a single host no peers" do
+      host = create_vm_host(data_center: "dc1")
+
+      expect(described_class.packet_loss_probe_assignments).to eq({host.id => []})
+    end
+
+    it "leaves an unprepared host out of the keys and the peers" do
+      h1, h2, h3 = create_hosts(%w[dc1 dc2 dc3])
+      create_vm_host(data_center: "dc2a", allocation_state: "unprepared")
+
+      expect(described_class.packet_loss_probe_assignments).to eq({
+        h1.id => [h2.id, h3.id],
+        h2.id => [h3.id, h1.id],
+        h3.id => [h1.id, h2.id],
+      })
+    end
+
+    it "forms a separate ring per location" do
+      f1, f2, f3 = create_hosts(%w[dc1 dc2 dc3])
+      h1, h2 = create_hosts(%w[dc1 dc2], location_id: Location::HETZNER_HEL1_ID)
+
+      expect(described_class.packet_loss_probe_assignments).to eq({
+        f1.id => [f2.id, f3.id],
+        f2.id => [f3.id, f1.id],
+        f3.id => [f1.id, f2.id],
+        h1.id => [h2.id],
+        h2.id => [h1.id],
+      })
+    end
+
+    it "sorts a host without a data center after the others" do
+      h1 = create_vm_host(data_center: "dc1")
+      hn = create_vm_host(data_center: nil)
+      h2 = create_vm_host(data_center: "dc2")
+
+      expect(described_class.packet_loss_probe_assignments).to eq({
+        h1.id => [h2.id, hn.id],
+        h2.id => [hn.id, h1.id],
+        hn.id => [h1.id, h2.id],
+      })
+    end
+  end
 end

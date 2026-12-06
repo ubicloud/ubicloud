@@ -335,6 +335,7 @@ class Prog::Vm::HostNexus < Prog::Base
 
     if vm_host.allocation_state == "unprepared"
       vm_host.update(allocation_state: "accepting")
+      incr_enable_packet_loss_probe
       delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version")
     end
 
@@ -469,6 +470,14 @@ TIMER
       hop_disable_veth_gro
     end
 
+    when_enable_packet_loss_probe_set? do
+      hop_enable_packet_loss_probe
+    end
+
+    when_disable_packet_loss_probe_set? do
+      hop_disable_packet_loss_probe
+    end
+
     when_upgrade_ubiblk_set? do
       hop_upgrade_ubiblk
     end
@@ -538,6 +547,24 @@ TIMER
     push Prog::SetupVethGro, {"enable" => false}
   end
 
+  label def enable_packet_loss_probe
+    if retval
+      decr_enable_packet_loss_probe
+      hop_wait
+    end
+
+    push Prog::SetupPacketLossProbe, {"enable" => true}
+  end
+
+  label def disable_packet_loss_probe
+    if retval
+      decr_disable_packet_loss_probe
+      hop_wait
+    end
+
+    push Prog::SetupPacketLossProbe, {"enable" => false}
+  end
+
   label def upgrade_ubiblk
     decr_upgrade_ubiblk
     version = Config.vhost_block_backend_version
@@ -585,7 +612,7 @@ TIMER
     end
 
     # Resolve host-keyed pages so they don't orphan after the host is gone.
-    %w[VmHostDnsEgressIpv4 VmHostDnsEgressIpv6 VmHostKernelTainted].each do |tag|
+    %w[VmHostDnsEgressIpv4 VmHostDnsEgressIpv6 VmHostKernelTainted PacketLossProbeFailed].each do |tag|
       Page.from_tag_parts(tag, vm_host.id)&.incr_resolve
     end
     vm_host.destroy

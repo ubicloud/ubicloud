@@ -484,6 +484,43 @@ RSpec.describe Prog::Vm::HostNexus do
     end
   end
 
+  describe "#enable_packet_loss_probe" do
+    it "pushes the setup program to enable the packet loss probe" do
+      expect { nx.enable_packet_loss_probe }.to hop("start", "SetupPacketLossProbe") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => true)
+      }
+    end
+
+    it "decrements the semaphore and hops to wait once the probe is installed" do
+      nx.incr_enable_packet_loss_probe
+      nx.strand.retval = {"msg" => "packet loss probe installed"}
+      expect { nx.enable_packet_loss_probe }.to hop("wait")
+      expect(vm_host.enable_packet_loss_probe_set?).to be false
+    end
+
+    it "decrements the semaphore and hops to wait after a failed install, which paged" do
+      nx.incr_enable_packet_loss_probe
+      nx.strand.retval = {"msg" => "packet loss probe install failed"}
+      expect { nx.enable_packet_loss_probe }.to hop("wait")
+      expect(vm_host.enable_packet_loss_probe_set?).to be false
+    end
+  end
+
+  describe "#disable_packet_loss_probe" do
+    it "pushes the setup program to disable the packet loss probe" do
+      expect { nx.disable_packet_loss_probe }.to hop("start", "SetupPacketLossProbe") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => false)
+      }
+    end
+
+    it "decrements the semaphore and hops to wait once the probe is uninstalled" do
+      nx.incr_disable_packet_loss_probe
+      nx.strand.retval = {"msg" => "packet loss probe uninstalled"}
+      expect { nx.disable_packet_loss_probe }.to hop("wait")
+      expect(vm_host.disable_packet_loss_probe_set?).to be false
+    end
+  end
+
   describe "#upgrade_ubiblk" do
     let(:version) { Config.vhost_block_backend_version }
 
@@ -843,6 +880,22 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.wait }.to hop("enable_veth_gro")
     end
 
+    it "hops to enable_packet_loss_probe when needed" do
+      nx.incr_enable_packet_loss_probe
+      expect { nx.wait }.to hop("enable_packet_loss_probe")
+    end
+
+    it "hops to disable_packet_loss_probe when needed" do
+      nx.incr_disable_packet_loss_probe
+      expect { nx.wait }.to hop("disable_packet_loss_probe")
+    end
+
+    it "enables the packet loss probe before disabling it when both are set" do
+      nx.incr_enable_packet_loss_probe
+      nx.incr_disable_packet_loss_probe
+      expect { nx.wait }.to hop("enable_packet_loss_probe")
+    end
+
     it "hops to unavailable based on the host's available status" do
       nx.incr_checkup
       expect(nx).to receive(:available?).and_return(false)
@@ -973,15 +1026,16 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.destroy }.to nap(15)
     end
 
-    it "deletes and exits, resolving dns egress and kernel taint pages" do
+    it "deletes and exits, resolving host-keyed pages" do
       vm_host.update(allocation_state: "draining")
       Prog::PageNexus.assemble("#{vm_host.ubid} IPv6 DNS egress failing", ["VmHostDnsEgressIpv6", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
       Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
-      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id)]
+      Prog::PageNexus.assemble("#{vm_host.ubid} could not install the packet loss probe", ["PacketLossProbeFailed", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
+      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id), Page.from_tag_parts("PacketLossProbeFailed", vm_host.id)]
       expect(vm_host).to receive(:destroy)
       expect(sshable).to receive(:destroy)
       expect { nx.destroy }.to exit({"msg" => "vm host deleted"})
-      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true])
+      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true, true])
     end
   end
 
@@ -1171,6 +1225,7 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(nx.strand.stack.first.keys).to include("install_os", "default_boot_images", "vhost_block_backend_version")
       expect { nx.start_vms }.to hop("configure_metrics")
       expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(vm_host.enable_packet_loss_probe_set?).to be true
       expect(vm.start_after_host_reboot_set?).to be true
       expect(nx.strand.stack.first.keys).not_to include("install_os", "default_boot_images", "vhost_block_backend_version")
     end
@@ -1208,6 +1263,7 @@ RSpec.describe Prog::Vm::HostNexus do
       vm = create_vm(vm_host_id: vm_host.id)
       Strand.create(id: vm.id, prog: "Vm::Nexus", label: "wait")
       expect { nx.start_vms }.to hop("configure_metrics")
+      expect(vm_host.enable_packet_loss_probe_set?).to be false
     end
 
     it "start_vms starts vms & hops to configure_metrics if draining" do
