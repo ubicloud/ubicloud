@@ -78,6 +78,10 @@ RSpec.describe Prog::Minio::RecreateVm do
       expect { described_class.assemble(MinioServer.generate_uuid) }.to raise_error RuntimeError, "No existing minio server"
     end
 
+    it "fails before contacting the cluster if the boot image is unsupported" do
+      expect { described_class.assemble(minio_server.id, boot_image: "almalinux-9") }.to raise_error RuntimeError, "Unsupported boot image"
+    end
+
     it "fails if a server of the pool is offline" do
       stub_info([server_info(0, state: "offline")])
       expect { described_class.assemble(minio_server.id) }.to raise_error RuntimeError, "Minio pool is not healthy"
@@ -208,6 +212,22 @@ RSpec.describe Prog::Minio::RecreateVm do
 
       new_vm = minio_server.reload.vm
       expect(new_vm.vm_storage_volumes.first.machine_image_version_id).to eq miv.id
+    end
+
+    it "uses the requested boot image" do
+      BootImage.create(name: "debian-13", version: "20260601-2496", vm_host_id: vm_host.id, activated_at: Time.now, size_gib: 3)
+      stub_info([server_info(0)])
+
+      described_class.assemble(minio_server.id, boot_image: "debian-13")
+
+      expect(minio_server.reload.vm.boot_image).to eq "debian-13"
+    end
+
+    it "fails if the requested boot image is not activated on the host" do
+      stub_info([server_info(0)])
+
+      expect { described_class.assemble(minio_server.id, boot_image: "debian-13") }.to raise_error(RuntimeError, "#{vm_host.ubid} has no activated debian-13 boot image")
+      expect(minio_server.reload.vm_id).to eq vm.id
     end
 
     it "fails if the host has no vhost block backend with archive support" do
