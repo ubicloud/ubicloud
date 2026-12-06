@@ -14,6 +14,7 @@ RSpec.describe Location, :no_db_transaction do
 
   before do
     @skip_leaked_thread_check = true
+    @host_ids = []
     location
     project
   end
@@ -34,8 +35,14 @@ RSpec.describe Location, :no_db_transaction do
       end
       DB[:private_subnet].where(id: subnet_ids).delete unless subnet_ids.empty?
 
-      host_ids = DB[:vm_host].where(location_id: location.id).select_map(:id)
+      host_ids = (DB[:vm_host].where(location_id: location.id).select_map(:id) + @host_ids).uniq
       unless host_ids.empty?
+        page_ids = DB[:page].where(tag: host_ids.map { Page.generate_tag("VppSetupFailed", UBID.to_ubid(it)) }).select_map(:id)
+        unless page_ids.empty?
+          DB[:semaphore].where(strand_id: page_ids).delete
+          DB[:page].where(id: page_ids).delete
+          DB[:strand].where(id: page_ids).delete
+        end
         DB[:vm_host_cpu].where(vm_host_id: host_ids).delete
         DB[:vm_host].where(id: host_ids).delete
         DB[:sshable].where(id: host_ids).delete
@@ -85,6 +92,45 @@ RSpec.describe Location, :no_db_transaction do
     end
   end
 
+  def with_host_held(host, held)
+    ready = Queue.new
+    release = Queue.new
+
+    holder = Thread.new do
+      DB.transaction do
+        VmHost.where(id: host.id).for_no_key_update.all
+        held.call
+        ready.push(true)
+        release.pop
+      end
+    end
+
+    releaser = nil
+    begin
+      raise "holder never locked the host row" unless ready.pop(timeout: 10)
+
+      releaser = Thread.new do
+        Thread.current.abort_on_exception = true
+        deadline = Time.now + 10
+        until DB.synchronize { DB[:pg_stat_activity].where(datname: Sequel.function(:current_database), wait_event_type: "Lock").count > 0 }
+          raise "the block never waited on the host lock" if Time.now > deadline
+
+          sleep 0.05
+        end
+        release.push(true)
+      end
+
+      DB.transaction(rollback: :always) do
+        yield
+      end
+    ensure
+      release.push(true)
+      holder.join(5)
+      releaser&.kill
+      releaser&.join(5)
+    end
+  end
+
   if Config.unfrozen_test?
     it "waits for a reader holding the location row before enabling" do
       stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
@@ -114,6 +160,56 @@ RSpec.describe Location, :no_db_transaction do
 
     with_location_held(:no_key_update, -> { described_class.where(id: location.id).update(vpp_subnets: false) }) do
       expect(Prog::Vnet::SubnetNexus.assemble(project.id, location_id: location.id).subject.vpp).to be false
+    end
+  end
+
+  it "keeps the version when an uninstall starts while the switch turns on" do
+    host = create_vm_host(location_id: location.id, vpp_version: Prog::SetupVpp::VERSION)
+    prog = Prog::SetupVpp.new(Strand.new(stack: [{"subject_id" => host.id, "enable" => false}], prog: "SetupVpp"))
+
+    with_location_held(:no_key_update, -> { described_class.where(id: location.id).update(vpp_subnets: true) }) do
+      expect { prog.prepare_uninstall }.to exit({"msg" => "vpp uninstall failed"})
+    end
+
+    expect(host.reload.vpp_version).to eq(Prog::SetupVpp::VERSION)
+  end
+
+  it "keeps the host in place when the switch turns on while moving" do
+    host = create_vm_host
+    @host_ids << host.id
+
+    with_location_held(:no_key_update, -> { described_class.where(id: location.id).update(vpp_subnets: true) }) do
+      expect { host.move_to_location(location.id) }.to raise_error(CloverError, /\ACannot move #{host.ubid} to vpp-lock-test, which has VPP subnets enabled: /)
+    end
+
+    expect(host.reload.location_id).to eq Location::HETZNER_FSN1_ID
+  end
+
+  it "refuses an uninstall when the host moves into a switched-on location meanwhile" do
+    location.update(vpp_subnets: true)
+    host = create_vm_host(vpp_version: Prog::SetupVpp::VERSION)
+    @host_ids << host.id
+    prog = Prog::SetupVpp.new(Strand.new(stack: [{"subject_id" => host.id, "enable" => false}], prog: "SetupVpp"))
+
+    with_host_held(host, -> { VmHost.where(id: host.id).update(location_id: location.id) }) do
+      expect { prog.prepare_uninstall }.to exit({"msg" => "vpp uninstall failed"})
+    end
+
+    expect(host.reload.vpp_version).to eq(Prog::SetupVpp::VERSION)
+  end
+
+  if Config.unfrozen_test?
+    it "refuses a move when the host's uninstall starts meanwhile" do
+      stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", [Prog::SetupVpp::VERSION])
+      location.update(vpp_subnets: true)
+      host = create_vm_host(vpp_version: Prog::SetupVpp::VERSION)
+      @host_ids << host.id
+
+      with_host_held(host, -> { VmHost.where(id: host.id).update(vpp_version: nil) }) do
+        expect { host.move_to_location(location.id) }.to raise_error(CloverError)
+      end
+
+      expect(host.reload.location_id).to eq Location::HETZNER_FSN1_ID
     end
   end
 end

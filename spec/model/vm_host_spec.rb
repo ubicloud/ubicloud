@@ -128,6 +128,29 @@ RSpec.describe VmHost do
       vm_host.move_to_location(vm_host.location_id)
       expect(Strand.where(prog: "DownloadBootImage").count).to eq 0
     end
+
+    it "refuses to move a host without a serving VPP into a location with VPP subnets enabled" do
+      target_location = Location[Location::HETZNER_HEL1_ID]
+      target_location.update(vpp_subnets: true)
+
+      expect { vm_host.move_to_location(target_location.id) }
+        .to raise_error(CloverError, /\ACannot move #{vm_host.ubid} to hetzner-hel1, which has VPP subnets enabled: .*#{vm_host.ubid}/)
+      expect(vm_host.reload.location_id).to eq Location::HETZNER_FSN1_ID
+      expect(Strand.where(prog: "DownloadBootImage").count).to eq 0
+    end
+
+    if Config.unfrozen_test?
+      it "moves a host that serves VPP subnets into a location with VPP subnets enabled" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        target_location = Location[Location::HETZNER_HEL1_ID]
+        target_location.update(vpp_subnets: true)
+        vm_host.update(vpp_version: "26.10-ubi1")
+
+        vm_host.move_to_location(target_location.id)
+
+        expect(vm_host.reload.location_id).to eq target_location.id
+      end
+    end
   end
 
   describe "#download_firmware" do

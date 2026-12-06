@@ -73,6 +73,12 @@ class Prog::SetupVpp < Prog::Base
 
   # DB only: the version is withdrawn before the host changes.
   label def prepare_uninstall
+    vm_host.lock!(:no_key_update)
+    location = vm_host.location.lock!(:share)
+    give_up("uninstall", "#{location.name} has VPP subnets enabled") if location.vpp_subnets
+    unless Nic.where(vm_id: vm_host.vms_dataset.select(:id), private_subnet_id: PrivateSubnet.where(vpp: true).select(:id)).empty?
+      give_up("uninstall", "host runs VMs in VPP subnets")
+    end
     vm_host.update(vpp_version: nil)
     hop_uninstall
   end

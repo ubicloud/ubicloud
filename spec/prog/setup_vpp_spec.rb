@@ -221,8 +221,36 @@ RSpec.describe Prog::SetupVpp do
   end
 
   describe "#prepare_uninstall" do
-    it "clears the recorded version, then hops to uninstall" do
+    def put_vm_in_subnet(vpp:)
+      project = Project.create(name: "vpp-test")
+      subnet = PrivateSubnet.create(name: "prepare-uninstall-ps", location_id: Location::HETZNER_FSN1_ID, net6: "fd10:9b0b:6b4b:8fbb::/64", net4: "1.1.1.0/26", state: "waiting", project_id: project.id, vpp:)
+      vm = create_vm(vm_host_id: vmh.id, project_id: project.id)
+      Nic.create(private_subnet_id: subnet.id, vm_id: vm.id, private_ipv6: "fd10:9b0b:6b4b:8fbb:abc::", private_ipv4: "10.0.0.1", mac: "00:00:00:00:00:00", name: "default-nic", state: "active")
+    end
+
+    it "gives up when the host's location has VPP subnets enabled" do
       vmh.update(vpp_version: described_class::VERSION)
+      vmh.location.update(vpp_subnets: true)
+      expect(sv.sshable).not_to receive(:_cmd)
+
+      expect { sv.prepare_uninstall }.to exit({"msg" => "vpp uninstall failed"})
+      expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("hetzner-fsn1 has VPP subnets enabled")
+    end
+
+    it "gives up when the host runs VMs in VPP subnets" do
+      vmh.update(vpp_version: described_class::VERSION)
+      put_vm_in_subnet(vpp: true)
+      expect(sv.sshable).not_to receive(:_cmd)
+
+      expect { sv.prepare_uninstall }.to exit({"msg" => "vpp uninstall failed"})
+      expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("host runs VMs in VPP subnets")
+    end
+
+    it "clears the recorded version, then hops to uninstall when the host is clear" do
+      vmh.update(vpp_version: described_class::VERSION)
+      put_vm_in_subnet(vpp: false)
 
       expect { sv.prepare_uninstall }.to hop("uninstall")
       expect(vmh.reload.vpp_version).to be_nil

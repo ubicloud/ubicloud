@@ -620,16 +620,23 @@ class VmHost < Sequel::Model
       Clog.emit("VmHost is already in this location")
       return
     end
-    target_location = Location.with_pk!(target_location_id)
+    DB.transaction do
+      lock!(:no_key_update)
+      target_location = Location.with_pk!(target_location_id).lock!(:share)
 
-    target_image_names = %w[github-ubuntu-2404 github-ubuntu-2204].freeze
-    target_image_names += %w[ubuntu-resolute ubuntu-noble ubuntu-jammy almalinux-10 almalinux-9 debian-13 debian-12 postgres-ubuntu-2204 postgres-ubuntu-2604].freeze unless target_location.id == Location::GITHUB_RUNNERS_ID
+      if target_location.vpp_subnets && !(blockers = self.class.where(id:).vpp_subnet_blockers).empty?
+        fail CloverError.new(400, "InvalidRequest", "Cannot move #{ubid} to #{target_location.name}, which has VPP subnets enabled: #{blockers.join("; ")}")
+      end
 
-    DB.ignore_duplicate_queries do
-      target_image_names.each { |image_name| download_boot_image(image_name) }
+      target_image_names = %w[github-ubuntu-2404 github-ubuntu-2204].freeze
+      target_image_names += %w[ubuntu-resolute ubuntu-noble ubuntu-jammy almalinux-10 almalinux-9 debian-13 debian-12 postgres-ubuntu-2204 postgres-ubuntu-2604].freeze unless target_location.id == Location::GITHUB_RUNNERS_ID
+
+      DB.ignore_duplicate_queries do
+        target_image_names.each { |image_name| download_boot_image(image_name) }
+      end
+
+      update(location_id: target_location.id)
     end
-
-    update(location_id: target_location.id)
   end
 end
 
