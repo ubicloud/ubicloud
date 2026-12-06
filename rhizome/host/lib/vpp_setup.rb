@@ -104,6 +104,32 @@ class VppSetup
     end
   end
 
+  def installed(path)
+    File.read(path)
+  rescue Errno::ENOENT
+    nil
+  end
+
+  def write_config(version, main_core)
+    conf = startup_conf(main_core)
+    unit_text = unit(version, main_core)
+    current_conf = installed(CONF_PATH)
+    current_unit = installed(UNIT_PATH)
+    return false if current_conf == conf && current_unit == unit_text
+
+    FileUtils.mkdir_p(CONF_DIR)
+    File.write(CONF_PATH, conf)
+    File.write(UNIT_PATH, unit_text)
+    r "systemctl", "daemon-reload"
+    true
+  end
+
+  def remove_old_versions(version)
+    Dir.children(ROOT).each do |entry|
+      FileUtils.rm_rf(File.join(ROOT, entry)) unless entry == version
+    end
+  end
+
   def cli_ready?(version)
     output = r("timeout", PROBE_TIMEOUT.to_s, "env", "LD_LIBRARY_PATH=#{lib_dir(version)}", vppctl(version), "-s", CLI_SOCK, "show", "version")
     output.start_with?("vpp v")
@@ -138,15 +164,6 @@ class VppSetup
     check_footprint
   end
 
-  def install_service(version, main_core)
-    FileUtils.mkdir_p(CONF_DIR)
-    File.write(CONF_PATH, startup_conf(main_core))
-    File.write(UNIT_PATH, unit(version, main_core))
-    r "systemctl", "daemon-reload"
-    r "systemctl", "enable", "--now", SERVICE
-    verify(version)
-  end
-
   def remove_service
     return unless File.exist?(UNIT_PATH)
 
@@ -168,26 +185,24 @@ class VppSetup
     fail "invalid main core #{main_core.inspect}" unless main_core.is_a?(Integer) && main_core >= 0
 
     with_lock do
-      if File.exist?(UNIT_PATH)
-        unless File.read(UNIT_PATH).include?("ExecStart=#{bin(version)} ")
-          fail "another VPP version is installed, uninstall it first"
-        end
-        r "systemctl", "enable", "--now", SERVICE
-        begin
-          verify(version)
-        rescue ResourceViolation
+      fresh = !File.exist?(UNIT_PATH)
+      download(version, url, sha256)
+      started = false
+      begin
+        changed = write_config(version, main_core)
+        r "systemctl", "enable", SERVICE
+        r "systemctl", changed ? "restart" : "start", SERVICE
+        started = true
+        verify(version)
+      rescue => ex
+        if fresh || ex.is_a?(ResourceViolation)
           remove_service
-          raise
+        elsif !started
+          FileUtils.rm_f(CONF_PATH)
         end
-      else
-        download(version, url, sha256)
-        begin
-          install_service(version, main_core)
-        rescue
-          remove_service
-          raise
-        end
+        raise
       end
+      remove_old_versions(version)
     end
   end
 end
