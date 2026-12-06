@@ -22,7 +22,7 @@ class Prog::SetupVpp < Prog::Base
   label def start
     register_deadline(nil, 10 * 60, message: "finish setting up vpp")
     hop_reserve_cpus if enable
-    hop_uninstall
+    hop_prepare_uninstall
   end
 
   # The reservation is DB only, so the host lock is not held across the SSH call.
@@ -59,6 +59,7 @@ class Prog::SetupVpp < Prog::Base
         stdin: JSON.generate({version: VERSION, url:, sha256:, main_cpu:, worker_cpus:}),
       )
     rescue Sshable::SshError => ex
+      vm_host.update(vpp_version: nil)
       stderr = ex.stderr.to_s
       stderr = ex.message if stderr.empty?
       give_up("install", stderr)
@@ -67,6 +68,12 @@ class Prog::SetupVpp < Prog::Base
     vm_host.update(vpp_version: VERSION)
     Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
     pop "vpp installed"
+  end
+
+  # DB only: the version is withdrawn before the host changes.
+  label def prepare_uninstall
+    vm_host.update(vpp_version: nil)
+    hop_uninstall
   end
 
   label def uninstall
@@ -79,9 +86,7 @@ class Prog::SetupVpp < Prog::Base
     end
 
     released = vm_host.cpus_dataset.where(vpp: true).update(vpp: false)
-    attrs = {vpp_version: nil}
-    attrs[:used_cores] = Sequel[:used_cores] - 1 if released > 0
-    vm_host.this.update(attrs)
+    vm_host.this.update(used_cores: Sequel[:used_cores] - 1) if released > 0
     Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
     pop "vpp uninstalled"
   end

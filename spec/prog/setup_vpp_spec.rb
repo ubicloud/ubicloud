@@ -59,8 +59,8 @@ RSpec.describe Prog::SetupVpp do
     context "when disabling" do
       let(:enable) { false }
 
-      it "hops to uninstall" do
-        expect { sv.start }.to hop("uninstall")
+      it "hops to prepare_uninstall" do
+        expect { sv.start }.to hop("prepare_uninstall")
       end
     end
   end
@@ -156,7 +156,8 @@ RSpec.describe Prog::SetupVpp do
       expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
     end
 
-    it "pages and keeps the reservation when the install fails" do
+    it "pages, withdraws the recorded version, and keeps the reservation when the install fails" do
+      vmh.update(vpp_version: described_class::VERSION)
       expect_r2_url
       expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
         .and_raise(ssh_error("vpp: cannot start"))
@@ -219,36 +220,39 @@ RSpec.describe Prog::SetupVpp do
     end
   end
 
-  describe "#uninstall" do
-    it "uninstalls VPP, releases the reserved cpus, and clears the record" do
-      mark_reserved_cpus
+  describe "#prepare_uninstall" do
+    it "clears the recorded version, then hops to uninstall" do
       vmh.update(vpp_version: described_class::VERSION)
+
+      expect { sv.prepare_uninstall }.to hop("uninstall")
+      expect(vmh.reload.vpp_version).to be_nil
+    end
+  end
+
+  describe "#uninstall" do
+    it "uninstalls VPP, releases the reserved cpus, and lowers used_cores" do
+      mark_reserved_cpus
       expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
 
       expect { sv.uninstall }.to exit({"msg" => "vpp uninstalled"})
-      expect(vmh.reload.vpp_version).to be_nil
-      expect(vmh.used_cores).to eq(1)
+      expect(vmh.reload.used_cores).to eq(1)
       expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
     end
 
-    it "clears the record without lowering used_cores when nothing is reserved" do
-      vmh.update(vpp_version: described_class::VERSION)
+    it "leaves used_cores alone when nothing is reserved" do
       expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
 
       expect { sv.uninstall }.to exit({"msg" => "vpp uninstalled"})
-      expect(vmh.reload.vpp_version).to be_nil
-      expect(vmh.used_cores).to eq(1)
+      expect(vmh.reload.used_cores).to eq(1)
     end
 
-    it "pages and keeps the record and the reservation when the uninstall fails" do
+    it "pages and keeps the reservation when the uninstall fails" do
       mark_reserved_cpus
-      vmh.update(vpp_version: described_class::VERSION)
       expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
         .and_raise(ssh_error("unit is stuck"))
 
       expect { sv.uninstall }.to exit({"msg" => "vpp uninstall failed"})
-      expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
-      expect(vmh.used_cores).to eq(2)
+      expect(vmh.reload.used_cores).to eq(2)
       expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(2)
       expect(Page.from_tag_parts(*page_tag_parts).summary).to eq("#{vmh.ubid} could not uninstall VPP")
     end
