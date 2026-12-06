@@ -38,7 +38,7 @@ RSpec.describe Prog::Minio::RecreateVm do
 
   before do
     allow(Config).to receive(:minio_service_project_id).and_return(minio_project.id)
-    vm.update(vm_host_id: vm_host.id)
+    vm.update(vm_host_id: vm_host.id, boot_image: "ubuntu-jammy")
     AssignedVmAddress.create(dst_vm_id: vm.id, ip: "1.2.3.4", address_id: address.id)
   end
 
@@ -66,6 +66,13 @@ RSpec.describe Prog::Minio::RecreateVm do
       )
     }
     let(:other_server) { Prog::Minio::MinioServerNexus.assemble(other_pool.id, 1).subject }
+    let(:boot_image) { BootImage.create(name: "ubuntu-jammy", version: "20250101", vm_host_id: vm_host.id, activated_at: Time.now, size_gib: 3) }
+    let(:backend) { create_vhost_block_backend(vm_host_id: vm_host.id) }
+
+    before do
+      boot_image
+      backend
+    end
 
     it "fails if the minio server does not exist" do
       expect { described_class.assemble(MinioServer.generate_uuid) }.to raise_error RuntimeError, "No existing minio server"
@@ -127,17 +134,16 @@ RSpec.describe Prog::Minio::RecreateVm do
       expect(st.stack).to eq [{"subject_id" => minio_server.id}]
       expect(Semaphore.where(strand_id: minio_server.id, name: "initial_provisioning").count).to eq 1
     end
-  end
 
-  describe "#start" do
     it "creates the same vm on the same host with the same ip4 address and destroys the old vm" do
       vm.vm_storage_volumes.each_with_index do |volume, i|
         device = StorageDevice.create(vm_host_id: vm_host.id, name: "stor#{i}", available_storage_gib: 200, total_storage_gib: 200)
         volume.update(storage_device_id: device.id, track_written: i == 0)
       end
       old_vm_id = vm.id
+      stub_info([server_info(0)])
 
-      expect { nx.start }.to hop("wait_vm")
+      described_class.assemble(minio_server.id)
 
       new_vm = minio_server.reload.vm
       expect(new_vm.id).not_to eq old_vm_id
@@ -156,17 +162,132 @@ RSpec.describe Prog::Minio::RecreateVm do
       expect(AssignedVmAddress.select_map([:dst_vm_id, :ip]).map { |id, ip| [id, ip.to_s] }).to eq [[new_vm.id, "1.2.3.4/32"]]
       expect(Vm[old_vm_id].name).to eq "#{minio_server.ubid}-old"
       expect(Semaphore.where(strand_id: old_vm_id, name: "destroy").count).to eq 1
-      expect(st.stack.first["deadline_target"]).to be_nil
-      expect(Time.new(st.stack.first["deadline_at"])).to be_within(5).of(Time.now + 30 * 60)
-      expect(st.stack.first["deadline_message"]).to eq "finish recreating the vm"
     end
 
     it "does not ask for distinct storage devices if the old vm does not have them" do
       device = StorageDevice.create(vm_host_id: vm_host.id, name: "stor0", available_storage_gib: 200, total_storage_gib: 200)
       vm.vm_storage_volumes_dataset.update(storage_device_id: device.id)
+      stub_info([server_info(0)])
 
+      described_class.assemble(minio_server.id)
+
+      new_vm = minio_server.reload.vm
+      expect(new_vm.strand.stack.first["distinct_storage_devices"]).to be false
+    end
+
+    it "fails and rolls back if the boot image is not activated" do
+      stub_info([server_info(0)])
+      boot_image.update(activated_at: nil)
+      name = vm.name
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no activated ubuntu-jammy boot image")
+
+      expect(minio_server.reload.vm_id).to eq vm.id
+      expect(Vm.select_map(:id)).to eq [vm.id]
+      expect(vm.reload.name).to eq name
+      expect(AssignedVmAddress.select_map(:dst_vm_id)).to eq [vm.id]
+      expect(Semaphore.where(strand_id: [vm.id, minio_server.id]).count).to eq 0
+      expect(Strand.where(prog: "Minio::RecreateVm").count).to eq 0
+    end
+
+    it "fails if the boot image is not activated under the name the vm requests" do
+      stub_info([server_info(0)])
+      boot_image.update(name: "ubuntu-noble")
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no activated ubuntu-jammy boot image")
+    end
+
+    it "succeeds if the boot image comes from a machine image" do
+      stub_info([server_info(0)])
+      mi_project = Project.create(name: "machine-images-service-project")
+      expect(Config).to receive(:machine_images_service_project_id).at_least(:once).and_return(mi_project.id)
+      miv = create_machine_image_version_metal(project_id: mi_project.id, name: "ubuntu-jammy", set_latest_version: true).machine_image_version
+      boot_image.destroy
+
+      described_class.assemble(minio_server.id)
+
+      new_vm = minio_server.reload.vm
+      expect(new_vm.vm_storage_volumes.first.machine_image_version_id).to eq miv.id
+    end
+
+    it "fails if the host has no vhost block backend with archive support" do
+      stub_info([server_info(0)])
+      backend.update(allocation_weight: 0)
+      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no vhost block backend with archive support")
+      expect(minio_server.reload.vm_id).to eq vm.id
+    end
+
+    it "fails if the only vhost block backend predates archive support" do
+      stub_info([server_info(0)])
+      backend.update(version: "v0.4.0")
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no vhost block backend with archive support")
+    end
+
+    it "succeeds without an archive-capable vhost block backend when no volume tracks written data" do
+      stub_info([server_info(0)])
+      vm.vm_storage_volumes_dataset.update(track_written: false)
+      backend.update(version: "v0.4.0")
+
+      described_class.assemble(minio_server.id)
+
+      new_vm = minio_server.reload.vm
+      expect(new_vm.id).not_to eq vm.id
+      expect(new_vm.vm_storage_volumes_dataset.select_map(:track_written)).to all(be false)
+    end
+
+    it "fails if the host has no storage backend with a non-zero allocation weight" do
+      stub_info([server_info(0)])
+      vm.vm_storage_volumes_dataset.update(track_written: false)
+      backend.destroy
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no storage backend with a non-zero allocation weight")
+      expect(minio_server.reload.vm_id).to eq vm.id
+    end
+
+    it "uses an spdk installation when the host has no vhost block backend" do
+      stub_info([server_info(0)])
+      vm.vm_storage_volumes_dataset.update(track_written: false)
+      backend.destroy
+      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
+
+      described_class.assemble(minio_server.id)
+
+      new_vm = minio_server.reload.vm
+      expect(new_vm.id).not_to eq vm.id
+      expect(new_vm.vm_storage_volumes_dataset.select_map(:track_written)).to all(be false)
+    end
+
+    it "fails if a machine image boot has no vhost block backend with archive support" do
+      stub_info([server_info(0)])
+      mi_project = Project.create(name: "machine-images-service-project")
+      expect(Config).to receive(:machine_images_service_project_id).at_least(:once).and_return(mi_project.id)
+      create_machine_image_version_metal(project_id: mi_project.id, name: "ubuntu-jammy", set_latest_version: true)
+      boot_image.destroy
+      vm.vm_storage_volumes_dataset.update(track_written: false)
+      backend.update(allocation_weight: 0)
+      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no vhost block backend with archive support")
+    end
+
+    it "fails if a storage device of the old vm is disabled" do
+      stub_info([server_info(0)])
+      device = StorageDevice.create(vm_host_id: vm_host.id, name: "stor0", available_storage_gib: 200, total_storage_gib: 200, enabled: false)
+      vm.vm_storage_volumes_dataset.update(storage_device_id: device.id)
+
+      expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has a disabled storage device that the vm uses")
+    end
+  end
+
+  describe "#start" do
+    it "registers the deadline and hops to wait_vm" do
       expect { nx.start }.to hop("wait_vm")
-      expect(minio_server.reload.vm.strand.stack.first["distinct_storage_devices"]).to be false
+      expect(st.stack.first["deadline_target"]).to be_nil
+      expect(Time.new(st.stack.first["deadline_at"])).to be_within(5).of(Time.now + 30 * 60)
+      expect(st.stack.first["deadline_message"]).to eq "finish recreating the vm"
     end
   end
 
