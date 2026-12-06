@@ -212,4 +212,13 @@ RSpec.describe Location, :no_db_transaction do
       expect(host.reload.location_id).to eq Location::HETZNER_FSN1_ID
     end
   end
+
+  it "installs VPP when the switch turns on before bring-up reaches it" do
+    host = create_vm_host(location_id: location.id)
+    prog = Prog::Vm::HostNexus.new(Strand.new(prog: "Vm::HostNexus", label: "install_host_vpp", stack: [{"subject_id" => host.id}]))
+
+    with_location_held(:no_key_update, -> { described_class.where(id: location.id).update(vpp_subnets: true) }) do
+      expect { prog.install_host_vpp }.to hop("start", "SetupVpp")
+    end
+  end
 end

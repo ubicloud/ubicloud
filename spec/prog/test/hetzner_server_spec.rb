@@ -272,6 +272,14 @@ RSpec.describe Prog::Test::HetznerServer do
       expect { hs_test.verify_resources_reclaimed }.to hop("destroy_vm_host")
     end
 
+    it "allows the VPP-reserved cores to remain in used_cores" do
+      2.times { |i| VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: i, io: true) }
+      2.times { |i| VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: i + 2, io: false, vpp: true) }
+      vm_host.update(used_cores: 2)
+      refresh_frame(hs_test, new_values: {"available_storage_gib" => 860})
+      expect { hs_test.verify_resources_reclaimed }.to hop("destroy_vm_host")
+    end
+
     it "fails if used_hugepages_1g not reclaimed" do
       vm_host.update(used_cores: 0, total_hugepages_1g: 384, used_hugepages_1g: 70)
       expect { hs_test.verify_resources_reclaimed }.to hop("failed")

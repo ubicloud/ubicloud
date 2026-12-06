@@ -180,7 +180,7 @@ class Prog::Vm::HostNexus < Prog::Base
   end
 
   label def install_host_vpp
-    hop_download_boot_images unless install_vpp
+    hop_download_boot_images unless install_vpp || vm_host.location.lock!(:share).vpp_subnets
 
     case retval&.dig("msg")
     when "vpp installed"
