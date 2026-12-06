@@ -64,6 +64,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     vm.active_billing_records.each(&:finalize)
     vm.assigned_vm_address&.active_billing_record&.finalize
     log_vm_stats
+    Page.from_tag_parts("VmVppUnavailable", vm.ubid)&.incr_resolve
   end
 
   label def start
@@ -164,6 +165,14 @@ class Prog::Vm::Metal::Nexus < Prog::Base
   end
 
   label def create_unix_user
+    unless vm.private_subnets_dataset.where(Sequel[:private_subnet][:vpp]).empty?
+      unless host.vpp_serves_subnets?
+        Prog::PageNexus.assemble("#{vm.ubid} is in a VPP subnet but #{host.ubid} has no VPP that can serve it",
+          ["VmVppUnavailable", vm.ubid], vm.ubid, resource_id: vm.id, extra_data: {vm_host: host.ubid})
+        nap 5 * 60
+      end
+      Page.from_tag_parts("VmVppUnavailable", vm.ubid)&.incr_resolve
+    end
     uid = rand(1100..59999)
     command = <<~COMMAND
       set -ueo pipefail

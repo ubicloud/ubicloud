@@ -455,6 +455,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
 
   describe "#create_unix_user" do
     it "runs adduser" do
+      nic.update(vm_id: vm.id)
       expect(nx).to receive(:rand).and_return(1111)
       expect(sshable).to receive(:_cmd).with(<<~COMMAND, log: :on_error)
         set -ueo pipefail
@@ -475,6 +476,56 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       COMMAND
 
       expect { nx.create_unix_user }.to hop("create_billing_record")
+    end
+
+    it "naps without running commands when the VM is in a VPP subnet and the host has no VPP" do
+      private_subnet.update(vpp: true)
+      nic.update(vm_id: vm.id)
+      expect(sshable).not_to receive(:_cmd)
+
+      expect { nx.create_unix_user }.to nap(5 * 60)
+
+      page = Page.from_tag_parts("VmVppUnavailable", vm.ubid)
+      expect(page.summary).to eq("#{vm.ubid} is in a VPP subnet but #{vm_host.ubid} has no VPP that can serve it")
+      expect(page.severity).to eq("error")
+      expect(page.details["vm_host"]).to eq(vm_host.ubid)
+      expect(page.resource_id).to eq(vm.id)
+
+      expect { nx.create_unix_user }.to nap(5 * 60)
+      expect(Page.active.where(tag: Page.generate_tag("VmVppUnavailable", vm.ubid)).count).to eq(1)
+    end
+
+    it "naps when the host runs a VPP version that cannot serve subnets" do
+      private_subnet.update(vpp: true)
+      nic.update(vm_id: vm.id)
+      vm_host.update(vpp_version: "26.10-release")
+      expect(sshable).not_to receive(:_cmd)
+
+      expect { nx.create_unix_user }.to nap(5 * 60)
+    end
+
+    if Config.unfrozen_test?
+      it "runs adduser when the host serves VPP subnets" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        private_subnet.update(vpp: true)
+        nic.update(vm_id: vm.id)
+        vm_host.update(vpp_version: "26.10-ubi1")
+        expect(sshable).to receive(:_cmd).with(a_string_matching(/sudo adduser --disabled-password --gecos '' --home #{Regexp.escape(nx.vm_home)} --uid \d+ #{Regexp.escape(nx.vm_name)}/), log: :on_error)
+
+        expect { nx.create_unix_user }.to hop("create_billing_record")
+      end
+
+      it "resolves the VPP page when the host serves VPP subnets" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        private_subnet.update(vpp: true)
+        nic.update(vm_id: vm.id)
+        vm_host.update(vpp_version: "26.10-ubi1")
+        page = Prog::PageNexus.assemble("failed", ["VmVppUnavailable", vm.ubid], vm.ubid, resource_id: vm.id).subject
+        expect(sshable).to receive(:_cmd).with(a_string_including("adduser"), log: :on_error)
+
+        expect { nx.create_unix_user }.to hop("create_billing_record")
+        expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+      end
     end
   end
 
@@ -1355,6 +1406,15 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(vm.assigned_vm_address.active_billing_record).to be_nil
       expect(nx).to receive(:log_vm_stats)
       nx.before_destroy
+    end
+
+    it "resolves the VPP page" do
+      page = Prog::PageNexus.assemble("failed", ["VmVppUnavailable", vm.ubid], vm.ubid, resource_id: vm.id).subject
+      expect(sshable).to receive(:_cmd).with(a_string_including("sudo host/bin/vm-stats #{nx.vm_name}"), timeout: 10, log: false).and_return("{}")
+
+      nx.before_destroy
+
+      expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
     end
   end
 
