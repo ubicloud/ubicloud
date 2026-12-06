@@ -632,6 +632,30 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  describe "billing usage chart" do
+    it "renders the monthly usage tooltip" do
+      allow(Config).to receive(:stripe_secret_key).and_return("secret_key")
+      now = Time.now.utc
+      month_start = Time.utc(now.year, now.month)
+      rate = BillingRate.from_resource_properties("GitHubRunnerMinutes", "standard-2", "global")
+      BillingRecord.create(
+        project_id: project.id,
+        resource_id: GithubRunner.generate_uuid,
+        resource_name: "runner",
+        span: Sequel.pg_range(month_start...(month_start + 86400)),
+        billing_rate_id: rate["id"],
+        amount: 12,
+      )
+
+      visit "#{project.path}/billing/invoice/current"
+
+      expect(page).to have_css("#billing-usage-chart canvas")
+      find_by_id("billing-usage-chart").hover
+      tooltip = find("#billing-usage-chart div", text: /Subtotal/, match: :first)
+      expect(tooltip).to have_text("Subtotal: #{"$%0.02f" % (12 * rate["unit_price"])}")
+    end
+  end
+
   describe "inference playground" do
     let(:fake_url) { "#{BASE_URL}#{FakeInference::PATH}" }
 
