@@ -32,6 +32,7 @@ end %>
       <%== f.input(:checkboxset, key: :default_boot_images, label: "Default Boot Images", options: Prog::DownloadBootImage::BOOT_IMAGE_SHA256.keys, wrapper_attr: {class: "rollout-checkboxset"}) %>
       <%== f.input(:text, key: :vhost_block_backend_version, label: "Vhost Block Backend Version", required: true, value: Config.vhost_block_backend_version) %>
       <%== f.input(:select, key: :custom_kernel_version, label: "Custom Kernel", add_blank: true, options: SETUP_VM_HOST_CUSTOM_KERNELS) %>
+      <%== f.input(:checkbox, key: :install_vpp, label: "Install VPP") %>
       <%== f.input(:checkbox, key: :install_os, label: "Install OS") %>
 
       <p class="rollout-desc">

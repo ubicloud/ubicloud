@@ -3385,6 +3385,7 @@ RSpec.describe CloverAdmin do
       check "ubuntu-jammy"
       check "github-ubuntu-2404"
       select "6.8.0-151.151+ubi1", from: "Custom Kernel"
+      check "Install VPP"
       check "Install OS"
       click_button "Setup VM Hosts"
 
@@ -3401,6 +3402,7 @@ RSpec.describe CloverAdmin do
       expect(frame["vhost_block_backend_version"]).to eq Config.vhost_block_backend_version
       expect(frame["default_boot_images"]).to contain_exactly("ubuntu-jammy", "github-ubuntu-2404")
       expect(frame["install_os"]).to be true
+      expect(frame["install_vpp"]).to be true
       expect(frame["custom_kernel_version"]).to eq "6.8.0-151.151+ubi1"
 
       expect(page.all(".unprepared-vm-hosts-table td").map(&:text)).to eq [
