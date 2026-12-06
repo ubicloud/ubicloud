@@ -518,6 +518,7 @@ RSpec.describe VmHost do
       allow(ssh_session).to receive(:_exec!).with(dns_probe_cmd("8.8.8.8")).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       allow(ssh_session).to receive(:_exec!).with(dns_probe_cmd("2606:4700:4700::1111")).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
       allow(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("0\n", 0))
+      allow(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("LoadState=not-found\nActiveState=inactive\n", 0))
     end
 
     it "checks pulse" do
@@ -757,6 +758,10 @@ RSpec.describe VmHost do
       expect(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("#{value}\n", 0)).exactly(times).times
     end
 
+    def stub_vpp_unit(output, times: 1)
+      expect(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new(output, 0)).exactly(times).times
+    end
+
     def assemble_kernel_taint_page
       Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
       Page.from_tag_parts("VmHostKernelTainted", vm_host.id)
@@ -813,6 +818,117 @@ RSpec.describe VmHost do
     it "reraises connection errors from the kernel taint read" do
       stub_smartctl_sda_fails
       expect(ssh_session).to receive(:_exec!).with("cat /proc/sys/kernel/tainted").and_raise(IOError.new("closed stream"))
+      expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
+    end
+
+    it "reads vpp absent and resolves an active page" do
+      page = Prog::PageNexus.assemble("#{vm_host.ubid} VPP is down", ["VmHostVppDown", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning").subject
+      stub_health_checks_pass
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse[:vpp]).to eq("absent")
+      expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+    end
+
+    it "reads vpp up" do
+      stub_health_checks_pass
+      stub_vpp_unit("LoadState=loaded\nActiveState=active\n")
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse[:vpp]).to eq("up")
+      expect(pulse[:vpp_rpt]).to eq(1)
+    end
+
+    it "reads vpp down while the unit is activating" do
+      stub_health_checks_pass
+      stub_vpp_unit("LoadState=loaded\nActiveState=activating\n")
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      expect(pulse[:vpp]).to eq("down")
+    end
+
+    it "does not page when vpp is down for less than five probes" do
+      stub_health_checks_pass
+      stub_vpp_unit("LoadState=loaded\nActiveState=inactive\n")
+      previous = {vpp: "down", vpp_rpt: 3, vpp_chg: Time.now - 600}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:vpp]).to eq("down")
+      expect(pulse[:vpp_rpt]).to eq(4)
+      expect(pulse[:vpp_chg]).to eq(previous[:vpp_chg])
+      expect(Page.from_tag_parts("VmHostVppDown", vm_host.id)).to be_nil
+    end
+
+    it "does not page when vpp is down for less than 300 seconds" do
+      stub_health_checks_pass
+      stub_vpp_unit("LoadState=loaded\nActiveState=inactive\n")
+      previous = {vpp: "down", vpp_rpt: 4, vpp_chg: Time.now - 30}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:vpp_rpt]).to eq(5)
+      expect(Page.from_tag_parts("VmHostVppDown", vm_host.id)).to be_nil
+    end
+
+    it "pages once when vpp stays down past both thresholds" do
+      stub_smartctl_sda_fails(times: 2)
+      stub_vpp_unit("LoadState=loaded\nActiveState=inactive\n", times: 2)
+      previous = {vpp: "down", vpp_rpt: 4, vpp_chg: Time.now - 300}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:vpp_rpt]).to eq(5)
+      page = Page.from_tag_parts("VmHostVppDown", vm_host.id)
+      expect(page.severity).to eq("warning")
+      expect(page.summary).to eq("#{vm_host.ubid} VPP is down")
+      expect(page.resource_id).to eq(vm_host.id)
+      vm_host.check_pulse(session:, previous_pulse: pulse)
+      expect(Page.count).to eq(1)
+    end
+
+    it "resolves the vpp page when vpp comes back up" do
+      page = Prog::PageNexus.assemble("#{vm_host.ubid} VPP is down", ["VmHostVppDown", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning").subject
+      stub_health_checks_pass
+      stub_vpp_unit("LoadState=loaded\nActiveState=active\n")
+      pulse = vm_host.check_pulse(session:, previous_pulse: {vpp: "down", vpp_rpt: 5, vpp_chg: Time.now - 400})
+      expect(pulse[:vpp]).to eq("up")
+      expect(pulse[:vpp_rpt]).to eq(1)
+      expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+    end
+
+    it "keeps the previous vpp reading when the probe fails" do
+      stub_health_checks_pass
+      expect(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE).and_raise(Sshable::SshError.new("cmd", "", "", nil, nil))
+      expect(Clog).to receive(:emit).with("VPP probe exception on VmHost #{vm_host.ubid}", anything).and_call_original
+      previous = {vpp: "down", vpp_rpt: 3, vpp_chg: Time.at(0)}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:vpp]).to eq("down")
+      expect(pulse[:vpp_rpt]).to eq(3)
+      expect(pulse[:vpp_chg]).to eq(Time.at(0))
+      expect(Page.count).to eq(0)
+    end
+
+    it "keeps the previous vpp reading when the probe gets no unit state" do
+      stub_health_checks_pass
+      expect(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE)
+        .and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("Failed to connect to bus: No such file or directory\n", 1))
+      expect(Clog).to receive(:emit).with("VPP probe gave no unit state on VmHost #{vm_host.ubid}", anything).and_call_original
+      previous = {vpp: "up", vpp_rpt: 3, vpp_chg: Time.at(0)}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:vpp]).to eq("up")
+      expect(pulse[:vpp_rpt]).to eq(3)
+      expect(pulse[:vpp_chg]).to eq(Time.at(0))
+      expect(Page.from_tag_parts("VmHostVppDown", vm_host.id)).to be_nil
+    end
+
+    it "keeps the previous vpp reading when the probe times out" do
+      stub_health_checks_pass
+      expect(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE)
+        .and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 124))
+      expect(Clog).to receive(:emit).with("VPP probe gave no unit state on VmHost #{vm_host.ubid}", anything).and_call_original
+      previous = {vpp: "up", vpp_rpt: 3, vpp_chg: Time.at(0)}
+      pulse = vm_host.check_pulse(session:, previous_pulse: previous)
+      expect(pulse[:vpp]).to eq("up")
+      expect(pulse[:vpp_rpt]).to eq(3)
+      expect(pulse[:vpp_chg]).to eq(Time.at(0))
+      expect(Page.from_tag_parts("VmHostVppDown", vm_host.id)).to be_nil
+    end
+
+    it "reraises connection errors from the vpp probe" do
+      stub_health_checks_pass
+      expect(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE).and_raise(IOError.new("closed stream"))
       expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
     end
   end

@@ -626,7 +626,7 @@ TIMER
     end
 
     # Resolve host-keyed pages so they don't orphan after the host is gone.
-    %w[VmHostDnsEgressIpv4 VmHostDnsEgressIpv6 VmHostKernelTainted].each do |tag|
+    %w[VmHostDnsEgressIpv4 VmHostDnsEgressIpv6 VmHostKernelTainted VmHostVppDown].each do |tag|
       Page.from_tag_parts(tag, vm_host.id)&.incr_resolve
     end
     Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve

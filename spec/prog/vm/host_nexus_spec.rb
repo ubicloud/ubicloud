@@ -1073,16 +1073,17 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.destroy }.to nap(15)
     end
 
-    it "deletes and exits, resolving dns egress, kernel taint, and vpp setup pages" do
+    it "deletes and exits, resolving dns egress, kernel taint, vpp and vpp setup pages" do
       vm_host.update(allocation_state: "draining")
       Prog::PageNexus.assemble("#{vm_host.ubid} IPv6 DNS egress failing", ["VmHostDnsEgressIpv6", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
       Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
+      Prog::PageNexus.assemble("#{vm_host.ubid} VPP is down", ["VmHostVppDown", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
       Prog::PageNexus.assemble("#{vm_host.ubid} could not install VPP", ["VppSetupFailed", vm_host.ubid], vm_host.ubid, resource_id: vm_host.id, extra_data: {"stderr" => "x"})
-      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id), Page.from_tag_parts("VppSetupFailed", vm_host.ubid)]
+      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id), Page.from_tag_parts("VmHostVppDown", vm_host.id), Page.from_tag_parts("VppSetupFailed", vm_host.ubid)]
       expect(vm_host).to receive(:destroy)
       expect(sshable).to receive(:destroy)
       expect { nx.destroy }.to exit({"msg" => "vm host deleted"})
-      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true, true])
+      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true, true, true])
     end
   end
 
