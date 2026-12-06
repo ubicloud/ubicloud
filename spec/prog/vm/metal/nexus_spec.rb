@@ -723,6 +723,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -754,6 +755,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: ["ubuntu-24.04", "ubuntu-26.04", "debian-13"],
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -799,6 +801,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -821,6 +824,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -842,6 +846,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -866,6 +871,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -893,6 +899,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -918,6 +925,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -942,6 +950,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -969,6 +978,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -993,6 +1003,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard", "premium"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1017,6 +1028,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["premium", "standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1042,6 +1054,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["premium"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1066,6 +1079,34 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
+      )
+      expect { nx.start }.to hop("create_unix_user")
+    end
+
+    it "can keep an ip4 address that is assigned before the allocation" do
+      st.stack = [{
+        "force_host_id" => vm_host.id,
+        "keep_ip4" => true,
+        "storage_volumes" => storage_volumes,
+      }]
+
+      expect(Scheduling::Allocator).to receive(:allocate).with(
+        vm, storage_volumes,
+        allocation_state_filter: [],
+        distinct_storage_devices: false,
+        host_filter: [vm_host.id],
+        host_exclusion_filter: [],
+        data_center_exclusion_filter: [],
+        location_filter: [],
+        location_preference: [],
+        server_model_preference: [],
+        gpu_count: 0,
+        gpu_device: nil,
+        os_filter: nil,
+        family_filter: [],
+        vnuma: false,
+        keep_ip4: true,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1091,6 +1132,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: [],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1116,6 +1158,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1142,6 +1185,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1167,6 +1211,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         os_filter: nil,
         family_filter: ["standard"],
         vnuma: false,
+        keep_ip4: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
