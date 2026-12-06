@@ -21,37 +21,77 @@ class Prog::SetupVpp < Prog::Base
 
   label def start
     register_deadline(nil, 10 * 60, message: "finish setting up vpp")
-    action = enable ? "install" : "uninstall"
-
-    begin
-      if enable
-        install
-      else
-        sshable.cmd("sudo host/bin/setup-vpp uninstall")
-      end
-    rescue Sshable::SshError => ex
-      stderr = ex.stderr.to_s
-      stderr = ex.message if stderr.empty?
-      give_up(action, stderr)
-    end
-
-    vm_host.update(vpp_version: enable ? VERSION : nil)
-    Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
-    pop(enable ? "vpp installed" : "vpp uninstalled")
+    hop_reserve_cpus if enable
+    hop_uninstall
   end
 
-  def install
+  # The reservation is DB only, so the host lock is not held across the SSH call.
+  label def reserve_cpus
     os_version = vm_host.os_version
     arch = vm_host.arch
     sha256 = SHA256[[os_version, arch]]
     give_up("install", "no VPP #{VERSION} package for #{os_version} #{arch}") unless sha256
+    unless vm_host.accepts_slices
+      give_up("install", "host does not accept slices, so its VMs cannot be kept off the VPP cpus")
+    end
 
-    main_core = vm_host.cpus_dataset.where(io: true).min(:cpu_number)
+    vm_host.lock!(:no_key_update)
+    if vm_host.cpus_dataset.where(vpp: true).empty?
+      unless vm_host.used_cores < vm_host.total_cores && reserve_core > 0
+        give_up("install", "no free core for the VPP workers")
+      end
+      vm_host.update(used_cores: vm_host.used_cores + 1)
+    end
+    hop_install
+  end
+
+  label def install
+    os_version = vm_host.os_version
+    arch = vm_host.arch
+    sha256 = SHA256[[os_version, arch]]
+    main_cpu = vm_host.cpus_dataset.where(io: true).min(:cpu_number)
+    worker_cpus = vm_host.cpus_dataset.where(vpp: true).select_order_map(:cpu_number)
     url = Prog::DownloadBootImage.r2_signed_url(self.class.package_key(os_version, arch))
-    sshable.cmd(
-      "sudo host/bin/setup-vpp install",
-      stdin: JSON.generate({version: VERSION, url:, sha256:, main_core:}),
-    )
+
+    begin
+      sshable.cmd(
+        "sudo host/bin/setup-vpp install",
+        stdin: JSON.generate({version: VERSION, url:, sha256:, main_cpu:, worker_cpus:}),
+      )
+    rescue Sshable::SshError => ex
+      stderr = ex.stderr.to_s
+      stderr = ex.message if stderr.empty?
+      give_up("install", stderr)
+    end
+
+    vm_host.update(vpp_version: VERSION)
+    Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
+    pop "vpp installed"
+  end
+
+  label def uninstall
+    begin
+      sshable.cmd("sudo host/bin/setup-vpp uninstall")
+    rescue Sshable::SshError => ex
+      stderr = ex.stderr.to_s
+      stderr = ex.message if stderr.empty?
+      give_up("uninstall", stderr)
+    end
+
+    released = vm_host.cpus_dataset.where(vpp: true).update(vpp: false)
+    attrs = {vpp_version: nil}
+    attrs[:used_cores] = Sequel[:used_cores] - 1 if released > 0
+    vm_host.this.update(attrs)
+    Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
+    pop "vpp uninstalled"
+  end
+
+  def reserve_core
+    cpus = vm_host.cpus_dataset
+    core = cpus.exclude(core_number: nil).group(:core_number)
+      .having { bool_and(~io & (vm_host_slice_id =~ nil)) }
+      .reverse(:core_number).limit(1).select(:core_number)
+    cpus.where(core_number: core).update(vpp: true)
   end
 
   def give_up(action, detail)

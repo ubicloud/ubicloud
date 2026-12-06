@@ -43,7 +43,7 @@ class VppSetup
     end
   end
 
-  def startup_conf(main_core)
+  def startup_conf(main_cpu, worker_cpus)
     <<~CONF
       unix {
         nodaemon
@@ -51,7 +51,8 @@ class VppSetup
         poll-sleep-usec 1000
       }
       cpu {
-        main-core #{main_core}
+        main-core #{main_cpu}
+        corelist-workers #{worker_cpus.join(",")}
       }
       memory {
         main-heap-size 128M
@@ -67,7 +68,7 @@ class VppSetup
     CONF
   end
 
-  def unit(version, main_core)
+  def unit(version, main_cpu, worker_cpus)
     <<~UNIT
       [Unit]
       Description=VPP dataplane
@@ -78,7 +79,7 @@ class VppSetup
       RuntimeDirectory=vpp
       Environment=LD_LIBRARY_PATH=#{lib_dir(version)}
       ExecStart=#{bin(version)} -c #{CONF_PATH}
-      CPUAffinity=#{main_core}
+      CPUAffinity=#{[main_cpu, *worker_cpus].join(",")}
       Restart=on-failure
       RestartSec=5
 
@@ -110,9 +111,9 @@ class VppSetup
     nil
   end
 
-  def write_config(version, main_core)
-    conf = startup_conf(main_core)
-    unit_text = unit(version, main_core)
+  def write_config(version, main_cpu, worker_cpus)
+    conf = startup_conf(main_cpu, worker_cpus)
+    unit_text = unit(version, main_cpu, worker_cpus)
     current_conf = installed(CONF_PATH)
     current_unit = installed(UNIT_PATH)
     return false if current_conf == conf && current_unit == unit_text
@@ -146,8 +147,11 @@ class VppSetup
     fail "VPP did not answer on #{CLI_SOCK}\n" + r("journalctl", "-u", SERVICE, "-n", "20", "--no-pager")
   end
 
-  def check_footprint
-    pid = r("systemctl", "show", "-p", "MainPID", "--value", SERVICE).strip
+  def main_pid
+    r("systemctl", "show", "-p", "MainPID", "--value", SERVICE).strip
+  end
+
+  def check_footprint(pid)
     status = File.read("/proc/#{pid}/status")
     unless status[/^HugetlbPages:\s+(\d+) kB$/, 1] == "0"
       fail ResourceViolation, "VPP holds hugepages, which belong to the VMs"
@@ -159,9 +163,25 @@ class VppSetup
     end
   end
 
-  def verify(version)
+  def check_workers(pid, worker_cpus)
+    actual = Dir.glob("/proc/#{pid}/task/*/comm").filter_map do |comm_path|
+      next unless File.read(comm_path).start_with?("vpp_wk_")
+
+      status_path = File.join(File.dirname(comm_path), "status")
+      File.read(status_path)[/^Cpus_allowed_list:\s+(\S+)$/, 1]
+    end.sort
+
+    wanted = worker_cpus.map(&:to_s).sort
+    return if actual == wanted
+
+    fail ResourceViolation, "VPP workers are allowed on cpus #{actual.join(",")}, expected #{wanted.join(",")}"
+  end
+
+  def verify(version, worker_cpus)
     wait_cli(version)
-    check_footprint
+    pid = main_pid
+    check_footprint(pid)
+    check_workers(pid, worker_cpus)
   end
 
   def remove_service
@@ -180,20 +200,24 @@ class VppSetup
     end
   end
 
-  def install(version, url, sha256, main_core)
+  def install(version, url, sha256, main_cpu, worker_cpus)
     fail "invalid VPP version #{version.inspect}" unless version.is_a?(String) && VERSION_RE.match?(version)
-    fail "invalid main core #{main_core.inspect}" unless main_core.is_a?(Integer) && main_core >= 0
+    fail "invalid main cpu #{main_cpu.inspect}" unless main_cpu.is_a?(Integer) && main_cpu >= 0
+    valid_workers = worker_cpus.is_a?(Array) && !worker_cpus.empty? &&
+      worker_cpus.all? { |cpu| cpu.is_a?(Integer) && cpu >= 0 } &&
+      !worker_cpus.include?(main_cpu)
+    fail "invalid worker cpus #{worker_cpus.inspect}" unless valid_workers
 
     with_lock do
       fresh = !File.exist?(UNIT_PATH)
       download(version, url, sha256)
       started = false
       begin
-        changed = write_config(version, main_core)
+        changed = write_config(version, main_cpu, worker_cpus)
         r "systemctl", "enable", SERVICE
         r "systemctl", changed ? "restart" : "start", SERVICE
         started = true
-        verify(version)
+        verify(version, worker_cpus)
       rescue => ex
         if fresh || ex.is_a?(ResourceViolation)
           remove_service
