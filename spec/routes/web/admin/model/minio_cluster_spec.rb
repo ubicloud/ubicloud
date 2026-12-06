@@ -57,6 +57,7 @@ RSpec.describe CloverAdmin, "MinioCluster" do
     it "lists the servers of the cluster and schedules the recreation of the selected one" do
       stub_info("online")
       expect(page.all("select[name=minio_server] option").map(&:text)).to eq ["", *options]
+      expect(page.all("select[name=boot_image] option").map(&:text)).to eq ["keep the current image", "debian-13", "ubuntu-jammy"]
 
       select options[1], from: "minio_server"
       select options[1], from: "minio_server_confirmation"
@@ -84,6 +85,34 @@ RSpec.describe CloverAdmin, "MinioCluster" do
       click_button "Recreate Server VM"
       expect(page).to have_flash_error(/has no activated ubuntu-jammy boot image/)
       expect(page.title).to eq "Ubicloud Admin - MinioCluster #{@instance.ubid}"
+      expect(Strand.where(prog: "Minio::RecreateVm").count).to eq 0
+      expect(servers[1].reload.vm_id).to eq old_vm_id
+      expect(Vm.first(name: "minio-vm-1-old")).to be_nil
+      expect(Vm.where(name: "minio-vm-1").count).to eq 1
+      expect(Semaphore.where(strand_id: servers[1].id, name: "initial_provisioning").count).to eq 0
+    end
+
+    it "recreates the vm with the selected boot image" do
+      BootImage.create(name: "debian-13", version: "20260601-2496", vm_host_id: vm_host.id, activated_at: Time.now, size_gib: 3)
+      stub_info("online")
+
+      select options[1], from: "minio_server"
+      select options[1], from: "minio_server_confirmation"
+      select "debian-13", from: "boot_image"
+      click_button "Recreate Server VM"
+      expect(page).to have_flash_notice("VM recreation scheduled for MinioServer")
+      expect(servers[1].reload.vm.boot_image).to eq "debian-13"
+    end
+
+    it "shows the error and changes nothing if the selected boot image is not activated" do
+      stub_info("online")
+      old_vm_id = servers[1].vm_id
+
+      select options[1], from: "minio_server"
+      select options[1], from: "minio_server_confirmation"
+      select "debian-13", from: "boot_image"
+      click_button "Recreate Server VM"
+      expect(page).to have_flash_error(/has no activated debian-13 boot image/)
       expect(Strand.where(prog: "Minio::RecreateVm").count).to eq 0
       expect(servers[1].reload.vm_id).to eq old_vm_id
       expect(Vm.first(name: "minio-vm-1-old")).to be_nil

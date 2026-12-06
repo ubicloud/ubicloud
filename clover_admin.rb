@@ -730,9 +730,10 @@ class CloverAdmin < Roda
         options = ->(obj) { obj.servers(eager: :cluster).map { ["#{it.hostname} (#{it.ubid})", it.ubid] } }
         param(:minio_server, typecast: :ubid_uuid!, type: "select", add_blank: true, required: true, options:)
         param(:minio_server_confirmation, typecast: :ubid_uuid!, type: "select", add_blank: true, required: true, options:)
-        run do |obj, minio_server_id, minio_server_confirmation_id, request:|
+        param(:boot_image, typecast: :nonempty_str, type: "select", add_blank: "keep the current image", required: nil, options: Prog::Minio::RecreateVm::BOOT_IMAGES)
+        run do |obj, minio_server_id, minio_server_confirmation_id, boot_image, request:|
           fail CloverError.new(400, "InvalidRequest", "Minio server confirmation does not match") unless minio_server_id == minio_server_confirmation_id
-          Prog::Minio::RecreateVm.assemble(obj.servers_dataset.with_pk!(minio_server_id).id)
+          Prog::Minio::RecreateVm.assemble(obj.servers_dataset.with_pk!(minio_server_id).id, boot_image:)
         rescue RuntimeError, Excon::Error => e
           request.scope.flash["error"] = e.message
           request.redirect("/model/MinioCluster/#{obj.ubid}")

@@ -7,10 +7,14 @@ class Prog::Minio::RecreateVm < Prog::Base
   # objects, so a tracker that stopped updating means no pass is running.
   HEAL_IDLE_SECONDS = 10 * 60
 
-  def self.assemble(minio_server_id)
+  BOOT_IMAGES = %w[debian-13 ubuntu-jammy].freeze
+
+  def self.assemble(minio_server_id, boot_image: nil)
     unless (minio_server = MinioServer[minio_server_id])
       fail "No existing minio server"
     end
+
+    fail "Unsupported boot image" unless boot_image.nil? || BOOT_IMAGES.include?(boot_image)
 
     pool = minio_server.pool
     servers = JSON.parse(minio_server.client.admin_info.body)["servers"].to_h { [it["endpoint"], it] }
@@ -38,7 +42,7 @@ class Prog::Minio::RecreateVm < Prog::Base
         size: old_vm.display_size,
         arch: old_vm.arch,
         storage_volumes: volumes.map { {size_gib: it.size_gib, track_written: it.track_written} },
-        boot_image: old_vm.boot_image,
+        boot_image: boot_image || old_vm.boot_image,
         enable_ip4: true,
         private_subnet_id: minio_server.cluster.private_subnet_id,
         distinct_storage_devices: volumes.map(&:storage_device_id).uniq.length == volumes.length,
