@@ -15,6 +15,14 @@ class Location < Sequel::Model
 
     private
 
+    def aws_enable_vpp_subnets
+      raise "VPP subnets are only supported in metal locations"
+    end
+
+    def aws_disable_vpp_subnets
+      raise "VPP subnets are only supported in metal locations"
+    end
+
     def aws_azs
       v = location_azs_dataset.all
       return v unless v.empty?

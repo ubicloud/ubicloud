@@ -355,4 +355,91 @@ RSpec.describe Location do
       expect(described_class[name: "hetzner-fsn1"].scheduled_maintenance_events).to eq({})
     end
   end
+
+  describe "VPP subnets switch" do
+    let(:location) { described_class[Location::HETZNER_FSN1_ID] }
+
+    def vpp_subnet(location_id)
+      PrivateSubnet.create(name: "vpp-ps", location_id:, net6: "fd10::/64", net4: "10.0.0.0/26", state: "waiting", project_id: Project.create(name: "vpp-project").id, vpp: true)
+    end
+
+    it "refuses to enable while no VPP version can serve subnets" do
+      expect { location.enable_vpp_subnets }.to raise_error(CloverError, "Cannot enable VPP subnets in hetzner-fsn1: no VPP version can serve subnets yet")
+      expect(location.reload.vpp_subnets).to be false
+    end
+
+    if Config.unfrozen_test?
+      it "enables a location with no hosts" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+
+        location.enable_vpp_subnets
+
+        expect(location.reload.vpp_subnets).to be true
+      end
+
+      it "enables a location whose hosts all serve subnets" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        create_vm_host(location_id: location.id, vpp_version: "26.10-ubi1")
+
+        location.enable_vpp_subnets
+
+        expect(location.reload.vpp_subnets).to be true
+      end
+
+      it "refuses to enable when a host has no serving version" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        host = create_vm_host(location_id: location.id)
+
+        expect { location.enable_vpp_subnets }.to raise_error(CloverError, "Cannot enable VPP subnets in hetzner-fsn1: #{host.ubid} has no VPP that can serve subnets (version: none)")
+        expect(location.reload.vpp_subnets).to be false
+      end
+
+      it "does not let a host in another location block" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        create_vm_host(location_id: Location::HETZNER_HEL1_ID)
+
+        location.enable_vpp_subnets
+
+        expect(location.reload.vpp_subnets).to be true
+      end
+
+      it "refuses to enable the github-runners location" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        runners = described_class[Location::GITHUB_RUNNERS_ID]
+
+        expect { runners.enable_vpp_subnets }.to raise_error(CloverError, "Cannot enable VPP subnets in github-runners: runner VMs do not use private networking")
+        expect(runners.reload.vpp_subnets).to be false
+      end
+    end
+
+    it "refuses to disable while the location has VPP subnets" do
+      location.update(vpp_subnets: true)
+      vpp_subnet(location.id)
+
+      expect { location.disable_vpp_subnets }.to raise_error(CloverError, "Cannot disable VPP subnets in hetzner-fsn1: it still has VPP subnets")
+      expect(location.reload.vpp_subnets).to be true
+    end
+
+    it "disables when the VPP subnets are only in another location" do
+      location.update(vpp_subnets: true)
+      vpp_subnet(Location::HETZNER_HEL1_ID)
+
+      location.disable_vpp_subnets
+
+      expect(location.reload.vpp_subnets).to be false
+    end
+
+    it "disables when there are no VPP subnets" do
+      location.update(vpp_subnets: true)
+
+      location.disable_vpp_subnets
+
+      expect(location.reload.vpp_subnets).to be false
+    end
+
+    it "raises for AWS locations" do
+      expect { p2_loc.enable_vpp_subnets }.to raise_error(RuntimeError, "VPP subnets are only supported in metal locations")
+      expect { p2_loc.disable_vpp_subnets }.to raise_error(RuntimeError, "VPP subnets are only supported in metal locations")
+    end
+  end
 end

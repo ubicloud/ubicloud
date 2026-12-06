@@ -221,4 +221,11 @@ RSpec.describe Location do
       end
     end
   end
+
+  describe "VPP subnets switch" do
+    it "raises for GCP locations" do
+      expect { location.enable_vpp_subnets }.to raise_error(RuntimeError, "VPP subnets are only supported in metal locations")
+      expect { location.disable_vpp_subnets }.to raise_error(RuntimeError, "VPP subnets are only supported in metal locations")
+    end
+  end
 end

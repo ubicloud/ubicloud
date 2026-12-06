@@ -14,6 +14,7 @@ class Prog::SetupVpp < Prog::Base
   SHA256 = {
     ["ubuntu-24.04", "x64"] => "3fb2e6a3817824f9825766de0eaa38c48af71331832ad993f18425e23b2d5f7a",
   }.freeze
+  TRAFFIC_VERSIONS = [].freeze
 
   def self.package_key(os_version, arch)
     "vpp-#{os_version}-#{arch}-#{VERSION}.tar.gz"

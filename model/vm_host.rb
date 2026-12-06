@@ -35,6 +35,20 @@ class VmHost < Sequel::Model
   # Vm::HostNexus labels in which the host may be down
   DOWN_STRAND_LABELS = %w[unavailable prep_reboot reboot prep_hardware_reset hardware_reset].freeze
 
+  dataset_module do
+    def vpp_subnet_blockers
+      versions = select_hash(:id, :vpp_version)
+      down = Page.active.where(tag: versions.keys.map { Page.generate_tag("VmHostVppDown", it) }).select_map(:resource_id)
+      versions.filter_map do |id, version|
+        if !Prog::SetupVpp::TRAFFIC_VERSIONS.include?(version)
+          "#{UBID.to_ubid(id)} has no VPP that can serve subnets (version: #{version || "none"})"
+        elsif down.include?(id)
+          "#{UBID.to_ubid(id)} has an open VmHostVppDown page"
+        end
+      end
+    end
+  end
+
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
   end
@@ -546,6 +560,10 @@ class VmHost < Sequel::Model
     end
 
     {vpp: reading, vpp_rpt: rpt, vpp_chg: chg}
+  end
+
+  def vpp_serves_subnets?
+    Prog::SetupVpp::TRAFFIC_VERSIONS.include?(vpp_version)
   end
 
   # DNS egress failures page (severity warning) instead of feeding the

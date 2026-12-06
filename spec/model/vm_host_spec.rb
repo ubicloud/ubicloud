@@ -933,6 +933,55 @@ RSpec.describe VmHost do
     end
   end
 
+  describe "#vpp_serves_subnets?" do
+    it "is false without a recorded version" do
+      expect(vm_host.vpp_serves_subnets?).to be false
+    end
+
+    it "is false for a version that does not serve traffic" do
+      vm_host.update(vpp_version: Prog::SetupVpp::VERSION)
+      expect(vm_host.vpp_serves_subnets?).to be false
+    end
+
+    if Config.unfrozen_test?
+      it "is true for a traffic version" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        vm_host.update(vpp_version: "26.10-ubi1")
+
+        expect(vm_host.vpp_serves_subnets?).to be true
+      end
+    end
+  end
+
+  describe ".vpp_subnet_blockers" do
+    it "reports a host without a recorded version" do
+      expect(described_class.where(id: vm_host.id).vpp_subnet_blockers).to eq(["#{vm_host.ubid} has no VPP that can serve subnets (version: none)"])
+    end
+
+    it "returns nothing for an empty dataset" do
+      expect(described_class.where(id: described_class.generate_uuid).vpp_subnet_blockers).to eq([])
+    end
+
+    if Config.unfrozen_test?
+      it "reports hosts without a serving version or with an open page" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        serving = create_vm_host(vpp_version: "26.10-ubi1")
+        old = create_vm_host(vpp_version: "26.10-release")
+        paged = create_vm_host(vpp_version: "26.10-ubi1")
+        resolved = create_vm_host(vpp_version: "26.10-ubi1")
+        Prog::PageNexus.assemble("down", ["VmHostVppDown", paged.id], paged.ubid, resource_id: paged.id, severity: "warning")
+        Prog::PageNexus.assemble("down", ["VmHostVppDown", resolved.id], resolved.ubid, resource_id: resolved.id, severity: "warning").subject.update(resolved_at: Time.now)
+
+        blockers = described_class.where(id: [serving.id, old.id, paged.id, resolved.id]).vpp_subnet_blockers
+
+        expect(blockers).to contain_exactly(
+          "#{old.ubid} has no VPP that can serve subnets (version: 26.10-release)",
+          "#{paged.ubid} has an open VmHostVppDown page",
+        )
+      end
+    end
+  end
+
   describe "#check_clock_source" do
     it "succeeds if arm64 machine uses arch_sys_counter" do
       vm_host.arch = "arm64"
