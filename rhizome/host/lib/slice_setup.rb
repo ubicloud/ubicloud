@@ -42,7 +42,7 @@ AllowedCPUs=#{allowed_cpus}
 SLICE_CONFIG
       File.rename(temp_filename, systemd_service)
 
-      r "systemctl daemon-reload"
+      daemon_reload_if_stale(systemd_service)
     end
   end
 
