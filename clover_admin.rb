@@ -742,6 +742,7 @@ class CloverAdmin < Roda
             rows = new_content["billing_info"].map do |key, value|
               {"Field" => key, "Current" => old_billing_info[key], "Reissued" => value}
             end
+            rows << {"Field" => "Issuer", "Current" => obj.content.dig("issuer_info", "name"), "Reissued" => new_content.dig("issuer_info", "name")}
             rows << {"Field" => "vat_info", "Current" => obj.content["vat_info"].to_json, "Reissued" => new_content["vat_info"].to_json}
             rows << {"Field" => "Total", "Current" => obj.total_humanized, "Reissued" => obj.total_humanized(cost: new_content["cost"])}
             rows << {"Field" => "Refund", "Current" => nil, "Reissued" => humanized_cents.call(obj, obj.reissue_refund_cents(new_content))}
