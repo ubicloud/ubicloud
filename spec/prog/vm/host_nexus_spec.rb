@@ -537,7 +537,7 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(nx.leaked_vm_homes).to eq(["/vm/vmleak01"])
 
       expect(Clog).to receive(:emit).with("Removing leaked VM home", removing_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home: "/vm/vmleak01"})
-      expect(sshable).to receive(:_cmd).with(/home=\/vm\/vmleak01\n.*! id .*rm -rf/m)
+      expect(sshable).to receive(:_cmd).with(/home=\/vm\/vmleak01\n.*! id .*umount "\$home\/hugepages".*rm -rf/m)
       expect { nx.remove_leaked_vm_home }.to hop("remove_leaked_vm_home")
       expect(nx.leaked_vm_homes).to eq([])
 

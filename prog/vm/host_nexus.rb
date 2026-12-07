@@ -585,6 +585,7 @@ TIMER
           set -ueo pipefail
           home=:home
           if ! id "$(basename "$home")" &>/dev/null; then
+            while mountpoint -q "$home/hugepages"; do sudo umount "$home/hugepages"; done
             sudo rm -rf -- "$home"
           fi
         COMMAND
