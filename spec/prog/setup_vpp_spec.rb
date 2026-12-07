@@ -9,6 +9,7 @@ RSpec.describe Prog::SetupVpp do
   }
 
   let(:vmh) { Prog::Vm::HostNexus.assemble("1.1.1.1").subject }
+  let(:enable) { true }
   let(:page_tag_parts) { ["VppSetupFailed", vmh.ubid] }
   let(:url_presigner) { instance_double(Aws::S3::Presigner) }
   let(:s3_client) { instance_double(Aws::S3::Client) }
@@ -18,8 +19,16 @@ RSpec.describe Prog::SetupVpp do
       "version" => described_class::VERSION,
       "url" => r2_url,
       "sha256" => described_class::SHA256[["ubuntu-24.04", "x64"]],
-      "main_core" => 2,
+      "main_cpu" => 0,
+      "worker_cpus" => [3, 7],
     }.to_json
+  end
+
+  before do
+    vmh.update(os_version: "ubuntu-24.04", arch: "x64", accepts_slices: true, total_cores: 4, total_cpus: 8, used_cores: 1)
+    (0..7).each do |cpu|
+      VmHostCpu.create(vm_host_id: vmh.id, cpu_number: cpu, core_number: cpu % 4, io: cpu % 4 == 0)
+    end
   end
 
   def ssh_error(stderr)
@@ -36,120 +45,228 @@ RSpec.describe Prog::SetupVpp do
       .and_return(r2_url)
   end
 
+  def mark_reserved_cpus
+    VmHostCpu.where(vm_host_id: vmh.id, cpu_number: [3, 7]).update(vpp: true)
+    vmh.update(used_cores: 2)
+  end
+
   describe "#start" do
-    context "when enabling" do
-      let(:enable) { true }
-
-      before do
-        vmh.update(os_version: "ubuntu-24.04", arch: "x64")
-        VmHostCpu.create(vm_host_id: vmh.id, cpu_number: 0, io: false)
-        VmHostCpu.create(vm_host_id: vmh.id, cpu_number: 2, io: true)
-        VmHostCpu.create(vm_host_id: vmh.id, cpu_number: 3, io: true)
-      end
-
-      it "installs VPP under a deadline, then records it" do
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json) do
-          expect(vmh.reload.vpp_version).to be_nil
-        end
-
-        expect { sv.start }.to exit({"msg" => "vpp installed"})
-        expect(sv.deadline_at).not_to be_nil
-        expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
-      end
-
-      it "pages and returns without recording it when the install fails" do
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
-          .and_raise(ssh_error("vpp: cannot start"))
-
-        expect { sv.start }.to exit({"msg" => "vpp install failed"})
-        expect(vmh.reload.vpp_version).to be_nil
-        page = Page.from_tag_parts(*page_tag_parts)
-        expect(page.summary).to eq("#{vmh.ubid} could not install VPP")
-        expect(page.details["stderr"]).to eq("vpp: cannot start")
-      end
-
-      it "pages with the timeout message when the SSH call times out" do
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
-          .and_raise(Sshable::SshTimeout.new("sudo host/bin/setup-vpp install", "", "", nil, nil))
-
-        expect { sv.start }.to exit({"msg" => "vpp install failed"})
-        expect(vmh.reload.vpp_version).to be_nil
-        expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("command timed out: sudo host/bin/setup-vpp install")
-      end
-
-      it "pages without calling the host when it has no VPP package" do
-        vmh.update(os_version: "ubuntu-20.04")
-        expect(sv.sshable).not_to receive(:_cmd)
-
-        expect { sv.start }.to exit({"msg" => "vpp install failed"})
-        expect(vmh.reload.vpp_version).to be_nil
-        page = Page.from_tag_parts(*page_tag_parts)
-        expect(page.summary).to eq("#{vmh.ubid} could not install VPP")
-        expect(page.details["stderr"]).to eq("no VPP #{described_class::VERSION} package for ubuntu-20.04 x64")
-      end
-
-      it "keeps only the end of a long error in the page" do
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
-          .and_raise(ssh_error("x" * 1000 + "y" * 2000))
-
-        expect { sv.start }.to exit({"msg" => "vpp install failed"})
-        expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("y" * 2000)
-      end
-
-      it "drops invalid bytes from a short error in the page" do
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
-          .and_raise(ssh_error("bad \xFF byte".dup.force_encoding(Encoding::UTF_8)))
-
-        expect { sv.start }.to exit({"msg" => "vpp install failed"})
-        expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("bad  byte")
-      end
-
-      it "keeps the last whole characters of a multibyte error" do
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
-          .and_raise(ssh_error("\u20AC" * 1000))
-
-        expect { sv.start }.to exit({"msg" => "vpp install failed"})
-        stderr = Page.from_tag_parts(*page_tag_parts).details["stderr"]
-        expect(stderr).to eq("\u20AC" * 666)
-        expect(stderr.bytesize).to be <= 2000
-      end
-
-      it "resolves an earlier failure page once the install succeeds" do
-        page = Prog::PageNexus.assemble("failed", page_tag_parts, vmh.ubid, resource_id: vmh.id).subject
-        expect_r2_url
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
-
-        expect { sv.start }.to exit({"msg" => "vpp installed"})
-        expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
-      end
+    it "hops to reserve_cpus under a deadline when enabling" do
+      expect { sv.start }.to hop("reserve_cpus")
+      expect(Time.new(sv.deadline_at)).to be_within(5).of(Time.now + 10 * 60)
     end
 
     context "when disabling" do
       let(:enable) { false }
 
-      it "uninstalls VPP, then clears the record" do
-        vmh.update(vpp_version: described_class::VERSION)
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
+      it "hops to uninstall" do
+        expect { sv.start }.to hop("uninstall")
+      end
+    end
+  end
 
-        expect { sv.start }.to exit({"msg" => "vpp uninstalled"})
+  describe "#reserve_cpus" do
+    it "reserves the highest whole free core, then hops to install" do
+      expect { sv.reserve_cpus }.to hop("install")
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).select_order_map(:cpu_number)).to eq([3, 7])
+      expect(vmh.reload.used_cores).to eq(2)
+    end
+
+    it "skips a core with a cpu in a slice" do
+      slice = create_vm_host_slice(vm_host_id: vmh.id)
+      VmHostCpu.where(vm_host_id: vmh.id, cpu_number: 7).update(vm_host_slice_id: slice.id)
+
+      expect { sv.reserve_cpus }.to hop("install")
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).select_order_map(:cpu_number)).to eq([2, 6])
+      expect(vmh.reload.used_cores).to eq(2)
+    end
+
+    it "pages when no whole core is free" do
+      slice = create_vm_host_slice(vm_host_id: vmh.id)
+      VmHostCpu.where(vm_host_id: vmh.id, cpu_number: [1, 2, 3]).update(vm_host_slice_id: slice.id)
+
+      expect { sv.reserve_cpus }.to exit({"msg" => "vpp install failed"})
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
+      expect(vmh.reload.used_cores).to eq(1)
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("no free core for the VPP workers")
+    end
+
+    it "pages when the host has no spare core" do
+      vmh.update(used_cores: 4)
+
+      expect { sv.reserve_cpus }.to exit({"msg" => "vpp install failed"})
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
+      expect(vmh.reload.used_cores).to eq(4)
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("no free core for the VPP workers")
+    end
+
+    it "pages when the host has no core numbers" do
+      VmHostCpu.where(vm_host_id: vmh.id).update(core_number: nil)
+
+      expect { sv.reserve_cpus }.to exit({"msg" => "vpp install failed"})
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
+      expect(vmh.reload.used_cores).to eq(1)
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("no free core for the VPP workers")
+    end
+
+    it "keeps an existing reservation" do
+      mark_reserved_cpus
+
+      expect { sv.reserve_cpus }.to hop("install")
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).select_order_map(:cpu_number)).to eq([3, 7])
+      expect(vmh.reload.used_cores).to eq(2)
+    end
+
+    it "pages without marking cpus when the host has no VPP package" do
+      vmh.update(os_version: "ubuntu-20.04")
+      expect(sv.sshable).not_to receive(:_cmd)
+
+      expect { sv.reserve_cpus }.to exit({"msg" => "vpp install failed"})
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
+      expect(vmh.reload.used_cores).to eq(1)
+      page = Page.from_tag_parts(*page_tag_parts)
+      expect(page.summary).to eq("#{vmh.ubid} could not install VPP")
+      expect(page.details["stderr"]).to eq("no VPP #{described_class::VERSION} package for ubuntu-20.04 x64")
+    end
+
+    it "pages without marking cpus when the host does not accept slices" do
+      vmh.update(accepts_slices: false)
+
+      expect { sv.reserve_cpus }.to exit({"msg" => "vpp install failed"})
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
+      expect(vmh.reload.used_cores).to eq(1)
+      page = Page.from_tag_parts(*page_tag_parts)
+      expect(page.summary).to eq("#{vmh.ubid} could not install VPP")
+      expect(page.details["stderr"]).to eq("host does not accept slices, so its VMs cannot be kept off the VPP cpus")
+    end
+  end
+
+  describe "#install" do
+    before do
+      mark_reserved_cpus
+    end
+
+    it "installs VPP on the io cpu with the reserved workers, then records it" do
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json) do
         expect(vmh.reload.vpp_version).to be_nil
       end
 
-      it "pages and leaves the record when the uninstall fails" do
-        vmh.update(vpp_version: described_class::VERSION)
-        expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
-          .and_raise(ssh_error("unit is stuck"))
+      expect { sv.install }.to exit({"msg" => "vpp installed"})
+      expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
+    end
 
-        expect { sv.start }.to exit({"msg" => "vpp uninstall failed"})
-        expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
-        expect(Page.from_tag_parts(*page_tag_parts).summary).to eq("#{vmh.ubid} could not uninstall VPP")
-      end
+    it "pages and keeps the reservation when the install fails" do
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
+        .and_raise(ssh_error("vpp: cannot start"))
+
+      expect { sv.install }.to exit({"msg" => "vpp install failed"})
+      expect(vmh.reload.vpp_version).to be_nil
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).select_order_map(:cpu_number)).to eq([3, 7])
+      expect(vmh.reload.used_cores).to eq(2)
+      page = Page.from_tag_parts(*page_tag_parts)
+      expect(page.summary).to eq("#{vmh.ubid} could not install VPP")
+      expect(page.details["stderr"]).to eq("vpp: cannot start")
+    end
+
+    it "pages with the timeout message when the SSH call times out" do
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
+        .and_raise(Sshable::SshTimeout.new("sudo host/bin/setup-vpp install", "", "", nil, nil))
+
+      expect { sv.install }.to exit({"msg" => "vpp install failed"})
+      expect(vmh.reload.vpp_version).to be_nil
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("command timed out: sudo host/bin/setup-vpp install")
+    end
+
+    it "keeps only the end of a long error in the page" do
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
+        .and_raise(ssh_error("x" * 1000 + "y" * 2000))
+
+      expect { sv.install }.to exit({"msg" => "vpp install failed"})
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("y" * 2000)
+    end
+
+    it "drops invalid bytes from a short error in the page" do
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
+        .and_raise(ssh_error("bad \xFF byte".dup.force_encoding(Encoding::UTF_8)))
+
+      expect { sv.install }.to exit({"msg" => "vpp install failed"})
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("bad  byte")
+    end
+
+    it "keeps the last whole characters of a multibyte error" do
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
+        .and_raise(ssh_error("\u20AC" * 1000))
+
+      expect { sv.install }.to exit({"msg" => "vpp install failed"})
+      stderr = Page.from_tag_parts(*page_tag_parts).details["stderr"]
+      expect(stderr).to eq("\u20AC" * 666)
+      expect(stderr.bytesize).to be <= 2000
+    end
+
+    it "resolves an earlier failure page once the install succeeds" do
+      page = Prog::PageNexus.assemble("failed", page_tag_parts, vmh.ubid, resource_id: vmh.id).subject
+      expect_r2_url
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp install", stdin: params_json)
+
+      expect { sv.install }.to exit({"msg" => "vpp installed"})
+      expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+    end
+  end
+
+  describe "#uninstall" do
+    it "uninstalls VPP, releases the reserved cpus, and clears the record" do
+      mark_reserved_cpus
+      vmh.update(vpp_version: described_class::VERSION)
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
+
+      expect { sv.uninstall }.to exit({"msg" => "vpp uninstalled"})
+      expect(vmh.reload.vpp_version).to be_nil
+      expect(vmh.used_cores).to eq(1)
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(0)
+    end
+
+    it "clears the record without lowering used_cores when nothing is reserved" do
+      vmh.update(vpp_version: described_class::VERSION)
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
+
+      expect { sv.uninstall }.to exit({"msg" => "vpp uninstalled"})
+      expect(vmh.reload.vpp_version).to be_nil
+      expect(vmh.used_cores).to eq(1)
+    end
+
+    it "pages and keeps the record and the reservation when the uninstall fails" do
+      mark_reserved_cpus
+      vmh.update(vpp_version: described_class::VERSION)
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
+        .and_raise(ssh_error("unit is stuck"))
+
+      expect { sv.uninstall }.to exit({"msg" => "vpp uninstall failed"})
+      expect(vmh.reload.vpp_version).to eq(described_class::VERSION)
+      expect(vmh.used_cores).to eq(2)
+      expect(VmHostCpu.where(vm_host_id: vmh.id, vpp: true).count).to eq(2)
+      expect(Page.from_tag_parts(*page_tag_parts).summary).to eq("#{vmh.ubid} could not uninstall VPP")
+    end
+
+    it "pages with the timeout message when the uninstall SSH call times out" do
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
+        .and_raise(Sshable::SshTimeout.new("sudo host/bin/setup-vpp uninstall", "", "", nil, nil))
+
+      expect { sv.uninstall }.to exit({"msg" => "vpp uninstall failed"})
+      expect(Page.from_tag_parts(*page_tag_parts).details["stderr"]).to eq("command timed out: sudo host/bin/setup-vpp uninstall")
+    end
+
+    it "resolves an earlier failure page once the uninstall succeeds" do
+      page = Prog::PageNexus.assemble("failed", page_tag_parts, vmh.ubid, resource_id: vmh.id).subject
+      expect(sv.sshable).to receive(:_cmd).with("sudo host/bin/setup-vpp uninstall")
+
+      expect { sv.uninstall }.to exit({"msg" => "vpp uninstalled"})
+      expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
     end
   end
 end

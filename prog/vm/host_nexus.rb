@@ -2,7 +2,7 @@
 
 class Prog::Vm::HostNexus < Prog::Base
   subject_is :sshable, :vm_host
-  frame_reader :vhost_block_backend_version, :default_boot_images, :install_os, :custom_kernel_version
+  frame_reader :vhost_block_backend_version, :default_boot_images, :install_os, :custom_kernel_version, :install_vpp
   frame_accessor :accepting_before_patch, :hardware_reset_after_reboot
 
   # Kernels from https://github.com/ubicloud/ubuntu-kernel-build, with the
@@ -11,7 +11,7 @@ class Prog::Vm::HostNexus < Prog::Base
     ["ubuntu-24.04", "x64", "6.8.0-151.151+ubi1"] => "829c338f147934268716946a81e256d2910aff6e017f589c063fed54170ce534",
   }.freeze
 
-  def self.assemble(sshable_hostname, location_id: Location::HETZNER_FSN1_ID, family: "standard", net6: nil, ndp_needed: false, ipv6_disabled: false, provider_name: nil, server_identifier: nil, vhost_block_backend_version: Config.vhost_block_backend_version, default_boot_images: [], install_os: false, id: VmHost.generate_uuid, set_server_name: true, ipv4_subnets: [], custom_kernel_version: nil)
+  def self.assemble(sshable_hostname, location_id: Location::HETZNER_FSN1_ID, family: "standard", net6: nil, ndp_needed: false, ipv6_disabled: false, provider_name: nil, server_identifier: nil, vhost_block_backend_version: Config.vhost_block_backend_version, default_boot_images: [], install_os: false, id: VmHost.generate_uuid, set_server_name: true, ipv4_subnets: [], custom_kernel_version: nil, install_vpp: false)
     DB.transaction do
       unless Location[location_id]
         raise "No existing Location"
@@ -44,6 +44,7 @@ class Prog::Vm::HostNexus < Prog::Base
 
       frame = {"vhost_block_backend_version" => vhost_block_backend_version, "default_boot_images" => default_boot_images, "install_os" => install_os}
       frame["custom_kernel_version"] = custom_kernel_version if custom_kernel_version
+      frame["install_vpp"] = true if install_vpp
       Strand.create_with_id(vmh, prog: "Vm::HostNexus", label: "start", stack: [frame])
     end
   end
@@ -175,7 +176,21 @@ class Prog::Vm::HostNexus < Prog::Base
   end
 
   label def wait_storage_backend
-    reap(:download_boot_images)
+    reap(:install_host_vpp)
+  end
+
+  label def install_host_vpp
+    hop_download_boot_images unless install_vpp
+
+    case retval&.dig("msg")
+    when "vpp installed"
+      hop_download_boot_images
+    # The failure has paged, and the host must not start accepting without VPP.
+    when "vpp install failed"
+      nap_hop(15 * 60, :install_host_vpp)
+    end
+
+    push Prog::SetupVpp, {"enable" => true}
   end
 
   label def download_boot_images
@@ -335,7 +350,7 @@ class Prog::Vm::HostNexus < Prog::Base
 
     if vm_host.allocation_state == "unprepared"
       vm_host.update(allocation_state: "accepting")
-      delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version")
+      delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version", "install_vpp")
     end
 
     hop_configure_metrics
@@ -611,9 +626,10 @@ TIMER
     end
 
     # Resolve host-keyed pages so they don't orphan after the host is gone.
-    %w[VmHostDnsEgressIpv4 VmHostDnsEgressIpv6 VmHostKernelTainted].each do |tag|
+    %w[VmHostDnsEgressIpv4 VmHostDnsEgressIpv6 VmHostKernelTainted VmHostVppDown].each do |tag|
       Page.from_tag_parts(tag, vm_host.id)&.incr_resolve
     end
+    Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
     vm_host.destroy
     sshable.destroy
 

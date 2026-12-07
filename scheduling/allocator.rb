@@ -651,7 +651,7 @@ module Scheduling::Allocator
     end
 
     def select_cpuset(vm_host_id, n, threads_per_core:, numa_node: nil)
-      free_cpus = VmHostCpu.where(vm_host_id:, io: false, vm_host_slice_id: nil)
+      free_cpus = VmHostCpu.where(vm_host_id:, io: false, vm_host_slice_id: nil, vpp: false)
       cpus = free_cpus.order_by(:cpu_number).select_map([:numa_node, :cpu_number, :core_number])
 
       # Prefer cpus of cores with all their cpus free, so the slice shares no

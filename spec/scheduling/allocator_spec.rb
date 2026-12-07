@@ -1929,6 +1929,16 @@ RSpec.describe Scheduling::Allocator do
       expect(al.select_cpuset(vh.id, 4, threads_per_core: 2)).to eq([2, 3, 4, 5])
     end
 
+    it "select_cpuset skips cpus reserved for VPP" do
+      vm = create_vm
+      req = create_req(vm, vol)
+      al = Scheduling::Allocator::VmHostSliceAllocation.new(nil, req, nil)
+
+      vh = VmHost.first
+      VmHostCpu.where(vm_host_id: vh.id, cpu_number: [2, 3]).update(vpp: true)
+      expect(al.select_cpuset(vh.id, 4, threads_per_core: 2)).to eq([4, 5, 6, 7])
+    end
+
     it "select_cpuset chooses the best fitting numa node" do
       vm = create_vm
       req = create_req(vm, vol)

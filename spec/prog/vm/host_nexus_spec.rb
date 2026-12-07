@@ -121,6 +121,14 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(st.stack.first["install_os"]).to eq "Debian-1300-trixie-amd64-base.tar.gz"
     end
 
+    it "stores install_vpp in stack only when asked" do
+      st = described_class.assemble("127.0.0.1")
+      expect(st.stack.first).not_to have_key("install_vpp")
+
+      st = described_class.assemble("1.2.3.4", install_vpp: true)
+      expect(st.stack.first["install_vpp"]).to be true
+    end
+
     it "stores ipv6_disabled on the host" do
       expect(described_class.assemble("127.0.0.1").subject.ipv6_disabled).to be false
       expect(described_class.assemble("1.2.3.4", ipv6_disabled: true).subject.ipv6_disabled).to be true
@@ -685,13 +693,44 @@ RSpec.describe Prog::Vm::HostNexus do
   end
 
   describe "#wait_storage_backend" do
-    it "hops to download_boot_images once the backend is set up" do
-      expect { nx.wait_storage_backend }.to hop("download_boot_images")
+    it "hops to install_host_vpp once the backend is set up" do
+      expect { nx.wait_storage_backend }.to hop("install_host_vpp")
     end
 
     it "donates its time while the backend is being set up" do
       Strand.create(parent_id: st.id, prog: "Storage::SetupVhostBlockBackend", label: "start", lease: Time.now + 10)
       expect { nx.wait_storage_backend }.to nap(120)
+    end
+  end
+
+  describe "#install_host_vpp" do
+    it "hops to download_boot_images unless install_vpp is set" do
+      expect { nx.install_host_vpp }.to hop("download_boot_images")
+    end
+
+    context "when install_vpp is set" do
+      before do
+        refresh_frame(nx, new_values: {"install_vpp" => true})
+      end
+
+      it "pushes SetupVpp to install it" do
+        st.update(label: "install_host_vpp")
+        expect { nx.install_host_vpp }.to hop("start", "SetupVpp") { |hop|
+          frame = hop.strand_update_args[:stack].first
+          expect(frame["enable"]).to be true
+          expect(frame["link"]).to eq(["Vm::HostNexus", "install_host_vpp"])
+        }
+      end
+
+      it "hops to download_boot_images once VPP is installed" do
+        nx.strand.retval = {"msg" => "vpp installed"}
+        expect { nx.install_host_vpp }.to hop("download_boot_images")
+      end
+
+      it "naps and retries when the install failed" do
+        nx.strand.retval = {"msg" => "vpp install failed"}
+        expect { nx.install_host_vpp }.to hop("install_host_vpp", nap: 15 * 60)
+      end
     end
   end
 
@@ -1019,6 +1058,14 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(vm_host.reload.allocation_state).to eq("draining")
     end
 
+    it "deletes and exits when no host pages are open" do
+      vm_host.update(allocation_state: "draining")
+      expect(vm_host).to receive(:destroy)
+      expect(sshable).to receive(:destroy)
+      expect { nx.destroy }.to exit({"msg" => "vm host deleted"})
+      expect(Page.count).to eq(0)
+    end
+
     it "waits draining" do
       vm_host.update(allocation_state: "draining")
       create_vm(vm_host_id: vm_host.id)
@@ -1026,15 +1073,17 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.destroy }.to nap(15)
     end
 
-    it "deletes and exits, resolving dns egress and kernel taint pages" do
+    it "deletes and exits, resolving dns egress, kernel taint, vpp and vpp setup pages" do
       vm_host.update(allocation_state: "draining")
       Prog::PageNexus.assemble("#{vm_host.ubid} IPv6 DNS egress failing", ["VmHostDnsEgressIpv6", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
       Prog::PageNexus.assemble("#{vm_host.ubid} kernel tainted (oops): investigate", ["VmHostKernelTainted", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
-      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id)]
+      Prog::PageNexus.assemble("#{vm_host.ubid} VPP is down", ["VmHostVppDown", vm_host.id], vm_host.ubid, resource_id: vm_host.id, severity: "warning")
+      Prog::PageNexus.assemble("#{vm_host.ubid} could not install VPP", ["VppSetupFailed", vm_host.ubid], vm_host.ubid, resource_id: vm_host.id, extra_data: {"stderr" => "x"})
+      pages = [Page.from_tag_parts("VmHostDnsEgressIpv6", vm_host.id), Page.from_tag_parts("VmHostKernelTainted", vm_host.id), Page.from_tag_parts("VmHostVppDown", vm_host.id), Page.from_tag_parts("VppSetupFailed", vm_host.ubid)]
       expect(vm_host).to receive(:destroy)
       expect(sshable).to receive(:destroy)
       expect { nx.destroy }.to exit({"msg" => "vm host deleted"})
-      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true])
+      expect(pages.map { it.resolve_set?(cached: false) }).to eq([true, true, true, true])
     end
   end
 
@@ -1221,11 +1270,12 @@ RSpec.describe Prog::Vm::HostNexus do
       vm_host.update(allocation_state: "unprepared")
       vm = create_vm(vm_host_id: vm_host.id)
       Strand.create(id: vm.id, prog: "Vm::Nexus", label: "wait")
-      expect(nx.strand.stack.first.keys).to include("install_os", "default_boot_images", "vhost_block_backend_version")
+      refresh_frame(nx, new_values: {"install_vpp" => true})
+      expect(nx.strand.stack.first.keys).to include("install_os", "default_boot_images", "vhost_block_backend_version", "install_vpp")
       expect { nx.start_vms }.to hop("configure_metrics")
       expect(vm_host.reload.allocation_state).to eq("accepting")
       expect(vm.start_after_host_reboot_set?).to be true
-      expect(nx.strand.stack.first.keys).not_to include("install_os", "default_boot_images", "vhost_block_backend_version")
+      expect(nx.strand.stack.first.keys).not_to include("install_os", "default_boot_images", "vhost_block_backend_version", "install_vpp")
     end
 
     it "start_vms starts vms & becomes accepting & hops to configure_metrics if was draining and in graceful reboot" do

@@ -103,6 +103,13 @@ RSpec.describe VmHostSlice do
         vm_host_slice.set_allowed_cpus([2, 3, 4])
       }.to raise_error("Not enough CPUs available.")
     end
+
+    it "raises an error if a cpu is reserved for VPP" do
+      VmHostCpu.where(vm_host_id: vm_host.id, cpu_number: 5).update(vpp: true)
+      expect {
+        vm_host_slice.set_allowed_cpus([4, 5])
+      }.to raise_error("Not enough CPUs available.")
+    end
   end
 
   describe "#inhost_name" do

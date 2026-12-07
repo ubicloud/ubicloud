@@ -462,6 +462,7 @@ class VmHost < Sequel::Model
   # answer cannot read as an egress failure: only a response that never
   # arrives (Resolv::ResolvError, or the timeout kill) exits nonzero.
   DNS_EGRESS_PROBE = "timeout 5 ruby -rresolv -e 'd = Resolv::DNS.new(nameserver: [ARGV[0]]); d.timeouts = 2; d.getresource(\".\", Resolv::DNS::Resource::IN::SOA)' -- :nameserver"
+  VPP_UNIT_PROBE = "timeout 10 systemctl show -p LoadState -p ActiveState ubicloud-vpp.service"
 
   def check_pulse(session:, previous_pulse:)
     reading = begin
@@ -481,6 +482,7 @@ class VmHost < Sequel::Model
     pulse.merge!(dns_egress_pulse(session, previous_pulse, "4"))
     pulse.merge!(dns_egress_pulse(session, previous_pulse, "6")) if net6 && !ipv6_disabled
     pulse.merge!(kernel_taint_pulse(session, previous_pulse))
+    pulse.merge!(vpp_pulse(session, previous_pulse))
 
     pulse
   end
@@ -509,6 +511,41 @@ class VmHost < Sequel::Model
     end
 
     {kernel_taint_flags: flags}
+  end
+
+  def vpp_pulse(session, previous_pulse)
+    reading = begin
+      output = session[:ssh_session].exec!(VPP_UNIT_PROBE)
+      if output.include?("LoadState=not-found")
+        "absent"
+      elsif output.match?(/^ActiveState=active$/)
+        "up"
+      elsif output.match?(/^LoadState=/)
+        "down"
+      else
+        Clog.emit("VPP probe gave no unit state on VmHost #{ubid}", {vpp_probe: {output:}})
+        return previous_pulse.slice(:vpp, :vpp_rpt, :vpp_chg)
+      end
+    rescue IOError, Errno::ECONNRESET
+      raise
+    rescue => e
+      Clog.emit("VPP probe exception on VmHost #{ubid}", Util.exception_to_hash(e))
+      return previous_pulse.slice(:vpp, :vpp_rpt, :vpp_chg)
+    end
+
+    repeat = previous_pulse[:vpp] == reading
+    rpt = repeat ? previous_pulse[:vpp_rpt] + 1 : 1
+    chg = repeat ? previous_pulse[:vpp_chg] : Time.now
+
+    if reading == "down"
+      if rpt >= 5 && Time.now - chg >= 300
+        Prog::PageNexus.assemble("#{ubid} VPP is down", ["VmHostVppDown", id], ubid, resource_id: id, severity: "warning")
+      end
+    else
+      Page.from_tag_parts("VmHostVppDown", id)&.incr_resolve
+    end
+
+    {vpp: reading, vpp_rpt: rpt, vpp_chg: chg}
   end
 
   # DNS egress failures page (severity warning) instead of feeding the

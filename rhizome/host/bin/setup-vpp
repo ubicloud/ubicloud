@@ -9,7 +9,7 @@ setup = VppSetup.new
 case (action = ARGV.shift)
 when "install"
   params = JSON.parse($stdin.read)
-  setup.install(params.fetch("version"), params.fetch("url"), params.fetch("sha256"), params.fetch("main_core"))
+  setup.install(params.fetch("version"), params.fetch("url"), params.fetch("sha256"), params.fetch("main_cpu"), params.fetch("worker_cpus"))
 when "uninstall"
   setup.uninstall
 else

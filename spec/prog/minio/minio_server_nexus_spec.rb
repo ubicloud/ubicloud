@@ -289,6 +289,7 @@ RSpec.describe Prog::Minio::MinioServerNexus do
         VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: 2, io: false)
         VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: 1, io: true)
         VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: 3, io: false)
+        VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: 4, io: false, vpp: true)
         expect(nx.net_pin_allowed_cpus).to eq("2,3")
       end
 
