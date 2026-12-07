@@ -222,13 +222,22 @@ class Sshable < Sequel::Model
     end
   end
 
+  module NodelaySocket
+    def self.open(host, port, options)
+      socket = Socket.tcp(host, port, options[:bind_address], nil, connect_timeout: options[:timeout])
+      socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
+      socket
+    end
+  end
+
   # A huge number of settings are needed to isolate net-ssh from the
   # host system and provide some anti-hanging assurance (keepalive,
   # timeout).
   COMMON_SSH_ARGS = {non_interactive: true, timeout: 10,
                      user_known_hosts_file: [], global_known_hosts_file: [],
                      verify_host_key: :accept_new, keys: [], key_data: [], use_agent: false,
-                     keepalive: true, keepalive_interval: 3, keepalive_maxcount: 5}.freeze
+                     keepalive: true, keepalive_interval: 3, keepalive_maxcount: 5,
+                     proxy: NodelaySocket}.freeze
 
   def maybe_ssh_session_lock_name
     SSH_SESSION_LOCK_NAME if defined?(SSH_SESSION_LOCK_NAME)
@@ -249,7 +258,6 @@ class Sshable < Sequel::Model
     begin
       sess = start_fresh_session
       @connect_duration = Time.now - start
-      sess.transport.socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
       Thread.current[:clover_ssh_cache][[host, unix_user]] = sess
 
       if (lock_name = maybe_ssh_session_lock_name)
