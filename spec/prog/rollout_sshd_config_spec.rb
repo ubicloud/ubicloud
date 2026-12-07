@@ -185,7 +185,7 @@ RSpec.describe Prog::RolloutSshdConfig do
     it "signals the children to destroy and waits for them" do
       child = create_child(sshable1, lease: Time.now + 100)
 
-      expect { nx.destroy }.to nap(120)
+      expect { nx.destroy }.to nap(Strand::REAP_NAP)
 
       expect(Semaphore.where(strand_id: child.id, name: "destroy").count).to eq(1)
     end

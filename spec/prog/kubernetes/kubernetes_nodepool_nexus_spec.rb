@@ -148,10 +148,10 @@ RSpec.describe Prog::Kubernetes::KubernetesNodepoolNexus do
       expect(kc.strand.reload.schedule).to be_within(10).of(t)
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       kn.strand.update(label: "wait_worker_node")
       Strand.create(parent_id: kn.strand.id, prog: "Kubernetes::ProvisionKubernetesNode", label: "start", lease: Time.now + 10)
-      expect { nx.wait_worker_node }.to nap(120)
+      expect { nx.wait_worker_node }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -254,18 +254,18 @@ RSpec.describe Prog::Kubernetes::KubernetesNodepoolNexus do
       expect { nx.wait_upgrade }.to hop("upgrade")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       kn.strand.update(label: "wait_upgrade")
       Strand.create(parent_id: kn.strand.id, prog: "Kubernetes::UpgradeKubernetesNode", label: "start", lease: Time.now + 10)
-      expect { nx.wait_upgrade }.to nap(120)
+      expect { nx.wait_upgrade }.to nap(Strand::REAP_NAP)
     end
   end
 
   describe "#destroy" do
-    it "donates if there are sub-programs running (Provision...)" do
+    it "naps if there are sub-programs running (Provision...)" do
       kn.strand.update(label: "wait_upgrade")
       Strand.create(parent_id: kn.strand.id, prog: "Kubernetes::UpgradeKubernetesNode", label: "start", lease: Time.now + 10)
-      expect { nx.destroy }.to nap(120)
+      expect { nx.destroy }.to nap(Strand::REAP_NAP)
     end
 
     it "destroys the remaining nodes and naps" do

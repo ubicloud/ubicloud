@@ -123,9 +123,9 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsServerNexus do
       expect { nx.wait_bootstrap_rhizome }.to hop("create_victoria_metrics_user")
     end
 
-    it "donates if bootstrap is not complete" do
+    it "naps if bootstrap is not complete" do
       Strand.create(parent_id: nx.strand.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_bootstrap_rhizome }.to nap(120)
+      expect { nx.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
   end
 

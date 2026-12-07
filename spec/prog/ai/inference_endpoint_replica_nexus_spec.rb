@@ -105,9 +105,9 @@ RSpec.describe Prog::Ai::InferenceEndpointReplicaNexus do
       expect { nx.wait_bootstrap_rhizome }.to hop("download_lb_cert")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       Strand.create(parent_id: st.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_bootstrap_rhizome }.to nap(120)
+      expect { nx.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
   end
 
