@@ -491,6 +491,18 @@ RSpec.describe Clover, "github" do
         expect(entry).not_to exist
       end
 
+      it "reports success and keeps the entry for cleanup if discarding a run-specific cache fails" do
+        entry = GithubCacheEntry.create(key: "cache-key", version: "key-version", scope: "refs/pull/unknown-run-111/merge", repository_id: repository.id, created_by: runner.id, upload_id: "upload-id", size: 100)
+        expect(blob_storage_client).to receive(:abort_multipart_upload)
+        expect(blob_storage_client).to receive(:delete_object).exactly(5).times.and_raise(Aws::S3::Errors::InternalError.new(nil, "We encountered an internal error. Please try again."))
+        expect(Clog).to receive(:emit).with("could not discard run-specific cache", anything).and_call_original
+        post "/runtime/github/caches/commit", {etags: ["etag-1", "etag-2"], uploadId: "upload-id", size: 100}
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to eq({})
+        expect(entry.reload.upload_id).to eq("upload-id")
+      end
+
       it "completes multipart upload without size" do
         entry = GithubCacheEntry.create(key: "cache-key", version: "key-version", scope: "dev", repository_id: repository.id, created_by: runner.id, upload_id: "upload-id")
         expect(blob_storage_client).to receive(:complete_multipart_upload).with(
