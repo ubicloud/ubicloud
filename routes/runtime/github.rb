@@ -175,7 +175,13 @@ class Clover
         # Another run could not use this cache, so discard it. Report success, because BuildKit
         # fails the build for a refused save, and loops forever if every reserve says it already exists.
         if entry.scope.start_with?("refs/pull/unknown-run-")
-          entry.destroy
+          begin
+            entry.delete_blob_storage
+          rescue Aws::S3::Errors::ServiceError, Seahorse::Client::NetworkingError => ex
+            Clog.emit("could not discard run-specific cache", {failed_cache_discard: Util.exception_to_hash(ex, into: {ubid: runner.ubid, repository_ubid: repository.ubid})})
+          else
+            entry.destroy
+          end
           next {}
         end
 
