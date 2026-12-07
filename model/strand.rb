@@ -320,7 +320,7 @@ RETURNING *",
           modified!(:schedule)
 
           self.try = 0
-          save_changes(validate: false)
+          save_changes(validate: false, transaction: false)
         when Prog::Base::Hop
           hp = prog_action
           label_duration = Time.now - Time.new(top_frame["last_label_changed_at"])
@@ -334,7 +334,7 @@ RETURNING *",
 
           values[:schedule] = hp.schedule
           modified!(:schedule)
-          save_changes(validate: false)
+          save_changes(validate: false, transaction: false)
         when Prog::Base::Exit
           ext = prog_action
           label_duration = Time.now - Time.new(top_frame["last_label_changed_at"])
@@ -348,7 +348,7 @@ RETURNING *",
             raise validation_failed_error unless valid?
             values[:schedule] = Sequel::CURRENT_TIMESTAMP
             modified!(:schedule)
-            save_changes(validate: false)
+            save_changes(validate: false, transaction: false)
             @exited = true
           else
             save_changes
