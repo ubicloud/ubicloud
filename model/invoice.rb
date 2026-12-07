@@ -121,14 +121,20 @@ class Invoice < Sequel::Model
     new_treatment = vat_treatment(new_vat_info)
     new_content = content.merge("billing_info" => billing_info)
 
+    if old_treatment == "VAT" && new_treatment != "VAT" && status == "paid" && !content["payment_intent"]
+      fail ReissueError, "Invoice was paid without a Stripe payment intent, so its VAT can't be refunded"
+    end
+
     if old_treatment == "VAT" && new_treatment == "reverse charge"
-      if status == "paid" && !content["payment_intent"]
-        fail ReissueError, "Invoice was paid without a Stripe payment intent, so its VAT can't be refunded"
-      end
       new_content["vat_info"] = new_vat_info
       new_content["cost"] = cost_before_vat
+    elsif old_treatment != "no VAT" && new_treatment == "no VAT"
+      new_content["vat_info"] = nil
+      new_content["cost"] = cost_before_vat
+      new_content["issuer_info"] = issuer_info(invoice_from).transform_keys!(&:to_s)
+      new_content["bank_transfer_info"] = bank_transfer_info(invoice_from, usd_to_eur_rate) if content["bank_transfer_info"]
     elsif old_treatment != new_treatment
-      fail ReissueError, "Reissuing would change the VAT from #{old_treatment} to #{new_treatment}"
+      fail ReissueError, "Reissue can't move the invoice from #{old_treatment} to #{new_treatment}"
     elsif new_treatment == "VAT" && reverse_charge_tax_id?(bi)
       fail ReissueError, "Tax ID #{billing_info["tax_id"]} is not validated for reverse charge (valid_vat: #{bi.valid_vat.inspect})"
     end

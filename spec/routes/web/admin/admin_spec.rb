@@ -877,7 +877,7 @@ RSpec.describe CloverAdmin do
     invoice = Invoice.create(
       project: Project.create(name: "stuff", billing_info_id: billing_info.id),
       invoice_number: "2611-reissue-01",
-      content: {cost: 33.118, subtotal: 27.37, credit: 0, discount: 0, resources: [], billing_info: {id: billing_info.id, name: "ACME", email: "billing@example.com", country: "ES"}, vat_info: {rate: 21, reversed: false, amount: 5.748}, payment_intent: "pi_123"},
+      content: {cost: 33.118, subtotal: 27.37, credit: 0, discount: 0, resources: [], billing_info: {id: billing_info.id, name: "ACME", email: "billing@example.com", country: "ES"}, issuer_info: {name: "Ubicloud B.V."}, vat_info: {rate: 21, reversed: false, amount: 5.748}, payment_intent: "pi_123"},
       begin_time: Time.utc(2026, 11),
       end_time: Time.utc(2026, 12),
       created_at: Time.utc(2026, 12),
@@ -907,6 +907,7 @@ RSpec.describe CloverAdmin do
       ["id", billing_info_id, billing_info_id],
       ["ubid", "", billing_info.ubid],
       ["in_eu_vat", "", "true"],
+      ["Issuer", "Ubicloud B.V.", "Ubicloud B.V."],
       ["vat_info", "{\"rate\":21,\"amount\":5.748,\"reversed\":false}", "{\"rate\":0,\"reversed\":true}"],
       ["Total", "$33.12", "$27.37"],
       ["Refund", "", "5.75 USD"],

@@ -402,10 +402,13 @@ RSpec.describe Invoice do
     let(:refunds_service) { instance_double(Stripe::RefundService) }
     let(:eu_key) { "2026/11/eu/Ubicloud-2026-11-2611-4ddfa430e8-0001.pdf" }
     let(:reversed_key) { "2026/11/eu_vat_reversed/Ubicloud-2026-11-2611-4ddfa430e8-0001.pdf" }
+    let(:non_eu_key) { "2026/11/non_eu/Ubicloud-2026-11-2611-4ddfa430e8-0001.pdf" }
+    let(:inc_issuer_info) { {"name" => "Ubicloud Inc.", "address" => "310 Santa Ana Avenue", "country" => "US", "city" => "San Francisco", "state" => "CA", "postal_code" => "94127"} }
     let(:vat_invoice) do
       described_class.create(project_id: project.id, begin_time: Time.utc(2026, 11), end_time: Time.utc(2026, 12), invoice_number: "2611-4ddfa430e8-0001", created_at: Time.utc(2026, 12, 1), status: "paid", content: {
         "cost" => 33.118, "subtotal" => 27.37, "credit" => 0, "discount" => 0, "resources" => [],
         "billing_info" => {"id" => billing_info.id, "name" => "ACME", "email" => "billing@example.com", "country" => "ES", "in_eu_vat" => true},
+        "issuer_info" => {"name" => "Ubicloud B.V."},
         "vat_info" => {"rate" => 21, "reversed" => false, "amount" => 5.748, "eur_rate" => 0.92},
         "payment_intent" => "pi_123",
       })
@@ -415,8 +418,12 @@ RSpec.describe Invoice do
       {"name" => "ACME", "email" => "billing@example.com", "metadata" => {"tax_id" => tax_id, "company_name" => "ACME S.L."}, "address" => {"line1" => "Calle Mayor 1", "city" => "Madrid", "postal_code" => "28013", "country" => country}}
     end
 
-    def reissued_billing_info(tax_id: "ES44914581C")
-      {"name" => "ACME", "email" => "billing@example.com", "address" => "Calle Mayor 1", "country" => "ES", "city" => "Madrid", "state" => nil, "postal_code" => "28013", "tax_id" => tax_id, "company_name" => "ACME S.L.", "note" => nil, "id" => billing_info.id, "ubid" => billing_info.ubid, "in_eu_vat" => true}
+    def reissued_billing_info(tax_id: "ES44914581C", country: "ES", in_eu_vat: true)
+      {"name" => "ACME", "email" => "billing@example.com", "address" => "Calle Mayor 1", "country" => country, "city" => "Madrid", "state" => nil, "postal_code" => "28013", "tax_id" => tax_id, "company_name" => "ACME S.L.", "note" => nil, "id" => billing_info.id, "ubid" => billing_info.ubid, "in_eu_vat" => in_eu_vat}
+    end
+
+    def expect_gb_customer
+      expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return(stripe_customer(tax_id: nil, country: "GB")).at_least(:once)
     end
 
     def expect_refund(amount)
@@ -522,14 +529,59 @@ RSpec.describe Invoice do
       expect(vat_invoice.reload.content).to eq(content)
     end
 
-    it "refuses to drop the VAT outside reverse charge" do
-      expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return(stripe_customer(country: "US")).at_least(:once)
-      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Reissuing would change the VAT from VAT to no VAT")
+    it "removes the VAT, refunds it, and moves the invoice to Ubicloud Inc. once the billing country is outside the EU" do
+      expect_gb_customer
+      content = vat_invoice.content.to_h
+      expect_refund(575).and_return(Stripe::Refund.construct_from(id: "re_123"))
+      expect_pdf_replaced(eu_key, non_eu_key)
+      expect(vat_invoice.reissue).to eq({"id" => "re_123", "amount_cents" => 575, "created_at" => Time.utc(2026, 12, 3)})
+      expect(vat_invoice.reload.content).to eq(content.merge(
+        "billing_info" => reissued_billing_info(tax_id: nil, country: "GB", in_eu_vat: false),
+        "issuer_info" => inc_issuer_info,
+        "vat_info" => nil,
+        "cost" => 27.37,
+        "refund" => {"id" => "re_123", "amount_cents" => 575, "created_at" => "2026-12-03 00:00:00 UTC"},
+      ))
+    end
+
+    it "removes the reverse charge and moves the invoice to Ubicloud Inc. without a refund" do
+      vat_invoice.update(content: vat_invoice.content.merge("vat_info" => {"rate" => 0, "reversed" => true}, "cost" => 27.37))
+      expect_gb_customer
+      content = vat_invoice.content.to_h
+      expect(StripeClient).not_to receive(:refunds)
+      expect_pdf_replaced(reversed_key, non_eu_key)
+      expect(vat_invoice.reissue).to be_nil
+      expect(vat_invoice.reload.content).to eq(content.merge("billing_info" => reissued_billing_info(tax_id: nil, country: "GB", in_eu_vat: false), "issuer_info" => inc_issuer_info, "vat_info" => nil))
+    end
+
+    it "switches the bank transfer details of an unpaid invoice to Ubicloud Inc." do
+      vat_invoice.update(status: "unpaid", content: vat_invoice.content.merge("bank_transfer_info" => {"Beneficiary" => "Ubicloud B.V."}))
+      expect_gb_customer
+      expect(StripeClient).not_to receive(:refunds)
+      expect_pdf_replaced(eu_key, non_eu_key)
+      expect(vat_invoice.reissue).to be_nil
+      expect(vat_invoice.reload.content["bank_transfer_info"]).to eq({
+        "Beneficiary" => "Ubicloud Inc.",
+        "Beneficiary address" => "310 Santa Ana Ave, San Francisco, CA 94127",
+        "ABA/Routing number" => "121145349",
+        "Account number" => "974842159957503",
+        "Bank/Payment institution" => "Column NA - Brex",
+        "Bank address" => "1 Letterman Drive Building A, Suite A4-700, San Francisco, CA 94129",
+      })
+    end
+
+    it "keeps Ubicloud B.V. as the issuer of an invoice charged in EUR" do
+      vat_invoice.update(content: vat_invoice.content.merge("usd_to_eur_rate" => 0.9183))
+      expect_gb_customer
+      expect_refund(528).and_return(Stripe::Refund.construct_from(id: "re_123"))
+      expect_pdf_replaced(eu_key, non_eu_key)
+      vat_invoice.reissue
+      expect(vat_invoice.reload.content["issuer_info"]).to eq({"name" => "Ubicloud B.V.", "address" => "Turfschip 267", "country" => "NL", "city" => "Amstelveen", "postal_code" => "1186 XK", "tax_id" => "NL864651442B01", "trade_id" => "88492729", "in_eu_vat" => true})
     end
 
     it "refuses to add VAT" do
       vat_invoice.update(content: vat_invoice.content.merge("vat_info" => nil, "cost" => 27.37))
-      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Reissuing would change the VAT from no VAT to VAT")
+      expect { vat_invoice.reissue_content }.to raise_error(described_class::ReissueError, "Reissue can't move the invoice from no VAT to VAT")
     end
 
     it "refuses a paid invoice without a payment intent to refund" do
