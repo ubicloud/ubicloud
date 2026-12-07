@@ -92,7 +92,11 @@ class Prog::DnsZone::SetupDnsServerVm < Prog::Base
       vm.add_vm_firewall(fw)
       vm.incr_update_firewall_rules
     end
-    hop_prepare
+    hop_bootstrap_rhizome
+  end
+
+  label def bootstrap_rhizome
+    hop_push :prepare, Prog::BootstrapRhizome, new_frame: {"target_folder" => "dns_server", "user" => sshable.unix_user}
   end
 
   label def prepare
