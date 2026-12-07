@@ -17,9 +17,7 @@ RSpec.describe Sshable do
   }
 
   def ssh_session(**)
-    socket = instance_double(Socket, setsockopt: nil)
-    instance_double(Net::SSH::Connection::Session,
-      transport: instance_double(Net::SSH::Transport::Session, socket:), **)
+    instance_double(Net::SSH::Connection::Session, **)
   end
 
   def ssh_connect_count(outcome)
@@ -31,6 +29,14 @@ RSpec.describe Sshable do
 
     expect(sa.values[:raw_private_key_1] =~ /\AA[AgQ]..A/).not_to be_nil
     expect(sa.raw_private_key_1).to eq(key)
+  end
+
+  it "opens SSH connections with Nagle's algorithm off" do
+    socket = instance_double(Socket)
+    expect(Socket).to receive(:tcp).with("test.localhost", 22, "192.0.2.1", nil, connect_timeout: 10).and_return(socket)
+    expect(socket).to receive(:setsockopt).with(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
+    options = described_class::COMMON_SSH_ARGS.merge(bind_address: "192.0.2.1")
+    expect(options[:proxy].open("test.localhost", 22, options)).to equal(socket)
   end
 
   describe "#maybe_ssh_session_lock_name" do
@@ -182,13 +188,6 @@ LOCK
       expect(Thread.current[:clover_ssh_cache]).to eq({["test.localhost", "testuser"] => fresh_sess})
     end
 
-    it "turns Nagle's algorithm off on a new session" do
-      sess = ssh_session(closed?: false)
-      expect(sess.transport.socket).to receive(:setsockopt).with(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
-      expect(Net::SSH).to receive(:start).and_return(sess)
-      sa.connect
-    end
-
     it "reconnects when the server dropped the cached session while it sat idle" do
       dropped = ssh_session(closed?: false)
       fresh = ssh_session(closed?: false, process: true)
@@ -239,7 +238,6 @@ LOCK
 
     it "can reset caches even if session fails while closing" do
       sess = Net::SSH::Connection::Session.allocate
-      allow(sess).to receive(:transport).and_return(ssh_session.transport)
       expect(sess).to receive(:close).and_raise Sshable::SshError.new("bogus", "", "", nil, nil)
       expect(Net::SSH).to receive(:start).and_return sess
       sa.connect
