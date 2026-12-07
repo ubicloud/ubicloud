@@ -19,7 +19,7 @@ RSpec.describe SshdConfigSetup do
 
       KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp521
 
-      Ciphers chacha20-poly1305@openssh.com,aes256-ctr
+      Ciphers chacha20-poly1305@openssh.com,aes256-ctr,aes128-gcm@openssh.com
 
       MACs hmac-sha2-512-etm@openssh.com
 
@@ -50,7 +50,7 @@ RSpec.describe SshdConfigSetup do
 
       KexAlgorithms sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp521
 
-      Ciphers chacha20-poly1305@openssh.com,aes256-ctr
+      Ciphers chacha20-poly1305@openssh.com,aes256-ctr,aes128-gcm@openssh.com
 
       MACs hmac-sha2-512-etm@openssh.com
 
