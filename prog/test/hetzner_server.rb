@@ -74,8 +74,7 @@ class Prog::Test::HetznerServer < Prog::Test::Base
       default_boot_images:,
       install_os: true,
     ).subject
-    # InstallOs installs Ubuntu 24.04. Test the last custom kernel for it.
-    if (version = Prog::Vm::HostNexus::CUSTOM_KERNELS.keys.filter_map { |os_version, _, version| version if os_version == "ubuntu-24.04" }.last)
+    if (version = Config.e2e_custom_kernel_version) && Prog::Vm::HostNexus::CUSTOM_KERNELS[["ubuntu-24.04", "x64", version]]
       Prog::Vm::HostNexus.set_custom_kernel_version(vm_host.id, version)
     end
     self.vm_host_id = vm_host.id

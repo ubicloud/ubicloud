@@ -103,25 +103,11 @@ RSpec.describe Prog::Test::HetznerServer do
       expect { hs_test.setup_host }.to hop("wait_setup_host")
     end
 
-    # stub_const does not work on frozen classes.
-    if Config.unfrozen_test?
-      it "sets the last custom kernel for Ubuntu 24.04" do
-        stub_const("Prog::Vm::HostNexus::CUSTOM_KERNELS", {
-          ["ubuntu-24.04", "x64", "6.8.0-1.1+ubi1"] => "abc",
-          ["ubuntu-24.04", "x64", "6.8.0-2.2+ubi1"] => "def",
-          ["ubuntu-26.04", "x64", "7.0.0-1.1+ubi1"] => "ghi",
-        })
-        frame = vm_host.strand.stack.last
-        expect { hs_test.setup_host }.to hop("wait_setup_host")
-        expect(vm_host.strand.reload.stack).to eq([frame.merge("custom_kernel_version" => "6.8.0-2.2+ubi1")])
-      end
-
-      it "does not set a custom kernel when there is none for Ubuntu 24.04" do
-        stub_const("Prog::Vm::HostNexus::CUSTOM_KERNELS", {})
-        stack = vm_host.strand.stack
-        expect { hs_test.setup_host }.to hop("wait_setup_host")
-        expect(vm_host.strand.reload.stack).to eq(stack)
-      end
+    it "sets the custom kernel if provided" do
+      expect(Config).to receive(:e2e_custom_kernel_version).and_return("6.8.0-151.151+ubi1")
+      frame = vm_host.strand.stack.last
+      expect { hs_test.setup_host }.to hop("wait_setup_host")
+      expect(vm_host.strand.reload.stack).to eq([frame.merge("custom_kernel_version" => "6.8.0-151.151+ubi1")])
     end
   end
 
