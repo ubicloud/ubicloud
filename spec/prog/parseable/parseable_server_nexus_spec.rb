@@ -92,9 +92,9 @@ RSpec.describe Prog::Parseable::ParseableServerNexus do
   end
 
   describe "#wait_bootstrap_rhizome" do
-    it "donates if bootstrap is not complete" do
+    it "naps if bootstrap is not complete" do
       Strand.create(parent_id: st.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_bootstrap_rhizome }.to nap(120)
+      expect { nx.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to create_parseable_user when done" do

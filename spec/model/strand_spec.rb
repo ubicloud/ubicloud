@@ -141,6 +141,59 @@ RSpec.describe Strand do
     }.to change { [st.label, st.exitval] }.from(["hop_entry", nil]).to(["hop_exit", {msg: "hop finished"}])
   end
 
+  describe "#run!" do
+    it "returns the result of running the strand if it is not a reap nap" do
+      st = described_class.create(prog: "Test", label: "napper")
+      ret = st.run!
+      expect(ret).to be_a(Prog::Base::Nap)
+      expect(ret.seconds).to eq 123
+    end
+
+    it "returns the result of running the strand if it does not nap" do
+      st = described_class.create(prog: "Test", label: "hop_entry")
+      expect(st.run!).to be_a(Prog::Base::Hop)
+    end
+
+    it "runs the earliest scheduled child that can be leased if the strand naps waiting for children" do
+      parent = described_class.create(prog: "Test", label: "reaper")
+      described_class.create(parent_id: parent.id, prog: "Test", label: "napper", schedule: Time.now - 20, lease: Time.now + 10)
+      child = described_class.create(parent_id: parent.id, prog: "Test", label: "popper", schedule: Time.now - 10)
+      later_child = described_class.create(parent_id: parent.id, prog: "Test", label: "napper", schedule: Time.now - 5)
+
+      nap, child_res, ran = parent.run!
+      expect(nap).to be_a(Prog::Base::Nap)
+      expect(nap.seconds).to eq described_class::REAP_NAP
+      expect(child_res).to be_a(Prog::Base::Exit)
+      expect(ran.id).to eq child.id
+      expect(child.reload.exitval).to eq("msg" => "popped")
+      expect(later_child.reload.try).to eq 0
+    end
+
+    it "returns only main result if no child can be leased" do
+      parent = described_class.create(prog: "Test", label: "reaper")
+      described_class.create(parent_id: parent.id, prog: "Test", label: "napper", lease: Time.now + 10)
+
+      nap = parent.run!
+      expect(nap).to be_a(Prog::Base::Nap)
+      expect(nap.seconds).to eq described_class::REAP_NAP
+    end
+
+    it "returns only main result if another process leases the child before it can be run" do
+      parent = described_class.create(prog: "Test", label: "reaper")
+      child = described_class.create(parent_id: parent.id, prog: "Test", label: "napper")
+      expect(parent).to receive(:children_dataset).at_least(:once).and_wrap_original do |m|
+        m.call.with_row_proc(proc do |values|
+          described_class.call(values).tap { allow(it).to receive(:run).and_return(nil) }
+        end)
+      end
+
+      nap = parent.run!
+      expect(nap).to be_a(Prog::Base::Nap)
+      expect(nap.seconds).to eq described_class::REAP_NAP
+      expect(child.reload.try).to eq 0
+    end
+  end
+
   it "nap handler preserves signal schedule when concurrent incr detected" do
     st.update(label: "napper")
 

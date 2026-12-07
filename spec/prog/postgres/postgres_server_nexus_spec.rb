@@ -318,7 +318,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect { nx.wait_bootstrap_rhizome }.to hop("mount_data_disk")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       Strand.create(parent: st, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
       expect { nx.wait_bootstrap_rhizome }.to nap(5)
     end
@@ -336,7 +336,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect { nx.wait_install_rhizome }.to hop("run_migrations")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       Strand.create(parent: st, prog: "InstallRhizome", label: "start", stack: [{}], lease: Time.now + 10)
       expect { nx.wait_install_rhizome }.to nap(5)
     end
