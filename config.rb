@@ -305,6 +305,7 @@ module Config
   optional :e2e_machine_images_bucket, string
   optional :e2e_machine_images_access_key, string, clear: true
   optional :e2e_machine_images_secret_key, string, clear: true
+  optional :e2e_custom_kernel_version, string
 
   # Local e2e
   optional :local_e2e_postgres_test_project_id, uuid
