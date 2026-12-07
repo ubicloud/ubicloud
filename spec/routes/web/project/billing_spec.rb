@@ -927,6 +927,22 @@ RSpec.describe Clover, "billing" do
         expect(project.reload.reputation).to eq "verified"
       end
 
+      it "does not process an invoice payment twice when the success page is revisited" do
+        expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "ACME Inc.", "email" => "billing@example.com", "address" => {"line1" => "Some Rd", "country" => "NL"}, "metadata" => {"company_name" => "Foo Company Name"}}).at_least(:once)
+        bi = billing_record(Time.utc(2023, 6), Time.utc(2023, 7))
+        invoice = InvoiceGenerator.new(bi.span.begin, bi.span.end, save_result: true, eur_rate: 1.1).run.first
+        expect(checkout_sessions_service).to receive(:retrieve).with("session_123", {expand: ["payment_intent"]}).and_return(stripe_object("customer" => "cs_1234567890", "metadata" => {"invoice" => invoice.ubid}, "payment_status" => "paid", "payment_intent" => {"id" => "pi_1234567890", "created" => 1760000000})).twice
+        expect(blob_storage_client).to receive(:put_object).once.and_call_original
+
+        visit "#{project.path}/billing/invoice/#{invoice.ubid}/success?session_id=session_123"
+        expect(page).to have_flash_notice "Invoice #{invoice.invoice_number} paid successfully"
+
+        visit "#{project.path}/billing/invoice/#{invoice.ubid}/success?session_id=session_123"
+        expect(page.status_code).to eq(200)
+        expect(page).to have_flash_notice "Invoice #{invoice.invoice_number} paid successfully"
+        expect(invoice.reload.status).to eq "paid"
+      end
+
       it "can pay unpaid EUR invoice" do
         expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "ACME Inc.", "address" => {"line1" => "Some Rd", "country" => "NL"}, "metadata" => {"company_name" => "Foo Company Name"}}).at_least(:once)
         project.set_ff_invoice_in_eur(true)
