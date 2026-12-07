@@ -98,27 +98,45 @@ RSpec.describe MinioServer do
     ms.init_health_monitor_session
   end
 
-  it "checks pulse using endpoint for multiple servers" do
+  it "checks pulse using hostname for multiple servers" do
     session = {
       ssh_session: Net::SSH::Connection::Session.allocate,
       minio_client: Minio::Client.new(endpoint: "https://1.2.3.4:9000", access_key: "dummy-key", secret_key: "dummy-secret", ssl_ca_data: "data"),
     }
 
-    expect(ms.vm).to receive(:ip4).and_return("1.2.3.4").at_least(:once)
     expect(ms).not_to receive(:incr_checkup)
     ms.pool.update(server_count: 2)
 
-    stub_request(:get, "https://1.2.3.4:9000/minio/admin/v3/info").to_return(status: 200, body: JSON.generate({servers: [{state: "online", endpoint: "1.2.3.4:9000", drives: [{state: "ok"}]}]}))
-    ms.check_pulse(session:, previous_pulse: {reading: "down", reading_rpt: 5, reading_chg: Time.now - 30})
+    stub_request(:get, "https://1.2.3.4:9000/minio/admin/v3/info").to_return(status: 200, body: JSON.generate({servers: [{state: "online", endpoint: "#{ms.hostname}:9000", drives: [{state: "ok"}]}]}))
+    pulse = ms.check_pulse(session:, previous_pulse: {reading: "down", reading_rpt: 5, reading_chg: Time.now - 30})
+    expect(pulse[:reading]).to eq "up"
 
     stub_request(:get, "https://1.2.3.4:9000/minio/admin/v3/info").to_return(status: 200, body: JSON.generate({servers: [
-      {state: "online", endpoint: "1.2.3.5:9000", drives: [{state: "ok"}]},
-      {state: "online", endpoint: "1.2.3.4:9000", drives: [{state: "faulty"}]},
+      {state: "online", endpoint: "minio-cluster-name1.minio.ubicloud.com:9000", drives: [{state: "ok"}]},
+      {state: "online", endpoint: "#{ms.hostname}:9000", drives: [{state: "faulty"}]},
     ]}))
-    ms.check_pulse(session:, previous_pulse: {})
+    pulse = ms.check_pulse(session:, previous_pulse: {})
+    expect(pulse[:reading]).to eq "down"
 
-    stub_request(:get, "https://1.2.3.4:9000/minio/admin/v3/info").to_return(status: 200, body: JSON.generate({servers: [{state: "offline", endpoint: "1.2.3.4:9000"}]}))
-    ms.check_pulse(session:, previous_pulse: {})
+    stub_request(:get, "https://1.2.3.4:9000/minio/admin/v3/info").to_return(status: 200, body: JSON.generate({servers: [{state: "offline", endpoint: "#{ms.hostname}:9000"}]}))
+    pulse = ms.check_pulse(session:, previous_pulse: {})
+    expect(pulse[:reading]).to eq "down"
+  end
+
+  it "matches its own entry by hostname for a multi server cluster without a dns zone" do
+    ms.pool.update(server_count: 2)
+    other_vm = create_vm(project_id: ms.cluster.project_id, name: "test-vm-2")
+    described_class.create(minio_pool_id: ms.pool.id, vm_id: other_vm.id, index: 1, cert: "cert2")
+    expect(ms.cluster.dns_zone).to be_nil
+
+    client = Minio::Client.new(endpoint: "https://1.2.3.4:9000", access_key: "dummy-key", secret_key: "dummy-secret", ssl_ca_data: "data")
+    stub_request(:get, "https://1.2.3.4:9000/minio/admin/v3/info").to_return(status: 200, body: JSON.generate({servers: [
+      {state: "online", endpoint: "minio-cluster-name1.minio.ubicloud.com:9000", drives: [{state: "ok"}]},
+      {state: "online", endpoint: "#{ms.hostname}:9000", drives: [{state: "ok"}]},
+    ]}))
+
+    data = ms.server_data(client)
+    expect(data["endpoint"]).to eq "#{ms.hostname}:9000"
   end
 
   it "checks pulse without endpoint for single server" do
@@ -149,14 +167,6 @@ RSpec.describe MinioServer do
     expect(session[:minio_client]).to receive(:admin_info).and_raise(RuntimeError)
     expect(ms).to receive(:incr_checkup)
     ms.check_pulse(session:, previous_pulse: {reading: "down", reading_rpt: 5, reading_chg: Time.now - 30})
-  end
-
-  it "returns endpoint properly" do
-    expect(ms.vm).to receive(:ip4).and_return("1.1.1.1")
-    expect(ms.endpoint).to eq("1.1.1.1:9000")
-
-    expect(ms.cluster).to receive(:dns_zone).and_return("something")
-    expect(ms.endpoint).to eq("minio-cluster-name0.minio.ubicloud.com:9000")
   end
 
   it "needs event loop for pulse check" do
