@@ -12,6 +12,10 @@ class PostgresServer < Sequel::Model
       vm.sshable.cmd("sudo tee /usr/lib/ssl/certs/blob_storage_ca.crt > /dev/null", stdin: timeline.blob_storage.root_certs)
     end
 
+    def metal_write_walg_daemon_env
+      # nothing
+    end
+
     def metal_storage_device_paths
       [vm.vm_storage_volumes.find { it.boot == false }.device_path]
     end

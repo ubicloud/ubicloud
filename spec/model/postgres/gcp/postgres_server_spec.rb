@@ -144,6 +144,22 @@ RSpec.describe PostgresServer do
       end
     end
 
+    describe "#disk_throughput_baseline_mbps" do
+      it "gives GCP servers the provisional baseline" do
+        expect(postgres_server.disk_throughput_baseline_mbps).to eq(448)
+      end
+    end
+
+    describe "#write_walg_daemon_env" do
+      before { Sshable.create_with_id(vm) }
+
+      it "raises the archiving daemon's upload concurrency" do
+        expect(postgres_server.vm.sshable).to receive(:_cmd).with("sudo tee /etc/postgresql/wal-g-daemon.env > /dev/null", stdin: "WALG_UPLOAD_CONCURRENCY=8\nWALG_UPLOAD_QUEUE=8\n")
+        expect(postgres_server.vm.sshable).to receive(:_cmd).with("sudo tee /etc/systemd/system/wal-g.service.d/daemon-env.conf > /dev/null", stdin: "[Service]\nEnvironmentFile=/etc/postgresql/wal-g-daemon.env\n")
+        postgres_server.write_walg_daemon_env
+      end
+    end
+
     describe "#storage_device_paths" do
       before { Sshable.create_with_id(vm) }
 

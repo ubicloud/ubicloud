@@ -739,6 +739,7 @@ class PostgresServer < Sequel::Model
   def ensure_walg_stop_timeout_override
     vm.sshable.cmd("sudo mkdir -p /etc/systemd/system/wal-g.service.d")
     vm.sshable.write_file("/etc/systemd/system/wal-g.service.d/stop-timeout.conf", "[Service]\nTimeoutStopSec=5s\n")
+    write_walg_daemon_env
     vm.sshable.cmd("sudo systemctl daemon-reload")
   end
 
@@ -936,6 +937,9 @@ class PostgresServer < Sequel::Model
   DISK_THROUGHPUT_BASELINE_MBPS = {
     "hetzner" => 128,
     "aws" => 448,
+    # Provisional: AWS's figure, until the baseline comes from each server's
+    # storage configuration.
+    "gcp" => 448,
     "leaseweb" => 100,
   }.freeze
 end

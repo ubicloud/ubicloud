@@ -6,6 +6,11 @@ class PostgresServer < Sequel::Model
     # unreachable past the default threshold, so wait twice as long.
     DEDICATED_VPC_OPEN_SESSION_FAILURE_PAGE_THRESHOLD = 10 * 60
 
+    # GCS uploads are slow per object: at the two concurrent uploads wal-g.env
+    # sets, the archiver drains about 3 WAL segments/s. Raised for the
+    # archiving daemon only; backup-push reads wal-g.env alone.
+    WALG_DAEMON_UPLOAD_CONCURRENCY = 8
+
     private
 
     def gcp_add_provider_configs(configs)
@@ -30,6 +35,14 @@ class PostgresServer < Sequel::Model
       return unless timeline.access_key
 
       vm.sshable.write_file("/etc/postgresql/gcs-sa-key.json", timeline.secret_key, user: "postgres")
+    end
+
+    # systemd reads this drop-in's EnvironmentFile after the unit's wal-g.env,
+    # and when both set a variable, the later file wins.
+    def gcp_write_walg_daemon_env
+      concurrency = WALG_DAEMON_UPLOAD_CONCURRENCY
+      vm.sshable.write_file("/etc/postgresql/wal-g-daemon.env", "WALG_UPLOAD_CONCURRENCY=#{concurrency}\nWALG_UPLOAD_QUEUE=#{concurrency}\n")
+      vm.sshable.write_file("/etc/systemd/system/wal-g.service.d/daemon-env.conf", "[Service]\nEnvironmentFile=/etc/postgresql/wal-g-daemon.env\n")
     end
 
     def gcp_storage_device_paths
