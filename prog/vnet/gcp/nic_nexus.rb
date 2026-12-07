@@ -36,7 +36,7 @@ class Prog::Vnet::Gcp::NicNexus < Prog::Base
     address_resource = Google::Cloud::Compute::V1::Address.new(
       name: address_name,
       address_type: "EXTERNAL",
-      network_tier: "STANDARD",
+      network_tier: nic.gcp_ipv4_network_tier,
       labels: {"ubicloud" => Config.provider_resource_tag_value},
     )
 

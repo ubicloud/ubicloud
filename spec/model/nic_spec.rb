@@ -44,4 +44,33 @@ RSpec.describe Nic do
       }.to raise_error(Sequel::ValidationFailed, "private_subnet_id and private_ipv4 is already taken")
     end
   end
+
+  describe "#gcp_ipv4_network_tier" do
+    let(:project) { Project.create(name: "test") }
+    let(:location) {
+      Location.create(name: "gcp-us-central1", provider: "gcp", project_id: project.id,
+        display_name: "gcp-us-central1", ui_name: "GCP US Central 1", visible: true)
+    }
+    let(:subnet) {
+      PrivateSubnet.create(net6: "fd10:9b0b:6b4b:8fbb::/64", net4: "10.0.0.0/26", name: "x", location_id: location.id, project_id: project.id)
+    }
+
+    def create_nic(**)
+      described_class.create(private_ipv6: "fd10:9b0b:6b4b:8fbb::/128", private_ipv4: "10.0.0.12/32", private_subnet_id: subnet.id, name: "nic-a", state: "active", **)
+    end
+
+    it "returns PREMIUM for a customer NIC" do
+      expect(create_nic.gcp_ipv4_network_tier).to eq("PREMIUM")
+    end
+
+    it "returns STANDARD for a management NIC" do
+      expect(create_nic(is_management: true).gcp_ipv4_network_tier).to eq("STANDARD")
+    end
+
+    it "returns STANDARD for a NIC in the GitHub runner subnet" do
+      subnet.update(name: PrivateSubnet::GCP_GITHUB_RUNNER_SUBNET_NAME)
+      expect(Config).to receive(:github_runner_service_project_id).and_return(project.id)
+      expect(create_nic.gcp_ipv4_network_tier).to eq("STANDARD")
+    end
+  end
 end

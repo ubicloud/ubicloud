@@ -288,7 +288,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
         expect(mgmt_ni.subnetwork).to eq("projects/test-gcp-project/regions/us-central1/subnetworks/ubicloud-#{mgmt_nic.private_subnet.ubid}")
         expect(mgmt_ni.network_i_p).to eq(mgmt_nic.private_ipv4.network.to_s)
         expect(mgmt_ni.stack_type).to eq("IPV4_ONLY")
-        expect(mgmt_ni.access_configs.map(&:nat_i_p)).to eq(["35.212.0.9"])
+        expect(mgmt_ni.access_configs.map { [it.nat_i_p, it.network_tier] }).to eq([["35.212.0.9", "STANDARD"]])
         expect(mgmt_ni.ipv6_access_configs).to be_empty
         expect(mgmt_ni.parent_nic_name).to eq("")
         expect(mgmt_ni.vlan).to eq(0)
@@ -373,6 +373,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       expect(compute_client).to receive(:insert) do |args|
         ac = args[:instance_resource].network_interfaces.first.access_configs.first
         expect(ac.nat_i_p).to eq("35.192.0.99")
+        expect(ac.network_tier).to eq("PREMIUM")
         op
       end
 
@@ -384,7 +385,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       ensure_nic_gcp_resource(nic)
       ps = nic.private_subnet
       ps.update(name: PrivateSubnet::GCP_GITHUB_RUNNER_SUBNET_NAME)
-      expect(Config).to receive(:github_runner_service_project_id).and_return(project.id)
+      expect(Config).to receive(:github_runner_service_project_id).and_return(project.id).twice
       fw = ps.firewalls.first
 
       op = instance_double(Gapic::GenericLRO::Operation, name: "op-runner-tags")
@@ -393,6 +394,23 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
           "test-gcp-project/ubicloud-fw-#{fw.ubid}" => "active",
           "test-gcp-project/ubicloud-subnet-#{ps.ubid}" => "active",
         )
+        op
+      end
+
+      expect { nx.start }.to hop("wait_create_op")
+    end
+
+    it "keeps the ephemeral IPv4 of a VM in the GitHub runner subnet in the Standard tier" do
+      nic.strand.update(label: "wait")
+      ensure_nic_gcp_resource(nic)
+      nic.private_subnet.update(name: PrivateSubnet::GCP_GITHUB_RUNNER_SUBNET_NAME)
+      expect(Config).to receive(:github_runner_service_project_id).and_return(project.id).twice
+
+      op = instance_double(Gapic::GenericLRO::Operation, name: "op-runner-tier")
+      expect(compute_client).to receive(:insert) do |args|
+        ac = args[:instance_resource].network_interfaces.first.access_configs.first
+        expect(ac.has_nat_i_p?).to be false
+        expect(ac.network_tier).to eq("STANDARD")
         op
       end
 
@@ -456,6 +474,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       expect(compute_client).to receive(:insert) do |args|
         ac = args[:instance_resource].network_interfaces.first.access_configs.first
         expect(ac.has_nat_i_p?).to be false
+        expect(ac.network_tier).to eq("PREMIUM")
         expect(Google::Cloud::Compute::V1::AccessConfig.encode_json(ac)).not_to include("natIP")
         op
       end
@@ -1555,7 +1574,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
         expect(ni.parent_nic_name).to eq("nic0")
         expect(ni.vlan).to eq(2)
         expect(ni.stack_type).to eq("IPV4_IPV6")
-        expect(ni.access_configs.map(&:nat_i_p)).to eq(["35.192.0.1"])
+        expect(ni.access_configs.map { [it.nat_i_p, it.network_tier] }).to eq([["35.192.0.1", "PREMIUM"]])
         expect(ni.ipv6_access_configs.map(&:type)).to eq(["DIRECT_IPV6"])
         instance_double(Gapic::GenericLRO::Operation, name: "op-add-nic")
       end
