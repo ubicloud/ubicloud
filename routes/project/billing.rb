@@ -228,12 +228,18 @@ class Clover
             raise_web_error("Invoice payment was not successful")
           end
           payment_intent = checkout_session["payment_intent"]
-          invoice.update(status: "paid", content: invoice.content.merge(
-            "payment_intent" => payment_intent["id"],
-            "paid_at" => Time.at(payment_intent["created"]).utc,
-          ))
-          @project.verify_by_payment(invoice.cost.to_f)
-          invoice.send_success_email
+          newly_paid = DB.transaction do
+            invoice.lock!
+            next false if invoice.status == "paid"
+            invoice.update(status: "paid", content: invoice.content.merge(
+              "payment_intent" => payment_intent["id"],
+              "paid_at" => Time.at(payment_intent["created"]).utc,
+            ))
+          end
+          if newly_paid
+            @project.verify_by_payment(invoice.cost.to_f)
+            invoice.send_success_email
+          end
           flash["notice"] = "Invoice #{invoice.invoice_number} paid successfully"
 
           r.redirect billing_path
