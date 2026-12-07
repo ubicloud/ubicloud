@@ -162,11 +162,11 @@ class Prog::Vm::HostNexus < Prog::Base
       end
     end
 
-    reap(:setup_veth_gro, reaper:)
+    reap(vm_host.accepts_embers ? :check_ember_host : :setup_veth_gro, reaper:)
   end
 
   label def setup_veth_gro
-    hop_push vm_host.accepts_embers ? :check_ember_host : :setup_hugepages, Prog::SetupVethGro, new_frame: {"enable" => true}
+    hop_push :setup_hugepages, Prog::SetupVethGro, new_frame: {"enable" => true}
   end
 
   label def check_ember_host

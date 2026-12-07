@@ -16,11 +16,9 @@ RSpec.describe Prog::Vm::HostNexus do
     expect(described_class.assemble("127.0.0.3").subject.accepts_embers).to be false
   end
 
-  it "skips hugepages on an ember host" do
-    st = Strand.create_with_id(create_ember_host, prog: "Vm::HostNexus", label: "setup_veth_gro")
-    expect { described_class.new(st).setup_veth_gro }.to hop("start", "SetupVethGro") {
-      expect(it.strand_update_args[:stack].first["link"]).to eq(["Vm::HostNexus", "check_ember_host"])
-    }
+  it "skips veth GRO and hugepages on an ember host" do
+    st = Strand.create_with_id(create_ember_host, prog: "Vm::HostNexus", label: "wait_prep")
+    expect { described_class.new(st).wait_prep }.to hop("check_ember_host")
   end
 
   describe "#check_ember_host" do
