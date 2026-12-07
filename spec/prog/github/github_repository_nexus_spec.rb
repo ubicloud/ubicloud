@@ -595,7 +595,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       expect(repository).not_to exist
     end
 
-    it "deletes blob storage outside of the transaction and destroys records inside the transaction" do
+    it "destroys cache entries outside of a transaction and destroys the repository inside a transaction" do
       entry = GithubCacheEntry.create(repository_id: repository.id, key: "k1", version: "v1", scope: "main", upload_id: "upload-123", committed_at: Time.now, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b")
       st = nx.strand
       st.update(label: "destroy_cache_entries")
@@ -620,8 +620,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       end
       destroyed = []
       expect(DeletedRecord).to receive(:create).twice.and_wrap_original do |m, **kwargs|
-        expect(in_transaction).to be true
-        destroyed << kwargs[:model_name]
+        destroyed << [kwargs[:model_name], in_transaction]
         m.call(**kwargs)
       end
 
@@ -631,7 +630,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
 
       st.unsynchronized_run
       expect(repository).not_to exist
-      expect(destroyed).to eq ["GithubCacheEntry", "GithubRepository"]
+      expect(destroyed).to eq [["GithubCacheEntry", false], ["GithubRepository", true]]
     end
 
     it "deletes resource and pops" do

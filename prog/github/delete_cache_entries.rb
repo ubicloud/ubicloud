@@ -22,16 +22,13 @@ class Prog::Github::DeleteCacheEntries < Prog::Base
 
   label def delete_entries
     if (cache_entry = next_entry)
+      cache_entry.use_transactions = false
       cache_entry.delete_blob_storage
-      start_transaction do
-        cache_entry.destroy
-        nap 0
-      end
+      cache_entry.destroy
+      nap 0
     end
 
-    start_transaction do
-      pop "all cache entries deleted"
-    end
+    pop "all cache entries deleted"
   end
 
   def next_entry

@@ -272,11 +272,10 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
 
   def destroy_next_cache_entry_and_nap
     if (entry = github_repository.cache_entries_dataset.first)
+      entry.use_transactions = false
       entry.delete_blob_storage
-      start_transaction do
-        entry.destroy
-        nap 0
-      end
+      entry.destroy
+      nap 0
     end
   end
 end
