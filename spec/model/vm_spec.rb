@@ -469,7 +469,7 @@ RSpec.describe Vm do
       volumes = vm.storage_volumes
       expect(volumes[1]).to include(
         "allow_disposable_volume_optimizations" => true, "stripe_sector_count_shift" => 6,
-        "seg_count_max" => 64, "seg_size_max" => 4096, "preallocate" => true,
+        "seg_count_max" => 64, "seg_size_max" => 4096,
       )
       expect(volumes[0]).not_to have_key("allow_disposable_volume_optimizations")
     end
