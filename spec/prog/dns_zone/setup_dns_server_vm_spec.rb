@@ -203,10 +203,10 @@ RSpec.describe Prog::DnsZone::SetupDnsServerVm do
       expect { prog.start }.to nap(5)
     end
 
-    it "hops to prepare when VM is ready but not on AWS" do
+    it "hops to bootstrap_rhizome when VM is ready but not on AWS" do
       prog.vm.strand.update(label: "wait")
       expect(prog.strand.stack.first["deadline_at"]).to be_nil
-      expect { prog.start }.to hop("prepare")
+      expect { prog.start }.to hop("bootstrap_rhizome")
       expect(prog.strand.stack.first["deadline_at"]).not_to be_nil
     end
 
@@ -214,7 +214,7 @@ RSpec.describe Prog::DnsZone::SetupDnsServerVm do
       prog.vm.location.update(provider: "aws")
       prog.vm.strand.update(label: "wait")
       expect(prog.strand.stack.first["deadline_at"]).to be_nil
-      expect { prog.start }.to hop("prepare")
+      expect { prog.start }.to hop("bootstrap_rhizome")
       expect(prog.vm.firewall_rules.filter { it.protocol == "udp" && it.port_range.begin == 53 }.map { it.cidr.to_s }.sort).to eq(["0.0.0.0/0", "::/0"])
       expect(prog.vm.firewall_rules.filter { it.protocol == "tcp" && it.port_range.begin == 53 }.map { it.cidr.to_s }.sort).to eq(["0.0.0.0/0", "::/0"])
       expect(prog.strand.stack.first["deadline_at"]).not_to be_nil
@@ -230,7 +230,7 @@ RSpec.describe Prog::DnsZone::SetupDnsServerVm do
 
       prog.vm.strand.update(label: "wait")
       expect(prog.strand.stack.first["deadline_at"]).to be_nil
-      expect { prog.start }.to hop("prepare")
+      expect { prog.start }.to hop("bootstrap_rhizome")
       expect(prog.vm.firewall_rules.filter { it.protocol == "udp" && it.port_range.begin == 53 }.map { it.cidr.to_s }.sort).to eq(["0.0.0.0/0", "::/0"])
       expect(prog.strand.stack.first["deadline_at"]).not_to be_nil
 
@@ -244,9 +244,19 @@ RSpec.describe Prog::DnsZone::SetupDnsServerVm do
 
       prog.vm.location.update(provider: "gcp")
       prog.vm.strand.update(label: "wait")
-      expect { prog.start }.to hop("prepare")
+      expect { prog.start }.to hop("bootstrap_rhizome")
       expect(prog.vm.vm_firewalls_dataset.select_map(:id)).not_to include(other_fw.id)
       expect(prog.vm.vm_firewalls_dataset.select_map(:location_id)).to eq [prog.vm.location_id]
+    end
+  end
+
+  describe "#bootstrap_rhizome" do
+    it "pushes BootstrapRhizome as the sshable user, returning to prepare" do
+      expect { prog.bootstrap_rhizome }.to hop("start", "BootstrapRhizome") { |hop|
+        stack = hop.strand_update_args[:stack]
+        expect(stack[1]).to include("subject_id" => prog.vm.id, "dns_server_id" => ds.id)
+        expect(stack[0]).to eq("subject_id" => prog.sshable.id, "link" => ["DnsZone::SetupDnsServerVm", "prepare"], "target_folder" => "dns_server", "user" => "ubi")
+      }
     end
   end
 
