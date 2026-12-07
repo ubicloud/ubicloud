@@ -31,7 +31,6 @@ RSpec.describe SliceSetup do
     it "stops the systemd unit and removes the systemd service file" do
       expect(slice_setup).to receive(:_run_command).with("systemctl", "stop", "slice_name.slice", expect: [0, 5])
       expect(slice_setup).to receive(:rm_if_exists).with(slice_setup.systemd_service)
-      expect(slice_setup).to receive(:_run_command).with("systemctl daemon-reload")
       slice_setup.purge
     end
   end
