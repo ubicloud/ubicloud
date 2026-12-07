@@ -68,55 +68,14 @@ class InvoiceGenerator
 
         if bi && bi.payment_methods.empty?
           project_content[:due_date] = (Date.today + 30).to_s
-          if invoice_from == "bv"
-            project_content[:bank_transfer_info] = {
-              "Beneficiary" => "Ubicloud B.V.",
-              "IBAN" => "NL30REVO6759811127",
-              "BIC" => "REVONL22",
-              "Beneficiary address" => "Turfschip, 267, 1186XK, Amstelveen, Netherlands",
-              "Bank/Payment institution" => "Revolut Bank UAB",
-              "Bank address" => "Barbara Strozzilaan 201, 1083 HN, Amsterdam, Netherlands",
-            }
-            unless convert_usd_to_eur
-              project_content[:bank_transfer_info]["Intermediary BIC"] = "CHASGB2L"
-            end
-          else
-            project_content[:bank_transfer_info] = {
-              "Beneficiary" => "Ubicloud Inc.",
-              "Beneficiary address" => "310 Santa Ana Ave, San Francisco, CA 94127",
-              "ABA/Routing number" => "121145349",
-              "Account number" => "974842159957503",
-              "Bank/Payment institution" => "Column NA - Brex",
-              "Bank address" => "1 Letterman Drive Building A, Suite A4-700, San Francisco, CA 94129",
-            }
-          end
+          project_content[:bank_transfer_info] = bank_transfer_info(invoice_from, convert_usd_to_eur)
         end
         # Invoices are issued by Ubicloud Inc. for non-EU customers without VAT applied.
         # Invoices are issued by Ubicloud B.V. for EU customers.
         #   - If the customer has provided a VAT number from the Netherlands, we charge 21% VAT.
         #   - If the customer has provided a VAT number from another European country that we have validated, we include a reverse charge notice along with 0% VAT.
         #   - If the customer hasn't provided a VAT number, or the one they provided has not been validated, we charge 21% VAT until non-Dutch EU sales exceed annual threshold, than we charge local VAT.
-        project_content[:issuer_info] = if invoice_from == "bv"
-          {
-            name: "Ubicloud B.V.",
-            address: "Turfschip 267",
-            country: "NL",
-            city: "Amstelveen",
-            postal_code: "1186 XK",
-            tax_id: "NL864651442B01",
-            trade_id: "88492729",
-            in_eu_vat: true,
-          }
-        else
-          {
-            name: "Ubicloud Inc.",
-            address: "310 Santa Ana Avenue",
-            country: "US",
-            city: "San Francisco",
-            state: "CA",
-            postal_code: "94127",
-          }
-        end
+        project_content[:issuer_info] = issuer_info(invoice_from)
         resource_discounts = all_resource_discounts[project.id] || []
         resource_credits = all_resource_credits[project.id] || []
         resource_credits.sort_by! do
