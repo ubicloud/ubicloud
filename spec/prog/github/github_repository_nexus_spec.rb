@@ -344,7 +344,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       expect(Config).to receive(:enable_github_workflow_poller).and_return(false)
       transaction_started = false
       allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        transaction_started = true if kwargs == {savepoint: true}
+        transaction_started = true if kwargs == {savepoint: true} || (args.empty? && kwargs.empty?)
         m.call(*args, **kwargs, &block)
       end
       st = nx.strand
@@ -602,7 +602,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       repository.incr_destroying
       in_transaction = false
       allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        if kwargs == {savepoint: true}
+        if kwargs == {savepoint: true} || (args.empty? && kwargs.empty?)
           begin
             in_transaction = true
             m.call(*args, **kwargs, &block)

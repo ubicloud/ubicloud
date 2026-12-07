@@ -3,7 +3,7 @@
 require_relative "../model/spec_helper"
 
 RSpec.describe Prog::Base do
-  it "does not allow failure of one child strand inside donate to affect other strands" do
+  it "does not allow failure of one child strand run via Strand#run! to affect other strands" do
     parent = Strand.create(prog: "Test", label: "reap_emit_reaped_children")
     popper = Strand.create(parent_id: parent.id, prog: "Test", label: "popper")
     failer = Strand.create(parent_id: parent.id, prog: "Test", label: "failer", schedule: Time.now + 5)
@@ -15,8 +15,13 @@ RSpec.describe Prog::Base do
       method.call(message, metadata)
     end
 
+    nap, child_res, child = parent.run!
+    expect(nap).to be_a Prog::Base::Nap
+    expect(child_res).to be_a Prog::Base::Exit
+    expect(child.id).to eq popper.id
+
     expect(Sshable).to receive(:repl?).and_return(true).at_least(:once)
-    expect { parent.run(10) }.to raise_error(RuntimeError)
+    expect { parent.run! }.to raise_error(RuntimeError, "failure")
     expect(messages).to eq [["exited", popper.ubid], ["child exit", ["popped", popper.ubid]]]
     expect(popper).not_to exist
     expect(failer.this.get(:exitval)).to be_nil
@@ -32,18 +37,7 @@ RSpec.describe Prog::Base do
     expect(grandchild.exists?).to be false
   end
 
-  it "parent reap naps for 0.1 seconds less than child if single child naps" do
-    parent = Strand.create(prog: "Test", label: "bud_short_napper")
-    hop = parent.unsynchronized_run
-    expect(hop).to be_a Prog::Base::Hop
-    expect(hop.new_label).to eq "reaper"
-
-    nap = parent.unsynchronized_run
-    expect(nap).to be_a Prog::Base::Nap
-    expect(nap.seconds).to eq 11.9
-  end
-
-  it "parent reap naps for at most 120 seconds if single child naps more than 120 seconds" do
+  it "parent reap naps for Strand::REAP_NAP seconds without running children if children are active and nap is not given" do
     parent = Strand.create(prog: "Test", label: "bud_napper")
     hop = parent.unsynchronized_run
     expect(hop).to be_a Prog::Base::Hop
@@ -51,29 +45,8 @@ RSpec.describe Prog::Base do
 
     nap = parent.unsynchronized_run
     expect(nap).to be_a Prog::Base::Nap
-    expect(nap.seconds).to eq 120
-  end
-
-  it "parent reap naps until 0.1 less than earliest scheduled child if multiple children, and at least 0.1 seconds and at most 120 seconds" do
-    parent = Strand.create(prog: "Test", label: "bud_short_nappers")
-    hop = parent.unsynchronized_run
-    expect(hop).to be_a Prog::Base::Hop
-    expect(hop.new_label).to eq "reaper"
-
-    nap = parent.unsynchronized_run
-    expect(nap).to be_a Prog::Base::Nap
-    expect(nap.seconds).to eq 0.1
-
-    nap = parent.unsynchronized_run
-    expect(nap).to be_a Prog::Base::Nap
-    expect(nap.seconds).to be_within(1).of(11.9)
-
-    child1, child2 = parent.children
-    child1.this.update(label: "napper", schedule: Sequel::CURRENT_TIMESTAMP + Sequel.cast("123 seconds", :interval))
-    child2.this.update(lease: Sequel::CURRENT_TIMESTAMP + Sequel.cast("1 second", :interval))
-    nap = parent.unsynchronized_run
-    expect(nap).to be_a Prog::Base::Nap
-    expect(nap.seconds).to eq 120
+    expect(nap.seconds).to eq Strand::REAP_NAP
+    expect(parent.children.first.try).to eq 0
   end
 
   it "can bud and reap" do
@@ -86,8 +59,10 @@ RSpec.describe Prog::Base do
     Semaphore.incr(child_id, :should_get_deleted)
 
     expect {
-      # Execution donated to child sets the exitval.
-      parent.run
+      # Running the child via run! sets the exitval.
+      _, child_res, child = parent.run!
+      expect(child_res).to be_a Prog::Base::Exit
+      expect(child.id).to eq child_id
 
       # Parent notices exitval is set and reaps the child.
       parent.run
@@ -115,10 +90,10 @@ RSpec.describe Prog::Base do
     expect(child).not_to exist
   end
 
-  it "failures when running child strand in reap affect try in child but not in parent" do
+  it "failures when running child strand via Strand#run! affect try in child but not in parent" do
     parent = Strand.create(prog: "Test", label: "reaper")
     child = Strand.create(parent_id: parent.id, prog: "Test", label: "failer")
-    expect { parent.run }.to raise_error(Strand::RunError)
+    expect { parent.run! }.to raise_error(Strand::RunError)
     expect(child.reload.try).to eq 1
     expect(parent.reload.try).to eq 0
   end
@@ -256,7 +231,11 @@ RSpec.describe Prog::Base do
 
     before do
       allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        events << :transaction_start if kwargs == {savepoint: true}
+        if kwargs == {savepoint: true}
+          events << :savepoint_start
+        elsif args.empty? && kwargs.empty?
+          events << :transaction_start
+        end
         m.call(*args, **kwargs, &block)
       end
       allow(Clog).to receive(:emit).and_wrap_original do |m, message, *args|
@@ -297,6 +276,41 @@ RSpec.describe Prog::Base do
       expect(st.reload.exitval).to eq("msg" => "popped")
     end
 
+    describe "when run via Strand#run!" do
+      let(:parent) { Strand.create(prog: "Test", label: "reaper") }
+
+      def run_child(label)
+        child = Strand.create(prog: "Test", label:, parent_id: parent.id)
+        _, _, ran = parent.run!
+        expect(ran.id).to eq child.id
+        child
+      end
+
+      it "runs child outside of parent transaction for a prog that does not use a transaction when napping" do
+        child = run_child("deferred_transaction_napper")
+        expect(events).to eq [:transaction_start, "deferred_transaction_napper outside transaction"]
+        expect(child.reload.schedule).to be > Time.now + 120
+      end
+
+      it "runs child outside of parent transaction for a prog that defers transaction start" do
+        child = run_child("deferred_transaction_hopper")
+        expect(events).to eq [
+          :transaction_start,
+          "deferred_transaction_hopper outside transaction",
+          :transaction_start,
+          "deferred_transaction_hopper inside transaction",
+          "hopped",
+        ]
+        expect(child.reload.label).to eq "hop_exit"
+      end
+
+      it "runs child in its own transaction for a prog that uses a transaction around the run" do
+        child = run_child("napper")
+        expect(events).to eq [:transaction_start, :transaction_start]
+        expect(child.reload.schedule).to be > Time.now + 120
+      end
+    end
+
     it "uses a transaction when exiting a strand without a parent" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_popper")
       expect(st.unsynchronized_run).to be_a Prog::Base::Exit
@@ -317,9 +331,23 @@ RSpec.describe Prog::Base do
       expect(st.reload.label).to eq "hop_exit"
     end
 
+    it "runs start_transaction block inside the transaction around the run" do
+      st = Strand.create(prog: "Test", label: "start_transaction_hopper")
+      hop = st.unsynchronized_run
+      expect(hop).to be_a Prog::Base::Hop
+      expect(hop.new_label).to eq "hop_exit"
+      expect(events).to eq [:transaction_start, "hopped"]
+      expect(st.reload.label).to eq "hop_exit"
+    end
+
     it "raises if start_transaction block does not provide flow control" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_no_flow_control")
       expect { st.unsynchronized_run }.to raise_error(Strand::InternalError, "BUG: Prog Test#deferred_transaction_no_flow_control did not provide flow control")
+    end
+
+    it "raises if start_transaction block does not provide flow control inside the transaction around the run" do
+      st = Strand.create(prog: "Test", label: "start_transaction_no_flow_control")
+      expect { st.unsynchronized_run }.to raise_error(Strand::InternalError, "BUG: Prog Test#start_transaction_no_flow_control did not provide flow control")
     end
 
     it "does not run label if before_run provides flow control" do
@@ -408,11 +436,6 @@ RSpec.describe Prog::Base do
 
     it "can render nap" do
       expect(described_class::Nap.new("10").to_s).to eq("nap for 10 seconds")
-    end
-
-    it "can render child run error" do
-      error = RuntimeError.new("bad")
-      expect(described_class::ChildRunError.new(10, error).to_s).to eq("error running child strand: RuntimeError: bad, nap for 10 seconds")
     end
 
     it "can render exit" do
@@ -590,13 +613,14 @@ RSpec.describe Prog::Base do
     it "resolves the page of the budded prog when pop" do
       st = Strand.create(prog: "Test", label: :set_popping_deadline_via_bud)
       st.unsynchronized_run
-      st.unsynchronized_run
+      child = st.children.first
+      child.unsynchronized_run
       expect {
-        st.unsynchronized_run
+        child.unsynchronized_run
       }.to change { Page.active.count }.from(0).to(1)
 
       expect {
-        st.unsynchronized_run
+        child.unsynchronized_run
 
         page_id = Page.first.id
         Strand[page_id].unsynchronized_run

@@ -225,9 +225,9 @@ RSpec.describe Prog::Minio::MinioServerNexus do
   end
 
   describe "#wait_bootstrap_rhizome" do
-    it "donates if bootstrap rhizome continues" do
+    it "naps if bootstrap rhizome continues" do
       Strand.create(parent_id: st.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_bootstrap_rhizome }.to nap(120)
+      expect { nx.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to create_minio_user if bootstrap rhizome is done" do
@@ -266,9 +266,9 @@ RSpec.describe Prog::Minio::MinioServerNexus do
   end
 
   describe "#wait_setup" do
-    it "donates if setup continues" do
+    it "naps if setup continues" do
       Strand.create(parent_id: st.id, prog: "SetupMinio", label: "mount_data_disks", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_setup }.to nap(120)
+      expect { nx.wait_setup }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to wait if setup is done" do
@@ -630,9 +630,9 @@ RSpec.describe Prog::Minio::MinioServerNexus do
   end
 
   describe "#wait_reconfigure" do
-    it "donates if reconfigure continues" do
+    it "naps if reconfigure continues" do
       Strand.create(parent_id: st.id, prog: "SetupMinio", label: "configure_minio", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_reconfigure }.to nap(120)
+      expect { nx.wait_reconfigure }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to wait if reconfigure is done" do
