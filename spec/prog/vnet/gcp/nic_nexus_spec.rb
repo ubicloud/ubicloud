@@ -89,7 +89,7 @@ RSpec.describe Prog::Vnet::Gcp::NicNexus do
         expect(args[:region]).to eq("us-central1")
         expect(args[:address_resource].name).to eq("ubicloud-#{nic.name}")
         expect(args[:address_resource].address_type).to eq("EXTERNAL")
-        expect(args[:address_resource].network_tier).to eq("STANDARD")
+        expect(args[:address_resource].network_tier).to eq("PREMIUM")
         expect(args[:address_resource].labels.to_h).to eq("ubicloud" => "314159")
         op
       end
@@ -97,6 +97,21 @@ RSpec.describe Prog::Vnet::Gcp::NicNexus do
       expect { nx.allocate_static_ip }.to hop("wait_allocate_ip")
       expect(st.stack.first.dig("allocate_ip", "name")).to eq("op-addr-123")
       expect(st.stack.first["gcp_address_name"]).to eq("ubicloud-#{nic.name}")
+    end
+
+    context "with a management NIC" do
+      let(:nic) { Prog::Vnet::NicNexus.assemble(private_subnet.id, name: "test-mgmt-nic", is_management: true).subject }
+
+      it "reserves the static IP at the Standard tier" do
+        op = instance_double(Gapic::GenericLRO::Operation, name: "op-addr-mgmt")
+        expect(addresses_client).to receive(:insert) do |args|
+          expect(args[:address_resource].name).to eq("ubicloud-test-mgmt-nic")
+          expect(args[:address_resource].network_tier).to eq("STANDARD")
+          op
+        end
+
+        expect { nx.allocate_static_ip }.to hop("wait_allocate_ip")
+      end
     end
 
     it "handles AlreadyExistsError on insert by falling back to get" do

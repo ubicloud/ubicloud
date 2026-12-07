@@ -38,6 +38,10 @@ class Nic < Sequel::Model
   def private_ipv4_gateway
     private_subnet.net4.nth(1).to_s + private_subnet.net4.netmask.to_s
   end
+
+  def gcp_ipv4_network_tier
+    (is_management || private_subnet.gcp_github_runner?) ? "STANDARD" : "PREMIUM"
+  end
 end
 
 # Table: nic

@@ -412,7 +412,7 @@ class Prog::Vm::Gcp::Nexus < Prog::Base
       interface.access_configs << Google::Cloud::Compute::V1::AccessConfig.new(
         name: "External NAT",
         type: "ONE_TO_ONE_NAT",
-        network_tier: "STANDARD",
+        network_tier: nic.gcp_ipv4_network_tier,
         **({nat_i_p: gcp_res.static_ip.to_s} if gcp_res.static_ip),
       )
     end
