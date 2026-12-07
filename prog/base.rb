@@ -47,7 +47,7 @@ class Prog::Base
   # Searches the stack for the Prog that caused execution of the code,
   # which can be useful in logging from nested method calls.
   def self.current_prog
-    caller_locations.reverse_each { return it.label if it.label.start_with?("Prog::") && it.label != "Prog::Base#run" }
+    caller_locations.reverse_each { return it.label if it.label.start_with?("Prog::") && !it.label.start_with?("Prog::Base") }
     nil
   end
 
@@ -114,37 +114,37 @@ end
     end
   end
 
+  private def run_before_run_and_label
+    catch(:prog_return) do
+      before_run
+      public_send(strand.label)
+      nil
+    end
+  end
+
+  private def run_prog_return(prog_return)
+    if prog_return.is_a?(Proc)
+      catch(:prog_return) do
+        prog_return.call
+        nil
+      end
+    else
+      prog_return
+    end
+  end
+
   def run
     if transaction_around_run?
       DB.transaction do
         yield SemSnap.use(strand.id) { |snap|
           @snap = snap
-
-          prog_return = catch(:prog_return) do
-            before_run
-            public_send(strand.label)
-            nil
-          end
-
-          if prog_return.is_a?(Proc)
-            prog_return = catch(:prog_return) do
-              prog_return.call
-              nil
-            end
-          end
-
-          prog_return
+          run_prog_return(run_before_run_and_label)
         }
       end
     else
       @snap = SemSnap.new(strand.id, deferred: true)
 
-      prog_return = catch(:prog_return) do
-        before_run
-        nil
-      end
-
-      prog_return ||= catch(:prog_return) { public_send(strand.label) }
+      prog_return = run_before_run_and_label
 
       skip_transaction = case prog_return
       when Nap, Hop
@@ -158,13 +158,7 @@ end
         yield prog_return
       else
         DB.transaction do
-          if prog_return.is_a?(Proc)
-            prog_return = catch(:prog_return) do
-              prog_return.call
-              nil
-            end
-          end
-
+          prog_return = run_prog_return(prog_return)
           @snap.apply
           yield prog_return
         end
