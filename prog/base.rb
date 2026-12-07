@@ -133,9 +133,13 @@ end
     end
   end
 
+  def self.transaction(&)
+    DB.transaction(&)
+  end
+
   def run
     if transaction_around_run?
-      DB.transaction do
+      self.class.transaction do
         yield SemSnap.use(strand.id) { |snap|
           @snap = snap
           run_prog_return(run_before_run_and_label)
@@ -157,7 +161,7 @@ end
         @snap.apply
         yield prog_return
       else
-        DB.transaction do
+        self.class.transaction do
           prog_return = run_prog_return(prog_return)
           @snap.apply
           yield prog_return

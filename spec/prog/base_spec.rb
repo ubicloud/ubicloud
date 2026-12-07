@@ -230,13 +230,9 @@ RSpec.describe Prog::Base do
     let(:events) { [] }
 
     before do
-      allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        if kwargs == {savepoint: true}
-          events << :savepoint_start
-        elsif args.empty? && kwargs.empty?
-          events << :transaction_start
-        end
-        m.call(*args, **kwargs, &block)
+      allow(described_class).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        events << :transaction_start
+        m.call(**kwargs, &block)
       end
       allow(Clog).to receive(:emit).and_wrap_original do |m, message, *args|
         events << message
