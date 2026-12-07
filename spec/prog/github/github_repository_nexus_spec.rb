@@ -343,9 +343,9 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       repository.update(access_key: "key")
       expect(Config).to receive(:enable_github_workflow_poller).and_return(false)
       transaction_started = false
-      allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        transaction_started = true if kwargs == {savepoint: true} || (args.empty? && kwargs.empty?)
-        m.call(*args, **kwargs, &block)
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transaction_started = true
+        m.call(**kwargs, &block)
       end
       st = nx.strand
       expect(st).to receive(:prog_class).and_return(class_double(nx.class, new: nx))
@@ -601,17 +601,11 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       st.update(label: "destroy_cache_entries")
       repository.incr_destroying
       in_transaction = false
-      allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        if kwargs == {savepoint: true} || (args.empty? && kwargs.empty?)
-          begin
-            in_transaction = true
-            m.call(*args, **kwargs, &block)
-          ensure
-            in_transaction = false
-          end
-        else
-          m.call(*args, **kwargs, &block)
-        end
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        in_transaction = true
+        m.call(**kwargs, &block)
+      ensure
+        in_transaction = false
       end
       blob_storage_client = instance_double(Aws::S3::Client)
       allow(Aws::S3::Client).to receive(:new).and_return(blob_storage_client)

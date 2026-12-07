@@ -48,7 +48,7 @@ module ThawedMock
   allow_mocking(Time, :now)
 
   # Database
-  allow_mocking(DB, :[], :get, :copy_table, :transaction)
+  allow_mocking(DB, :[], :get, :copy_table)
 
   # Models
   allow_mocking(Account, :[])
@@ -102,7 +102,7 @@ module ThawedMock
   allow_mocking(VictoriaMetricsResource, :[], :first, :client_for_project)
 
   # Progs
-  allow_mocking(Prog::Base, :current_prog)
+  allow_mocking(Prog::Base, :current_prog, :transaction)
   allow_mocking(Prog::Ai::InferenceEndpointNexus, :assemble, :model_for_id)
   allow_mocking(Prog::Ai::InferenceEndpointReplicaNexus, :assemble)
   allow_mocking(Prog::Ai::InferenceRouterReplicaNexus, :assemble)
