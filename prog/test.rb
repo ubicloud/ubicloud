@@ -256,6 +256,16 @@ class Prog::Test < Prog::Base
     end
   end
 
+  label def deferred_transaction_direct_hopper
+    Clog.emit("deferred_transaction_direct_hopper outside transaction")
+    hop_hop_exit
+  end
+
+  label def deferred_transaction_popper
+    Clog.emit("deferred_transaction_popper outside transaction")
+    pop({msg: "popped"})
+  end
+
   label def deferred_transaction_no_flow_control
     start_transaction {}
   end

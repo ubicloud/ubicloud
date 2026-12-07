@@ -276,8 +276,31 @@ RSpec.describe Prog::Base do
       nap = st.unsynchronized_run
       expect(nap).to be_a Prog::Base::Nap
       expect(nap.seconds).to eq 123
-      expect(events).to eq ["deferred_transaction_napper outside transaction", :transaction_start]
+      expect(events).to eq ["deferred_transaction_napper outside transaction"]
       expect(st.reload.schedule).to be > Time.now + 120
+    end
+
+    it "does not use a transaction when hopping outside of start_transaction" do
+      st = Strand.create(prog: "Test", label: "deferred_transaction_direct_hopper")
+      hop = st.unsynchronized_run
+      expect(hop).to be_a Prog::Base::Hop
+      expect(hop.new_label).to eq "hop_exit"
+      expect(events).to eq ["deferred_transaction_direct_hopper outside transaction", "hopped"]
+      expect(st.reload.label).to eq "hop_exit"
+    end
+
+    it "does not use a transaction when exiting a strand with a parent" do
+      parent = Strand.create(prog: "Test", label: "reaper")
+      st = Strand.create(prog: "Test", label: "deferred_transaction_popper", parent_id: parent.id)
+      expect(st.unsynchronized_run).to be_a Prog::Base::Exit
+      expect(events).to eq ["deferred_transaction_popper outside transaction", "exited"]
+      expect(st.reload.exitval).to eq("msg" => "popped")
+    end
+
+    it "uses a transaction when exiting a strand without a parent" do
+      st = Strand.create(prog: "Test", label: "deferred_transaction_popper")
+      expect(st.unsynchronized_run).to be_a Prog::Base::Exit
+      expect(events).to eq ["deferred_transaction_popper outside transaction", :transaction_start, "exited"]
     end
 
     it "runs start_transaction block inside transaction" do
@@ -318,7 +341,7 @@ RSpec.describe Prog::Base do
       expect(events).to eq [:transaction_start, "before destroy called", "exited"]
     end
 
-    it "applies semaphore decrements inside the transaction" do
+    it "applies semaphore decrements without a transaction when napping" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_decrement_semaphore")
       Semaphore.incr(st.id, :test_semaphore)
       expect(SemSnap).to receive(:new).and_wrap_original do |m, *args, **kwargs|
@@ -331,7 +354,7 @@ RSpec.describe Prog::Base do
       end
       expect { st.unsynchronized_run }
         .to change { Semaphore.where(strand_id: st.id).any? }.from(true).to(false)
-      expect(events).to eq [:transaction_start, :apply]
+      expect(events).to eq [:apply]
     end
   end
 
