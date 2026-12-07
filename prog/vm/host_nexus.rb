@@ -564,12 +564,17 @@ TIMER
   end
 
   label def remove_leaked_vm_homes
+    unless vm_host.location_id == Location::GITHUB_RUNNERS_ID
+      decr_remove_leaked_vm_homes
+      hop_wait
+    end
+
     self.leaked_vm_homes = sshable.cmd(<<~COMMAND).split("\n")
       set -ueo pipefail
       for home in /vm/vm*; do
         name=$(basename "$home")
         [[ $name =~ ^vm[0-9a-z]{6}$ ]] || continue
-        if ! id "$name" &>/dev/null; then
+        if ! id "$name" &>/dev/null && [[ -n $(find "$home" -maxdepth 0 -mmin +60 2>/dev/null) ]]; then
           echo "$home"
         fi
       done
@@ -584,7 +589,7 @@ TIMER
         sshable.cmd(<<~COMMAND, home:)
           set -ueo pipefail
           home=:home
-          if ! id "$(basename "$home")" &>/dev/null; then
+          if ! id "$(basename "$home")" &>/dev/null && [[ -n $(find "$home" -maxdepth 0 -mmin +60 2>/dev/null) ]]; then
             while mountpoint -q "$home/hugepages"; do sudo umount "$home/hugepages"; done
             sudo rm -rf -- "$home"
           fi

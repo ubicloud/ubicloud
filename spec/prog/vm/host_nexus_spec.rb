@@ -523,9 +523,16 @@ RSpec.describe Prog::Vm::HostNexus do
 
   describe "#remove_leaked_vm_homes" do
     it "lists leaked vm homes and hops to remove them" do
-      expect(sshable).to receive(:_cmd).with(/for home in \/vm\/vm\*.*! id "\$name".*echo/m).and_return("/vm/vmleak01\n/vm/vmleak02\n")
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID)
+      expect(sshable).to receive(:_cmd).with(/for home in \/vm\/vm\*.*! id "\$name".*-mmin \+60.*echo/m).and_return("/vm/vmleak01\n/vm/vmleak02\n")
       expect { nx.remove_leaked_vm_homes }.to hop("remove_leaked_vm_home")
       expect(nx.leaked_vm_homes).to eq(["/vm/vmleak01", "/vm/vmleak02"])
+    end
+
+    it "skips hosts that aren't runner hosts" do
+      nx.incr_remove_leaked_vm_homes
+      expect { nx.remove_leaked_vm_homes }.to hop("wait")
+      expect(vm_host.remove_leaked_vm_homes_set?).to be false
     end
   end
 
@@ -537,7 +544,7 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(nx.leaked_vm_homes).to eq(["/vm/vmleak01"])
 
       expect(Clog).to receive(:emit).with("Removing leaked VM home", removing_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home: "/vm/vmleak01"})
-      expect(sshable).to receive(:_cmd).with(/home=\/vm\/vmleak01\n.*! id .*umount "\$home\/hugepages".*rm -rf/m)
+      expect(sshable).to receive(:_cmd).with(/home=\/vm\/vmleak01\n.*! id .*-mmin \+60.*umount "\$home\/hugepages".*rm -rf/m)
       expect { nx.remove_leaked_vm_home }.to hop("remove_leaked_vm_home")
       expect(nx.leaked_vm_homes).to eq([])
 
