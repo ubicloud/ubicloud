@@ -300,6 +300,20 @@ RSpec.describe Clover, "private subnet" do
         expect(private_subnet.reload.connected_subnets.count).to eq(1)
       end
 
+      it "cannot connect to a subnet that uses a different networking data path" do
+        private_subnet
+        ps2 = Prog::Vnet::SubnetNexus.assemble(project.id, name: "dummy-ps-2", location_id: Location::HETZNER_FSN1_ID).subject
+        ps2.update(vpp: true)
+        expect(private_subnet.connected_subnets.count).to eq(0)
+        visit "#{project.path}#{private_subnet.path}/networking"
+
+        select ps2.name, from: "connected-subnet-id"
+        click_button "Connect"
+
+        expect(page).to have_flash_error("Private subnets dummy-ps-1 and dummy-ps-2 cannot be connected because they use different networking data paths")
+        expect(private_subnet.reload.connected_subnets.count).to eq(0)
+      end
+
       it "cannot connect to a subnet in a different location" do
         private_subnet
         ps2 = Prog::Vnet::SubnetNexus.assemble(project.id, name: "dummy-ps-2", location_id: Location::HETZNER_FSN1_ID).subject

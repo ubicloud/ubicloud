@@ -103,6 +103,25 @@ RSpec.describe Prog::Vnet::SubnetNexus do
       expect(ps.name).to eq(ps.ubid[0..7])
     end
 
+    it "creates a kernel subnet when the project flag is unset" do
+      Location[Location::HETZNER_FSN1_ID].update(vpp_subnets: true)
+      ps = described_class.assemble(prj.id)
+      expect(ps.subject.vpp).to be false
+    end
+
+    it "creates a kernel subnet when the location switch is off" do
+      prj.set_ff_vpp_subnets(true)
+      ps = described_class.assemble(prj.id)
+      expect(ps.subject.vpp).to be false
+    end
+
+    it "creates a VPP subnet when the project flag and the location switch are on" do
+      prj.set_ff_vpp_subnets(true)
+      Location[Location::HETZNER_FSN1_ID].update(vpp_subnets: true)
+      ps = described_class.assemble(prj.id)
+      expect(ps.subject.vpp).to be true
+    end
+
     it "uses firewall if provided" do
       fw = Firewall.create(name: "default-firewall", location_id: Location::HETZNER_FSN1_ID, project_id: prj.id)
       ps = described_class.assemble(prj.id, firewall_id: fw.id)
@@ -268,6 +287,16 @@ RSpec.describe Prog::Vnet::SubnetNexus do
       ps = described_class.assemble(prj.id, location_id: aws_location.id, ipv4_range: "10.1.0.0/16", aws_subnet_ipv4_range_size: 20).subject
 
       expect(ps.private_subnet_aws_resource.aws_subnets_dataset.order(:ipv4_cidr).map { it.ipv4_cidr.to_s }).to eq(["10.1.0.0/20", "10.1.16.0/20"])
+    end
+
+    it "creates a kernel subnet in a non-metal location with the switch on" do
+      LocationAz.create(location_id: aws_location.id, az: "a", zone_id: "usw2-az1")
+      aws_location.update(vpp_subnets: true)
+      prj.set_ff_vpp_subnets(true)
+
+      ps = described_class.assemble(prj.id, location_id: aws_location.id, ipv4_range: "10.1.0.0/16").subject
+
+      expect(ps.vpp).to be false
     end
 
     def aws_subnet_cidrs_for(range, az_count)

@@ -101,6 +101,7 @@ end
 #  dns_suffix   | text    |
 #  byoc         | boolean | NOT NULL DEFAULT false
 #  dedicated    | boolean | NOT NULL DEFAULT false
+#  vpp_subnets  | boolean | NOT NULL DEFAULT false
 # Indexes:
 #  location_pkey                         | PRIMARY KEY btree (id)
 #  location_project_id_display_name_uidx | UNIQUE btree (project_id, display_name)

@@ -21,6 +21,14 @@ class Location < Sequel::Model
 
     private
 
+    def gcp_enable_vpp_subnets
+      raise "VPP subnets are only supported in metal locations"
+    end
+
+    def gcp_disable_vpp_subnets
+      raise "VPP subnets are only supported in metal locations"
+    end
+
     def gcp_azs
       v = location_azs_dataset.all
       return v unless v.empty?

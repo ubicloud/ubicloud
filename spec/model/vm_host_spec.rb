@@ -128,6 +128,29 @@ RSpec.describe VmHost do
       vm_host.move_to_location(vm_host.location_id)
       expect(Strand.where(prog: "DownloadBootImage").count).to eq 0
     end
+
+    it "refuses to move a host without a serving VPP into a location with VPP subnets enabled" do
+      target_location = Location[Location::HETZNER_HEL1_ID]
+      target_location.update(vpp_subnets: true)
+
+      expect { vm_host.move_to_location(target_location.id) }
+        .to raise_error(CloverError, /\ACannot move #{vm_host.ubid} to hetzner-hel1, which has VPP subnets enabled: .*#{vm_host.ubid}/)
+      expect(vm_host.reload.location_id).to eq Location::HETZNER_FSN1_ID
+      expect(Strand.where(prog: "DownloadBootImage").count).to eq 0
+    end
+
+    if Config.unfrozen_test?
+      it "moves a host that serves VPP subnets into a location with VPP subnets enabled" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        target_location = Location[Location::HETZNER_HEL1_ID]
+        target_location.update(vpp_subnets: true)
+        vm_host.update(vpp_version: "26.10-ubi1")
+
+        vm_host.move_to_location(target_location.id)
+
+        expect(vm_host.reload.location_id).to eq target_location.id
+      end
+    end
   end
 
   describe "#download_firmware" do
@@ -930,6 +953,55 @@ RSpec.describe VmHost do
       stub_health_checks_pass
       expect(ssh_session).to receive(:_exec!).with(VmHost::VPP_UNIT_PROBE).and_raise(IOError.new("closed stream"))
       expect { vm_host.check_pulse(session:, previous_pulse: {}) }.to raise_error(IOError)
+    end
+  end
+
+  describe "#vpp_serves_subnets?" do
+    it "is false without a recorded version" do
+      expect(vm_host.vpp_serves_subnets?).to be false
+    end
+
+    it "is false for a version that does not serve traffic" do
+      vm_host.update(vpp_version: Prog::SetupVpp::VERSION)
+      expect(vm_host.vpp_serves_subnets?).to be false
+    end
+
+    if Config.unfrozen_test?
+      it "is true for a traffic version" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        vm_host.update(vpp_version: "26.10-ubi1")
+
+        expect(vm_host.vpp_serves_subnets?).to be true
+      end
+    end
+  end
+
+  describe ".vpp_subnet_blockers" do
+    it "reports a host without a recorded version" do
+      expect(described_class.where(id: vm_host.id).vpp_subnet_blockers).to eq(["#{vm_host.ubid} has no VPP that can serve subnets (version: none)"])
+    end
+
+    it "returns nothing for an empty dataset" do
+      expect(described_class.where(id: described_class.generate_uuid).vpp_subnet_blockers).to eq([])
+    end
+
+    if Config.unfrozen_test?
+      it "reports hosts without a serving version or with an open page" do
+        stub_const("Prog::SetupVpp::TRAFFIC_VERSIONS", ["26.10-ubi1"])
+        serving = create_vm_host(vpp_version: "26.10-ubi1")
+        old = create_vm_host(vpp_version: "26.10-release")
+        paged = create_vm_host(vpp_version: "26.10-ubi1")
+        resolved = create_vm_host(vpp_version: "26.10-ubi1")
+        Prog::PageNexus.assemble("down", ["VmHostVppDown", paged.id], paged.ubid, resource_id: paged.id, severity: "warning")
+        Prog::PageNexus.assemble("down", ["VmHostVppDown", resolved.id], resolved.ubid, resource_id: resolved.id, severity: "warning").subject.update(resolved_at: Time.now)
+
+        blockers = described_class.where(id: [serving.id, old.id, paged.id, resolved.id]).vpp_subnet_blockers
+
+        expect(blockers).to contain_exactly(
+          "#{old.ubid} has no VPP that can serve subnets (version: 26.10-release)",
+          "#{paged.ubid} has an open VmHostVppDown page",
+        )
+      end
     end
   end
 

@@ -221,6 +221,7 @@ end
 #  location_id         | uuid                     | NOT NULL
 #  firewall_priority   | integer                  |
 #  nic_ipv4_prefix_len | integer                  |
+#  vpp                 | boolean                  | NOT NULL DEFAULT false
 # Indexes:
 #  vm_private_subnet_pkey                                | PRIMARY KEY btree (id)
 #  private_subnet_id_project_id_location_id_uidx         | UNIQUE btree (id, project_id, location_id)

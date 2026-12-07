@@ -31,7 +31,8 @@ class Prog::Vnet::SubnetNexus < Prog::Base
       ipv4_range = random_private_ipv4(location, project, ipv4_range_size).to_s
     end
     DB.transaction do
-      ps = PrivateSubnet.create_with_id(id, name:, location_id: location.id, net6: ipv6_range, net4: ipv4_range, nic_ipv4_prefix_len:, state: "waiting", project_id:)
+      vpp = (location.metal? && project.get_ff_vpp_subnets && location.vpp_subnets) ? location.lock!(:share).vpp_subnets : false
+      ps = PrivateSubnet.create_with_id(id, name:, location_id: location.id, net6: ipv6_range, net4: ipv4_range, nic_ipv4_prefix_len:, state: "waiting", project_id:, vpp:)
       firewall_dataset = project.firewalls_dataset.where(location_id:)
 
       if firewall_id

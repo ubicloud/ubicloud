@@ -46,6 +46,9 @@ class PrivateSubnet < Sequel::Model
     end
 
     def metal_connect_subnet(subnet)
+      unless vpp == subnet.vpp
+        fail CloverError.new(400, "InvalidRequest", "Private subnets #{name} and #{subnet.name} cannot be connected because they use different networking data paths")
+      end
       ConnectedSubnet.create(subnet_hash(subnet))
       nics.each do |nic|
         create_tunnels(subnet.nics, nic)

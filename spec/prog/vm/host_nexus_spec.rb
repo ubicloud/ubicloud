@@ -704,7 +704,23 @@ RSpec.describe Prog::Vm::HostNexus do
   end
 
   describe "#install_host_vpp" do
-    it "hops to download_boot_images unless install_vpp is set" do
+    it "hops to download_boot_images when install_vpp is unset and the location switch is off" do
+      expect { nx.install_host_vpp }.to hop("download_boot_images")
+    end
+
+    it "pushes SetupVpp when the location switch is on" do
+      vm_host.location.update(vpp_subnets: true)
+      st.update(label: "install_host_vpp")
+      expect { nx.install_host_vpp }.to hop("start", "SetupVpp") { |hop|
+        frame = hop.strand_update_args[:stack].first
+        expect(frame["enable"]).to be true
+        expect(frame["link"]).to eq(["Vm::HostNexus", "install_host_vpp"])
+      }
+    end
+
+    it "hops to download_boot_images once VPP is installed with the location switch on" do
+      vm_host.location.update(vpp_subnets: true)
+      nx.strand.retval = {"msg" => "vpp installed"}
       expect { nx.install_host_vpp }.to hop("download_boot_images")
     end
 

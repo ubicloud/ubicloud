@@ -1768,6 +1768,23 @@ RSpec.describe CloverAdmin do
     expect(downloaded_names).to eq %w[almalinux-10 almalinux-9 debian-12 debian-13 github-ubuntu-2204 github-ubuntu-2404 postgres-ubuntu-2204 postgres-ubuntu-2604 ubuntu-jammy ubuntu-noble ubuntu-resolute].freeze
   end
 
+  it "refuses to move VmHost to a location with VPP subnets enabled" do
+    vmh = Prog::Vm::HostNexus.assemble("127.0.0.2").subject
+    target_location = Location[Location::HETZNER_HEL1_ID]
+    target_location.update(vpp_subnets: true)
+
+    dont_raise_admin_errors do
+      fill_in "UBID, UUID, or prefix:term", with: vmh.ubid
+      click_button "Show Object"
+
+      click_link "Move to Location"
+      select target_location.display_name, from: "location"
+      click_button "Move to Location"
+      expect(page).to have_content "InvalidRequest: Cannot move #{vmh.ubid} to hetzner-hel1, which has VPP subnets enabled:"
+      expect(vmh.reload.location_id).to eq Location::HETZNER_FSN1_ID
+    end
+  end
+
   it "supports moving VmHost to github-runners location and downloading github images" do
     vmh = Prog::Vm::HostNexus.assemble("127.0.0.2").subject
     target_location = Location[Location::GITHUB_RUNNERS_ID]

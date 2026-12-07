@@ -35,6 +35,20 @@ class VmHost < Sequel::Model
   # Vm::HostNexus labels in which the host may be down
   DOWN_STRAND_LABELS = %w[unavailable prep_reboot reboot prep_hardware_reset hardware_reset].freeze
 
+  dataset_module do
+    def vpp_subnet_blockers
+      versions = select_hash(:id, :vpp_version)
+      down = Page.active.where(tag: versions.keys.map { Page.generate_tag("VmHostVppDown", it) }).select_map(:resource_id)
+      versions.filter_map do |id, version|
+        if !Prog::SetupVpp::TRAFFIC_VERSIONS.include?(version)
+          "#{UBID.to_ubid(id)} has no VPP that can serve subnets (version: #{version || "none"})"
+        elsif down.include?(id)
+          "#{UBID.to_ubid(id)} has an open VmHostVppDown page"
+        end
+      end
+    end
+  end
+
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
   end
@@ -548,6 +562,10 @@ class VmHost < Sequel::Model
     {vpp: reading, vpp_rpt: rpt, vpp_chg: chg}
   end
 
+  def vpp_serves_subnets?
+    Prog::SetupVpp::TRAFFIC_VERSIONS.include?(vpp_version)
+  end
+
   # DNS egress failures page (severity warning) instead of feeding the
   # up/down pulse: an upstream DNS family outage must not make a healthy
   # host look down, but it silently halves the failover margin of the
@@ -602,16 +620,23 @@ class VmHost < Sequel::Model
       Clog.emit("VmHost is already in this location")
       return
     end
-    target_location = Location.with_pk!(target_location_id)
+    DB.transaction do
+      lock!(:no_key_update)
+      target_location = Location.with_pk!(target_location_id).lock!(:share)
 
-    target_image_names = %w[github-ubuntu-2404 github-ubuntu-2204].freeze
-    target_image_names += %w[ubuntu-resolute ubuntu-noble ubuntu-jammy almalinux-10 almalinux-9 debian-13 debian-12 postgres-ubuntu-2204 postgres-ubuntu-2604].freeze unless target_location.id == Location::GITHUB_RUNNERS_ID
+      if target_location.vpp_subnets && !(blockers = self.class.where(id:).vpp_subnet_blockers).empty?
+        fail CloverError.new(400, "InvalidRequest", "Cannot move #{ubid} to #{target_location.name}, which has VPP subnets enabled: #{blockers.join("; ")}")
+      end
 
-    DB.ignore_duplicate_queries do
-      target_image_names.each { |image_name| download_boot_image(image_name) }
+      target_image_names = %w[github-ubuntu-2404 github-ubuntu-2204].freeze
+      target_image_names += %w[ubuntu-resolute ubuntu-noble ubuntu-jammy almalinux-10 almalinux-9 debian-13 debian-12 postgres-ubuntu-2204 postgres-ubuntu-2604].freeze unless target_location.id == Location::GITHUB_RUNNERS_ID
+
+      DB.ignore_duplicate_queries do
+        target_image_names.each { |image_name| download_boot_image(image_name) }
+      end
+
+      update(location_id: target_location.id)
     end
-
-    update(location_id: target_location.id)
   end
 end
 

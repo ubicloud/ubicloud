@@ -25,4 +25,10 @@ RSpec.describe Clover, "cli ps connect" do
     expect(cli(%W[ps eu-central-h1/test-ps connect test-ps], status: 400)).to eq "! Unexpected response status: 400\nDetails: Cannot connect private subnet to itself\n"
     expect(ConnectedSubnet.count).to eq 0
   end
+
+  it "errors if attempting to connect subnets that use different networking data paths" do
+    @ps2.update(vpp: true)
+    expect(cli(%W[ps eu-central-h1/test-ps connect test-ps2], status: 400)).to eq "! Unexpected response status: 400\nDetails: Private subnets test-ps and test-ps2 cannot be connected because they use different networking data paths\n"
+    expect(ConnectedSubnet.count).to eq 0
+  end
 end

@@ -14,6 +14,7 @@ class Prog::SetupVpp < Prog::Base
   SHA256 = {
     ["ubuntu-24.04", "x64"] => "3fb2e6a3817824f9825766de0eaa38c48af71331832ad993f18425e23b2d5f7a",
   }.freeze
+  TRAFFIC_VERSIONS = [].freeze
 
   def self.package_key(os_version, arch)
     "vpp-#{os_version}-#{arch}-#{VERSION}.tar.gz"
@@ -22,7 +23,7 @@ class Prog::SetupVpp < Prog::Base
   label def start
     register_deadline(nil, 10 * 60, message: "finish setting up vpp")
     hop_reserve_cpus if enable
-    hop_uninstall
+    hop_prepare_uninstall
   end
 
   # The reservation is DB only, so the host lock is not held across the SSH call.
@@ -59,6 +60,7 @@ class Prog::SetupVpp < Prog::Base
         stdin: JSON.generate({version: VERSION, url:, sha256:, main_cpu:, worker_cpus:}),
       )
     rescue Sshable::SshError => ex
+      vm_host.update(vpp_version: nil)
       stderr = ex.stderr.to_s
       stderr = ex.message if stderr.empty?
       give_up("install", stderr)
@@ -67,6 +69,18 @@ class Prog::SetupVpp < Prog::Base
     vm_host.update(vpp_version: VERSION)
     Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
     pop "vpp installed"
+  end
+
+  # DB only: the version is withdrawn before the host changes.
+  label def prepare_uninstall
+    vm_host.lock!(:no_key_update)
+    location = vm_host.location.lock!(:share)
+    give_up("uninstall", "#{location.name} has VPP subnets enabled") if location.vpp_subnets
+    unless Nic.where(vm_id: vm_host.vms_dataset.select(:id), private_subnet_id: PrivateSubnet.where(vpp: true).select(:id)).empty?
+      give_up("uninstall", "host runs VMs in VPP subnets")
+    end
+    vm_host.update(vpp_version: nil)
+    hop_uninstall
   end
 
   label def uninstall
@@ -79,9 +93,7 @@ class Prog::SetupVpp < Prog::Base
     end
 
     released = vm_host.cpus_dataset.where(vpp: true).update(vpp: false)
-    attrs = {vpp_version: nil}
-    attrs[:used_cores] = Sequel[:used_cores] - 1 if released > 0
-    vm_host.this.update(attrs)
+    vm_host.this.update(used_cores: Sequel[:used_cores] - 1) if released > 0
     Page.from_tag_parts("VppSetupFailed", vm_host.ubid)&.incr_resolve
     pop "vpp uninstalled"
   end
