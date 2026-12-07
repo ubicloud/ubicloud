@@ -520,16 +520,14 @@ RSpec.describe Scheduling::Dispatcher do
     end
 
     it "does not print Strand::RunError exceptions, as those are already logged" do
-      st = Strand.create(prog: "Test", label: "bud_failer", schedule: Time.now - 10, lease: Time.now - 10)
+      st = Strand.create(prog: "Test", label: "failer", schedule: Time.now - 10, lease: Time.now - 10)
       telemetry_db
 
       msgs = []
       expect(Clog).to receive(:emit) do |msg, args|
         msgs << msg
-        if msg == "exception terminates strand run"
-          expect(Strand[args[:strand_error][:strand]].parent_id).to eq st.id
-        end
-      end.at_least(:once)
+        expect(args[:strand_error][:strand]).to eq st.ubid
+      end
 
       start_queue = Queue.new
       finish_queue = Queue.new
@@ -540,7 +538,7 @@ RSpec.describe Scheduling::Dispatcher do
       expect(finish_queue.pop(true)).to be true
       expect(current_strands).to be_empty
 
-      expect(msgs).to eq ["hopped", "exception terminates strand run"]
+      expect(msgs).to eq ["exception terminates strand run"]
     end
   end
 end

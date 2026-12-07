@@ -67,7 +67,7 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
       st = described_class.assemble(repository.id)
       in_transaction = false
       allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        if kwargs == {savepoint: true}
+        if kwargs == {savepoint: true} || (args.empty? && kwargs.empty?)
           begin
             in_transaction = true
             m.call(*args, **kwargs, &block)

@@ -284,10 +284,10 @@ RSpec.describe Prog::Kubernetes::ProvisionKubernetesNode do
       expect { prog.wait_bootstrap_rhizome }.to hop("assign_role")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       st.update(prog: "Kubernetes::ProvisionKubernetesNode", label: "wait_bootstrap_rhizome", stack: [{}])
       Strand.create(parent_id: st.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { prog.wait_bootstrap_rhizome }.to nap(120)
+      expect { prog.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
   end
 

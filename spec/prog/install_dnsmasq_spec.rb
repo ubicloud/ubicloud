@@ -20,10 +20,10 @@ RSpec.describe Prog::InstallDnsmasq do
   end
 
   describe "#wait_downloads" do
-    it "donates if any sub-progs are still running" do
+    it "naps if any sub-progs are still running" do
       st.update(label: "wait_downloads", stack: [{}])
       Strand.create(parent_id: st.id, prog: "InstallDnsmasq", label: "install_build_dependencies", stack: [{}], lease: Time.now + 10)
-      expect { idm.wait_downloads }.to nap(120)
+      expect { idm.wait_downloads }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to compile_and_install when the downloads are done" do
