@@ -137,16 +137,28 @@ end
 
       prog_return ||= catch(:prog_return) { public_send(strand.label) }
 
-      DB.transaction(savepoint: true) do
-        if prog_return.is_a?(Proc)
-          prog_return = catch(:prog_return) do
-            prog_return.call
-            nil
-          end
-        end
+      skip_transaction = case prog_return
+      when Nap, Hop
+        true
+      when Exit
+        strand.parent_id
+      end
 
+      if skip_transaction
         @snap.apply
         yield prog_return
+      else
+        DB.transaction(savepoint: true) do
+          if prog_return.is_a?(Proc)
+            prog_return = catch(:prog_return) do
+              prog_return.call
+              nil
+            end
+          end
+
+          @snap.apply
+          yield prog_return
+        end
       end
     end
   end
