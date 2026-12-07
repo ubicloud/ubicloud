@@ -48,11 +48,11 @@ RSpec.describe Prog::Kubernetes::UpgradeKubernetesNode do
       expect { prog.before_run }.to exit({"msg" => "upgrade cancelled"})
     end
 
-    it "donates when kubernetes cluster is deleted and but has a child" do
+    it "naps when kubernetes cluster is deleted and but has a child" do
       st.update(label: "somestep")
       Strand.create(parent_id: st.id, prog: "Kubernetes::ProvisionKubernetesNode", label: "start", stack: [{}], lease: Time.now + 10)
       prog.kubernetes_cluster.strand.update(label: "destroy")
-      expect { prog.before_run }.to nap(120)
+      expect { prog.before_run }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -74,10 +74,10 @@ RSpec.describe Prog::Kubernetes::UpgradeKubernetesNode do
   end
 
   describe "#wait_new_node" do
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       st.update(label: "wait_new_node")
       Strand.create(parent_id: st.id, prog: "Kubernetes::ProvisionKubernetesNode", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { prog.wait_new_node }.to nap(120)
+      expect { prog.wait_new_node }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to wait_node_ready if there are no sub-programs running" do

@@ -109,15 +109,6 @@ class Prog::Test < Prog::Base
     fail "failure"
   end
 
-  label def bud_failer
-    bud self.class, frame, :failer
-    hop_reaper
-  end
-
-  label def short_napper
-    nap(12)
-  end
-
   label def napper
     nap(123)
   end
@@ -142,16 +133,6 @@ class Prog::Test < Prog::Base
 
   label def invalid_hop_target
     dynamic_hop :black_hole
-  end
-
-  label def bud_short_napper
-    bud self.class, frame, :short_napper
-    hop_reaper
-  end
-
-  label def bud_short_nappers
-    2.times { bud self.class, frame, :short_napper }
-    hop_reaper
   end
 
   label def bud_napper
@@ -246,6 +227,14 @@ class Prog::Test < Prog::Base
   label def deferred_transaction_napper
     Clog.emit("deferred_transaction_napper outside transaction")
     nap(123)
+  end
+
+  label def start_transaction_hopper
+    start_transaction { hop_hop_exit }
+  end
+
+  label def start_transaction_no_flow_control
+    start_transaction {}
   end
 
   label def deferred_transaction_hopper

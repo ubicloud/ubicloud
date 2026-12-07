@@ -340,10 +340,10 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
       expect { nx.wait_control_plane_node }.to hop("bootstrap_control_plane_nodes")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       st.update(label: "wait_control_plane_node")
       Strand.create(parent_id: st.id, prog: "Kubernetes::ProvisionKubernetesNode", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_control_plane_node }.to nap(120)
+      expect { nx.wait_control_plane_node }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -677,10 +677,10 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
       expect { nx.wait_upgrade }.to hop("upgrade")
     end
 
-    it "donates if there are sub-programs running" do
+    it "naps if there are sub-programs running" do
       st.update(label: "destroy")
       Strand.create(parent_id: st.id, prog: "Kubernetes::ProvisionKubernetesNode", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_upgrade }.to nap(120)
+      expect { nx.wait_upgrade }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -1085,10 +1085,10 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
   end
 
   describe "#destroy" do
-    it "donates if there are sub-programs running (Provision...)" do
+    it "naps if there are sub-programs running (Provision...)" do
       st.update(label: "destroy")
       Strand.create(parent_id: st.id, prog: "Kubernetes::ProvisionKubernetesNode", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.destroy }.to nap(120)
+      expect { nx.destroy }.to nap(Strand::REAP_NAP)
     end
 
     it "naps until all nodepools are gone" do

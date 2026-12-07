@@ -114,17 +114,26 @@ end
     end
   end
 
-  def run(&)
+  def run
     if transaction_around_run?
-      DB.transaction(savepoint: true) do
+      DB.transaction do
         yield SemSnap.use(strand.id) { |snap|
           @snap = snap
 
-          catch(:prog_return) do
+          prog_return = catch(:prog_return) do
             before_run
             public_send(strand.label)
             nil
           end
+
+          if prog_return.is_a?(Proc)
+            prog_return = catch(:prog_return) do
+              prog_return.call
+              nil
+            end
+          end
+
+          prog_return
         }
       end
     else
@@ -148,7 +157,7 @@ end
         @snap.apply
         yield prog_return
       else
-        DB.transaction(savepoint: true) do
+        DB.transaction do
           if prog_return.is_a?(Proc)
             prog_return = catch(:prog_return) do
               prog_return.call
@@ -309,21 +318,6 @@ end
     end
   end
 
-  # Subclass of Nap used by #reap to pass the exception raised by a child strand
-  # run through as a Nap, and have it later be reraised inside Strand#run.
-  class ChildRunError < Nap
-    attr_reader :exception
-
-    def initialize(seconds, exception)
-      @exception = exception
-      super(seconds)
-    end
-
-    def to_s
-      "error running child strand: #{exception.class}: #{exception.message}, #{super}"
-    end
-  end
-
   def frame
     @frame ||= strand.stack.first.dup.freeze
   end
@@ -374,17 +368,16 @@ end
   # If there are still active children:
   #
   # * If fallthrough is true: returns nil
-  # * If nap is given: naps for given time
-  # * Otherwise, donates to run a child process
+  # * Otherwise, naps for given or default amount of time
   #
-  # fallthrough: :when_idle naps or donates while children are active,
+  # fallthrough: :when_idle naps while children are active,
   # then returns nil once none remain, so a caller can wait for children
   # and continue in place.
   def reap(hop = nil, reaper: nil, nap: nil, fallthrough: false, strand: self.strand, prog: nil)
     dataset = strand.children_dataset
     dataset = dataset.where(prog:) if prog
     children = dataset
-      .order(:schedule)
+      .by_schedule
       .select_append(Sequel.lit("lease < now() AND exitval IS NOT NULL").as(:reapable))
       .all
 
@@ -417,71 +410,8 @@ end
 
     fallthrough = false if fallthrough == :when_idle && !active_children.empty?
     unless fallthrough
-      # Parent is not a leaf, nap for given time, or donate if no
-      # nap time is given.
-      if nap
-        nap(nap)
-      else
-        active_children.each do |child|
-          begin
-            result = child.run
-          rescue => ex
-            nil
-          else
-            next unless result
-          end
-
-          if result.is_a?(Nap) || ex
-            seconds = if active_children.length == 1 && ex.nil?
-              # For a single active child napping, parent can nap for as long as the child naps,
-              # since the expectation is there will not be anything to do until then.
-              result.seconds
-            else
-              # For multiple active children, if a single child is napping, it's possible the
-              # other children are immediately runnable. However, you don't want to busy
-              # wait on multiple children. Nap until the time of the earliest scheduled child
-              # that isn't currently running. If all children are running, nap for 120 seconds
-              strand.children_dataset
-                .where(Sequel[:lease] < Sequel::CURRENT_TIMESTAMP)
-                .min(Sequel.extract(:epoch, Sequel[:schedule] - Sequel.function(:clock_timestamp))) || 121
-            end
-
-            # Remove a 10th of a second so it is likely the parent will run the child.
-            seconds -= 0.1
-
-            # Nap for a minimum of 0.1 seconds and a maximum of 120 seconds in any case.
-            # The 0.1 seconds is to avoid busy waiting.
-            seconds = seconds.clamp(0.1, 120)
-
-            if ex
-              prog_return(ChildRunError.new(seconds, ex))
-            else
-              nap(seconds)
-            end
-          else
-            # A non-nap (e.g. Exit or Hop) happened, so the state changed, and
-            # it makes sense to rerun the strand immediately.
-            nap 0
-          end
-        end
-
-        schedule = strand.schedule
-
-        # Lock this parent strand. This is run inside a transaction,
-        # and will make exited child strands attempting to update the
-        # parent's schedule block until the transaction commits.
-        strand.lock!(:no_key_update)
-
-        # lock! does an implicit reload, so check the new schedule
-        new_schedule = strand.schedule
-
-        # In case the exiting child updated the parent schedule before
-        # the lock, check whether the schedule changed. If the schedule
-        # changed, assume it was set to CURRENT_TIMESTAMP, and nap 0.
-        # Otherwise, nap for 120s and rely on the exiting child strand
-        # scheduling this parent sooner in most cases.
-        nap((schedule != new_schedule) ? 0 : 120)
-      end
+      # Parent is not a leaf, nap for given time.
+      nap(nap || Strand::REAP_NAP)
     end
   end
 

@@ -515,9 +515,9 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.wait_upgrade_ubiblk }.to hop("wait")
     end
 
-    it "donates its time while the setup is running" do
+    it "naps while the setup is running" do
       Strand.create(parent_id: st.id, prog: "Storage::SetupVhostBlockBackend", label: "start", lease: Time.now + 10)
-      expect { nx.wait_upgrade_ubiblk }.to nap(120)
+      expect { nx.wait_upgrade_ubiblk }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -625,9 +625,9 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.wait_prep }.to raise_error KeyError, "key not found: \"arch\""
     end
 
-    it "donates to children if they are not exited yet" do
+    it "naps if children are not exited yet" do
       Strand.create(parent_id: st.id, prog: "LearnCpu", label: "start", lease: Time.now + 10)
-      expect { nx.wait_prep }.to nap(120)
+      expect { nx.wait_prep }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -660,9 +660,9 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.wait_storage_backend }.to hop("download_boot_images")
     end
 
-    it "donates its time while the backend is being set up" do
+    it "naps while the backend is being set up" do
       Strand.create(parent_id: st.id, prog: "Storage::SetupVhostBlockBackend", label: "start", lease: Time.now + 10)
-      expect { nx.wait_storage_backend }.to nap(120)
+      expect { nx.wait_storage_backend }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -680,9 +680,9 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.wait_download_boot_images }.to hop("patch")
     end
 
-    it "donates its time if child strands are still running" do
+    it "naps if child strands are still running" do
       Strand.create(parent_id: st.id, prog: "DownloadBootImage", label: "start", lease: Time.now + 10)
-      expect { nx.wait_download_boot_images }.to nap(120)
+      expect { nx.wait_download_boot_images }.to nap(Strand::REAP_NAP)
     end
   end
 
