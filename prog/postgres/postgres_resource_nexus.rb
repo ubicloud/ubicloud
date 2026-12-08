@@ -67,6 +67,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     end
 
     DB.transaction do
+      extension_config = {}
       if parent
         # Serializes the password copy against a concurrent reset
         parent.lock!
@@ -75,6 +76,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
           fail Validation::ValidationFailed.new({version: "Version must be the same as the parent"})
         end
 
+        extension_config = parent.extension_config
         superuser_password = parent.superuser_password
         timeline_id = parent.timeline.id
         timeline_access = "fetch"
@@ -122,7 +124,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
         target_storage_size_gib:, server_cert:, server_cert_key:, superuser_password:,
         ha_type:, target_version:, parent_id:, tags:, restore_target:,
         hostname_version:, user_config:, pgbouncer_user_config:, target_image_family:,
-        preferred_availability_zone_id:, required_availability_zone_id:)
+        preferred_availability_zone_id:, required_availability_zone_id:, extension_config:)
 
       if need_initial_cert_id
         strand_frame["current_cert_id"] = strand_frame["initial_cert_id"] = Prog::Vnet::CertNexus.assemble(
