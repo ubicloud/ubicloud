@@ -54,7 +54,12 @@ RSpec.describe Prog::LearnGpuPartitions do
       },
     }
     yield list if block_given?
-    expect(lgp.sshable).to receive(:_cmd).with("/usr/bin/fmpm -l").and_return(JSON.generate(list))
+    expect(lgp.sshable).to receive(:_cmd).with("/usr/bin/fmpm -l").and_return(<<~OUTPUT)
+      [Dec 08 2026 19:18:39.412775] [INFO] [tid 44372] received fmConnectParams_t version `2000110`
+      [Dec 08 2026 19:18:39.412833] [INFO] [tid 44372] successfully interpreted fmConnectParams_t
+      #{JSON.pretty_generate(list)}
+      [Dec 08 2026 19:18:39.413021] [INFO] [tid 44372] disconnected {"status" : 0}
+    OUTPUT
   end
 
   def expect_fmpm(present: true)
@@ -110,6 +115,14 @@ RSpec.describe Prog::LearnGpuPartitions do
     expect_fmpm
     expect_nvidia_smi(nvidia_smi_gpu("00000000:12:00.0", 5, with_bus_id: false))
     expect { lgp.start }.to raise_error RuntimeError, "BUG: no PCI bus ID and module ID in nvidia-smi output for GPU 00000000:12:00.0"
+  end
+
+  it "fails if fmpm prints no JSON" do
+    gpus
+    expect_fmpm
+    expect_nvidia_smi(nvidia_smi_gpu("00000000:12:00.0", 5))
+    expect(lgp.sshable).to receive(:_cmd).with("/usr/bin/fmpm -l").and_return("[Dec 08 2026 19:18:39.412775] [ERROR] [tid 44372] failed to connect to fabric manager\n")
+    expect { lgp.start }.to raise_error RuntimeError, "BUG: no JSON in fmpm output"
   end
 
   it "fails if a partition does not list all of its GPUs" do
