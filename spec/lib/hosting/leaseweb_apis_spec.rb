@@ -185,6 +185,25 @@ RSpec.describe Hosting::LeasewebApis do
       expect(leaseweb_apis.pull_inventory[:storage]).to eq "4x 8TB SAS + 2x 1.92TB SATA SSD"
     end
 
+    it "raises for a monthly price that is not positive, finite, and reasonably sized" do
+      ["0", "-1", "NaN", "Infinity", "1e10", "1e-7", "1e1000000", "1e-1000000"].each do |price|
+        stub_inventory_server(contract: {pricePerFrequency: price})
+        expect { leaseweb_apis.pull_inventory }.to raise_error(RuntimeError, "invalid monthly price: #{price.inspect}")
+      end
+    end
+
+    it "accepts monthly prices at the bounds of the allowed range" do
+      ["0.000001", "999999999.99"].each do |price|
+        stub_inventory_server(contract: {pricePerFrequency: price})
+        expect(leaseweb_apis.pull_inventory[:monthly_price]).to eq BigDecimal(price)
+      end
+    end
+
+    it "does not validate the price for a contract that does not bill monthly" do
+      stub_inventory_server(contract: {billingCycle: 3, pricePerFrequency: "1e1000000"})
+      expect(leaseweb_apis.pull_inventory[:monthly_price]).to be_nil
+    end
+
     it "omits the price for a contract that does not bill monthly" do
       stub_inventory_server(contract: {billingCycle: 3})
       inventory = leaseweb_apis.pull_inventory
