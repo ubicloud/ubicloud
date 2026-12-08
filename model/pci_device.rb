@@ -40,7 +40,7 @@ class PciDevice < Sequel::Model
   end
 
   def name
-    PciDevice.device_name(device)
+    (vendor == "15b3" && device == "1023") ? "NVIDIA ConnectX-8" : PciDevice.device_name(device)
   end
 end
 
