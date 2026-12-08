@@ -405,7 +405,7 @@ class Clover < Roda
     check_csrf? false
 
     clover_domain = URI(Config.base_url).host.freeze
-    ::OmniAuth.config.allowed_hosts = [Config.test? ? "www.example.com" : clover_domain] # simplecov:disable
+    ::OmniAuth.config.allowed_hosts = Config.test? ? ["www.example.com", "admin.ubicloud.com"] : [clover_domain, URI(Config.admin_url).host] # simplecov:disable
     domain clover_domain
     base_url Config.base_url
     transaction_opts do
