@@ -1187,6 +1187,18 @@ RSpec.describe Scheduling::Allocator do
       expect { al2.update(vm2) }.to raise_error(RuntimeError, "concurrent GPU allocation")
     end
 
+    it "fails an allocation of gpus if a concurrent allocation took one of them, with other devices in their iommu groups" do
+      [3, 4].each do |group|
+        PciDevice.create(vm_host_id: VmHost.first.id, slot: "0#{group}:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 0, iommu_group: group)
+        PciDevice.create(vm_host_id: VmHost.first.id, slot: "0#{group}:00.1", device_class: "0403", vendor: "10de", device: "22bc", numa_node: 0, iommu_group: group)
+      end
+      vm1 = create_vm
+      vm2 = create_vm
+      al = Al::Allocation.ranked_allocations(create_req(vm1, vol, gpu_count: 2)).first
+      PciDevice.where(iommu_group: 3).update(vm_id: vm2.id)
+      expect { al.update(vm1) }.to raise_error(RuntimeError, "concurrent GPU allocation")
+    end
+
     it "fails concurrent allocations of gpu partitions" do
       pci = PciDevice.create(vm_host_id: VmHost.first.id, slot: "01:00.0", device_class: "0302", vendor: "vd", device: "27b0", numa_node: 0, iommu_group: 3)
       gp = GpuPartition.create(vm_host_id: VmHost.first.id, vm_id: nil, partition_id: 1, gpu_count: 1)
