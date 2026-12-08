@@ -1003,6 +1003,25 @@ RSpec.describe Scheduling::Allocator do
       expect(vmh.pci_devices.map { it.vm_id }).to eq([vm.id, vm.id])
     end
 
+    it "allocates the NICs paired with the GPUs, and leaves those of GPUs in other VMs alone" do
+      vm = create_vm
+      vmh = VmHost.first
+      gpus = [104, 72, 47].map.with_index(1) do |iommu_group, i|
+        PciDevice.create(vm_host_id: vmh.id, slot: "#{i}c:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 0, iommu_group:)
+      end
+      nics = gpus.map.with_index(1) do |gpu, i|
+        PciDevice.create(vm_host_id: vmh.id, slot: "#{i}9:00.0", device_class: "0207", vendor: "15b3", device: "1023", numa_node: 0, iommu_group: 200 + i, gpu_id: gpu.id)
+      end
+      other_vm = create_vm(vm_host_id: vmh.id, local_vetho_ip: "169.254.0.10")
+      gpus[1].update(vm_id: other_vm.id)
+      storage_volumes = [{"size_gib" => 85, "use_bdev_ubi" => false, "encrypted" => true, "boot" => false}]
+      create_storage_volumes(vm, storage_volumes)
+      described_class.allocate(vm, storage_volumes, gpu_count: 2)
+      expect(vm.pci_devices.map(&:slot)).to contain_exactly("1c:00.0", "19:00.0", "3c:00.0", "39:00.0")
+      expect(other_vm.pci_devices.map(&:slot)).to eq(["2c:00.0"])
+      expect(nics[1].reload.vm_id).to be_nil
+    end
+
     it "prefers gpus on single numa node" do
       vm = create_vm
       vmh = VmHost.first

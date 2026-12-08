@@ -721,7 +721,7 @@ DNSMASQ_CONF
       gpus.each { |bdf, _| bind_driver(bdf, "vfio-pci") }
     end
 
-    gpus.each { |_, iommu_group| chown_vfio(iommu_group) }
+    (gpus + @ib_devices).map { |_, iommu_group| iommu_group }.uniq.each { |iommu_group| chown_vfio(iommu_group) }
   end
 
   def install_systemd_unit(max_vcpus, cpu_topology, mem_gib, storage_params, nics, pci_devices, slice_name, cpu_percent_limit, boot_image)
@@ -942,12 +942,12 @@ DNSMASQ_SERVICE
       ]
     }
 
-    unpaired = @ib_devices.reject { |_, group| pci_devices.any? { |_, g| g == group } }
-    fail "BUG: no GPU in the IOMMU group of #{unpaired.map(&:first).join(", ")}" unless unpaired.empty?
+    unpaired = @ib_devices.reject { |_, _, gpu_group| pci_devices.any? { |_, g| g == gpu_group } }
+    fail "BUG: no GPU for #{unpaired.map(&:first).join(", ")}" unless unpaired.empty?
 
     pci_parts = pci_devices.map.with_index(1) do |(bdf, iommu_group), i|
       root_port = "-device pcie-root-port,id=rp#{i},slot=#{i},chassis=#{i},bus=pcie.0,hotplug=off"
-      nics = @ib_devices.select { |_, group| group == iommu_group }
+      nics = @ib_devices.select { |_, _, gpu_group| gpu_group == iommu_group }
       if nics.empty?
         [root_port, "-device vfio-pci,host=0000:#{bdf},bus=rp#{i},addr=0x0"]
       else

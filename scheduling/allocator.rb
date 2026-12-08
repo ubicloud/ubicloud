@@ -746,6 +746,11 @@ module Scheduling::Allocator
         .update(vm_id: vm.id)
       fail "concurrent GPU allocation" if allocated.count { PciDevice::GPU_CLASSES.include?(it[:device_class]) } < @requested
 
+      PciDevice.dataset
+        .where(vm_host_id: vm_host.id, vm_id: nil)
+        .where(gpu_id: PciDevice.where(vm_id: vm.id).select(:id))
+        .update(vm_id: vm.id)
+
       if @partition
         fail "concurrent GPU partition allocation" if
         GpuPartition
