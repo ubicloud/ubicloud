@@ -473,6 +473,14 @@ TIMER
       hop_disable_veth_gro
     end
 
+    when_enable_vpp_set? do
+      hop_enable_vpp
+    end
+
+    when_disable_vpp_set? do
+      hop_disable_vpp
+    end
+
     when_upgrade_ubiblk_set? do
       hop_upgrade_ubiblk
     end
@@ -540,6 +548,24 @@ TIMER
     end
 
     push Prog::SetupVethGro, {"enable" => false}
+  end
+
+  label def enable_vpp
+    if retval
+      decr_enable_vpp
+      hop_wait
+    end
+
+    push Prog::SetupVpp, {"enable" => true}
+  end
+
+  label def disable_vpp
+    if retval
+      decr_disable_vpp
+      hop_wait
+    end
+
+    push Prog::SetupVpp, {"enable" => false}
   end
 
   label def upgrade_ubiblk
