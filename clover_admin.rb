@@ -338,6 +338,9 @@ class CloverAdmin < Roda
     semaphores.map { "#{klass.name} - #{it}" }
   end.freeze
 
+  # POST paths still allowed for read-only (viewer) admin accounts.
+  VIEWER_ALLOWED_POST_PATHS = ["/theme/"].freeze
+
   skip_webauthn_requirement = Config.development? && Config.clover_admin_development_no_webauthn?
   admin_oidc_provider_id = Config.clover_admin_oidc_provider_id
 
@@ -418,7 +421,7 @@ class CloverAdmin < Roda
       # checked before an identity or account is created.
       before_omniauth_callback_route do
         groups = omniauth_info["groups"]
-        unless omniauth_email && (Array(groups) & Config.clover_admin_oidc_groups).any?
+        unless omniauth_email && (Array(groups) & (Config.clover_admin_oidc_groups + Config.clover_admin_oidc_viewer_groups)).any?
           provider = request.env["clover.oidc_provider"]
           Clog.emit("Admin OIDC login rejected", {admin_oidc_login_rejected: {email: omniauth_email, groups:, groups_claim: provider.groups_claim, group_prefix: provider.group_prefix}})
           set_redirect_error_flash "Your account is not allowed to access the admin site"
@@ -435,6 +438,12 @@ class CloverAdmin < Roda
       # Accounts created by OIDC login have no password, and must not be able
       # to set one, as password logins skip the IdP group checks.
       change_password_requires_password? true
+
+      after_login do
+        if omniauth_auth && (Array(omniauth_info["groups"]) & Config.clover_admin_oidc_groups).empty?
+          session["admin_viewer"] = true
+        end
+      end
     end
     # simplecov:enable
 
@@ -1824,6 +1833,13 @@ class CloverAdmin < Roda
     # The IdP is relied on for the second factor of OIDC logins.
     oidc_login = admin_oidc_provider_id && rodauth.authenticated_by.include?("omniauth")
     rodauth.require_two_factor_setup unless skip_webauthn_requirement || oidc_login
+
+    if admin_oidc_provider_id && session["admin_viewer"] && r.post? && !r.path_info.start_with?(*VIEWER_ALLOWED_POST_PATHS)
+      response.status = 403
+      @page_title = "Your account has read-only access"
+      response.write(view(content: ""))
+      r.halt
+    end
 
     r.exception_page_assets if Config.development?
     # simplecov:enable
