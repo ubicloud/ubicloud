@@ -240,6 +240,17 @@ class PostgresResource < Sequel::Model
     target_standby_count + 1
   end
 
+  # Once the upgrade pins its candidate, image updates can no longer swap it
+  # out from under the fenced primary.
+  def upgrade_candidate_server
+    pinned_id = upgrade_candidate_semaphores.get(:strand_id)
+    pinned_id ? servers.find { it.id == pinned_id } : eligible_upgrade_candidate_server
+  end
+
+  def upgrade_candidate_semaphores
+    Semaphore.where(strand_id: servers.map(&:id), name: "upgrade_candidate")
+  end
+
   def has_enough_fresh_servers?
     if version.to_i < target_version.to_i
       !upgrade_candidate_server.nil?
@@ -955,7 +966,7 @@ class PostgresResource < Sequel::Model
   # only comparable within a family, so 2604 servers are checked against the
   # 2604 floor (its first published build) rather than the 2204 dates. Keep a
   # subtree for every family in Option::POSTGRES_IMAGE_FAMILIES; a missing
-  # family makes metal_upgrade_candidate_server's lookup nil.
+  # family makes metal_eligible_upgrade_candidate_server's lookup nil.
   UPGRADE_IMAGE_MIN_VERSIONS = {
     "ubuntu-2204" => {
       "17" => "20240801",
