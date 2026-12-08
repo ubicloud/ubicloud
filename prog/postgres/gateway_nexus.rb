@@ -65,6 +65,7 @@ class Prog::Postgres::GatewayNexus < Prog::Base
   end
 
   label def wait_replicas
+    hop_wait if Config.postgres_gateway_on_host
     missing = postgres_gateway.replica_count - postgres_gateway.replicas.count
     if missing.positive?
       missing.times { Prog::Postgres::GatewayReplicaNexus.assemble(postgres_gateway.id) }
@@ -72,9 +73,30 @@ class Prog::Postgres::GatewayNexus < Prog::Base
     hop_wait
   end
 
+  # A gateway on every ember host, each serving its own embers with no proxy
+  # VM and no IPsec. The hosts own the wildcard record between them, so there
+  # is nothing here to peer or push.
+  label def sync_host_gateways
+    enabled = ember_host_ids
+    postgres_gateway.hosts.reject { enabled.include?(it.id) }.each(&:incr_destroy)
+    (enabled - postgres_gateway.hosts_dataset.select_map(:id)).each do |id|
+      Prog::Postgres::GatewayHostNexus.assemble(postgres_gateway.id, id)
+    end
+    hop_wait
+  end
+
   label def wait
     when_destroy_set? do
       hop_destroy
+    end
+
+    if Config.postgres_gateway_on_host
+      when_reconfigure_set? do
+        decr_reconfigure
+        postgres_gateway.hosts.each(&:incr_reconfigure)
+      end
+      hop_sync_host_gateways if ember_host_ids != postgres_gateway.hosts_dataset.select_order_map(:id)
+      nap WAIT_SECONDS
     end
 
     # A replica that has come or gone changes every host's IPsec peers and the
@@ -143,7 +165,8 @@ class Prog::Postgres::GatewayNexus < Prog::Base
   label def destroy
     decr_destroy
     postgres_gateway.replicas.each(&:incr_destroy)
-    nap 10 unless postgres_gateway.replicas.empty?
+    postgres_gateway.hosts.each { it.strand ? it.incr_destroy : it.destroy }
+    nap 10 unless postgres_gateway.replicas.empty? && postgres_gateway.hosts_dataset.where(Sequel[:id] => Strand.select(:id)).empty?
 
     DB.transaction do
       postgres_gateway.load_balancer&.incr_destroy

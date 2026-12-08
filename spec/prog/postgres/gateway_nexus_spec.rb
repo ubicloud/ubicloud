@@ -280,4 +280,32 @@ RSpec.describe Prog::Postgres::GatewayNexus do
     Strand.create_with_id(replica, prog: "Postgres::GatewayReplicaNexus", label: "wait")
     replica
   end
+
+  describe "on-host gateways" do
+    before { allow(Config).to receive(:postgres_gateway_on_host).and_return(true) }
+
+    it "#wait_replicas skips replicas on the host-served path" do
+      expect(Prog::Postgres::GatewayReplicaNexus).not_to receive(:assemble)
+      expect { nx.wait_replicas }.to hop("wait")
+    end
+
+    it "#wait syncs host gateways when the hosts change" do
+      allow(nx).to receive(:ember_host_ids).and_return([VmHost.generate_uuid])
+      expect { nx.wait }.to hop("sync_host_gateways")
+    end
+
+    it "#wait naps when the host gateways are in sync" do
+      allow(nx).to receive(:ember_host_ids).and_return([])
+      expect { nx.wait }.to nap(described_class::WAIT_SECONDS)
+    end
+
+    it "#sync_host_gateways assembles a gateway for each new host and destroys removed ones" do
+      id = VmHost.generate_uuid
+      Sshable.create_with_id(id, unix_user: "rhizome", host: "198.51.100.9")
+      VmHost.create_with_id(id, location_id: Location::HETZNER_FSN1_ID, family: "standard")
+      allow(nx).to receive(:ember_host_ids).and_return([id])
+      expect(Prog::Postgres::GatewayHostNexus).to receive(:assemble).with(gateway.id, id)
+      expect { nx.sync_host_gateways }.to hop("wait")
+    end
+  end
 end

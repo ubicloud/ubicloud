@@ -2,14 +2,21 @@
 
 require_relative "../../model"
 
-# The host end of a gateway's IPsec mesh: an ember host the gateway peers with,
-# and the keys that end uses. A host is ready for embers the gateway serves
-# once its end has been pushed.
+# An ember host that runs a gateway of its own, so a connection to one of its
+# embers never leaves the machine. The host routes a slot's address into its
+# namespace already, so the on-host gateway dials the ember directly: no proxy
+# VM in the path, and no IPsec hop.
+#
+# The tunnel_* columns are left from the earlier mesh design, where the gateway
+# ran on separate VMs and reached hosts over IPsec; an on-host gateway needs
+# none of it.
 class PostgresGatewayHost < Sequel::Model
+  one_to_one :strand, key: :id
   many_to_one :vm_host, key: :id
   many_to_one :postgres_gateway
 
   plugin ResourceMethods, referencing: UBID::TYPE_VM_HOST, encrypted_columns: :tunnel_keys
+  plugin SemaphoreMethods, :reconfigure, :destroy
 
   dataset_module do
     def ready = exclude(tunnel_pushed_at: nil)

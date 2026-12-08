@@ -252,6 +252,11 @@ module Config
   # directly and still send the ember's name for the gateway to route by.
   optional :postgres_gateway_address, string
   override :postgres_gateway_replica_count, 2, int
+  # Run the gateway on each ember host rather than on a fleet of proxy VMs. A
+  # connection to a local ember is then served without leaving the machine: no
+  # proxy hop and no IPsec. Suited to a location whose embers all sit on one
+  # host, or one with locality routing.
+  override :postgres_gateway_on_host, false, bool
   override :postgres_gateway_release_tag, "postgres-gateway/v0.1.0", string
   # Where to fetch the gateway tarball from, for a deployment that does not
   # take its binaries from the ubicloud/postgres-gateway GitHub releases.
