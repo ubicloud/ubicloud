@@ -181,7 +181,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     elsif alien
       # Alien runners are billed by the label's vCPU count, not the instance's;
       # 30 vCPU labels run on 32 vCPU instances but are still billed for 30.
-      "standard-#{label_data["vcpus"]}"
+      "#{%w[m8a m7a].include?(vm.family) ? "premium" : "standard"}-#{label_data["vcpus"]}"
     else
       "#{vm.family}-#{vm.vcpus}"
     end

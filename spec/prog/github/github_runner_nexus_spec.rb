@@ -655,7 +655,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       installation.update(allocator_preferences: {})
       runner.update(label: "ubicloud-standard-2", ready_at: now - 5 * 60)
       location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
-      vm.update(location_id: location.id, family: "m7a")
+      vm.update(location_id: location.id, family: "m8i")
       expect(vm.location.aws?).to be(true)
       expect(BillingRecord).to receive(:create).and_call_original
       nx.update_billing_record
@@ -668,10 +668,34 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(runner.billed_vm_size).to eq("standard-2")
     end
 
-    it "uses standard billing rate and records the AWS minutes under the premium label family for alien premium runners" do
+    it "uses premium billing rate for alien runners on m8a" do
+      runner.update(label: "ubicloud-premium-2", ready_at: now - 5 * 60)
+      location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
+      vm.update(location_id: location.id, family: "m8a")
+      nx.update_billing_record
+
+      br = BillingRecord[resource_id: installation.id]
+      expect(br.billing_rate["resource_family"]).to eq("premium-2")
+      expect(br.resource_tags).to eq({"aws_premium_minutes" => 5})
+      expect(runner.billed_vm_size).to eq("premium-2")
+    end
+
+    it "uses premium billing rate for alien runners on m7a" do
       runner.update(label: "ubicloud-premium-2", ready_at: now - 5 * 60)
       location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
       vm.update(location_id: location.id, family: "m7a")
+      nx.update_billing_record
+
+      br = BillingRecord[resource_id: installation.id]
+      expect(br.billing_rate["resource_family"]).to eq("premium-2")
+      expect(br.resource_tags).to eq({"aws_premium_minutes" => 5})
+      expect(runner.billed_vm_size).to eq("premium-2")
+    end
+
+    it "uses standard billing rate and records the AWS minutes under the premium label family for alien premium runners on m8i" do
+      runner.update(label: "ubicloud-premium-2", ready_at: now - 5 * 60)
+      location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
+      vm.update(location_id: location.id, family: "m8i")
       nx.update_billing_record
 
       br = BillingRecord[resource_id: installation.id]
@@ -687,7 +711,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       nx.update_billing_record
 
       br = BillingRecord[resource_id: installation.id]
-      expect(br.billing_rate["resource_family"]).to eq("standard-2")
+      expect(br.billing_rate["resource_family"]).to eq("premium-2")
       expect(br.resource_tags).to eq({"aws_premium_minutes" => 5})
     end
 
@@ -706,7 +730,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     it "bills 30 vCPUs for alien runners running on 32 vCPU instances" do
       runner.update(label: "ubicloud-standard-30", ready_at: now - 5 * 60)
       location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
-      vm.update(location_id: location.id, family: "m7a", vcpus: 32)
+      vm.update(location_id: location.id, family: "m8i", vcpus: 32)
       expect(vm.location.aws?).to be(true)
       expect(BillingRecord).to receive(:create).and_call_original
       nx.update_billing_record
@@ -716,6 +740,16 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(br.duration(now, now)).to eq(1)
       expect(br.billing_rate["resource_family"]).to eq("standard-30")
       expect(runner.billed_vm_size).to eq("standard-30")
+    end
+
+    it "bills 30 premium vCPUs for alien runners running on 32 vCPU m8a instances" do
+      runner.update(label: "ubicloud-premium-30", ready_at: now - 5 * 60)
+      location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
+      vm.update(location_id: location.id, family: "m8a", vcpus: 32)
+      nx.update_billing_record
+
+      expect(BillingRecord[resource_id: installation.id].billing_rate["resource_family"]).to eq("premium-30")
+      expect(runner.billed_vm_size).to eq("premium-30")
     end
 
     it "uses standard billing rate for runners on gcp" do
@@ -782,7 +816,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       nx.update_billing_record
 
       location = Location.create(name: "eu-central-1", provider: "aws", project_id: vm.project_id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
-      vm.update(location_id: location.id, family: "m7a")
+      vm.update(location_id: location.id, family: "m8i")
       expect { nx.update_billing_record }
         .to change { BillingRecord[resource_id: installation.id].amount }.from(5).to(10)
         .and change { BillingRecord[resource_id: installation.id].resource_tags }.from({}).to({"aws_premium_minutes" => 5})
