@@ -4651,9 +4651,23 @@ RSpec.describe CloverAdmin do
       ]
     end
 
+    it "accepts conversion rates at the bounds of the allowed range" do
+      visit "/cogs?rate=0.1"
+      expect(find_by_id("rate").value).to eq "0.1"
+      visit "/cogs?rate=9.99"
+      expect(find_by_id("rate").value).to eq "9.99"
+    end
+
     it "raises for an invalid conversion rate" do
       expect { visit "/cogs?rate=abc" }.to raise_error(CloverError, "invalid conversion rate")
       expect { visit "/cogs?rate=0" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=-1" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=NaN" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=Infinity" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=0.09" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=10" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=1e1000000" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=1e-1000000" }.to raise_error(CloverError, "invalid conversion rate")
     end
   end
 
