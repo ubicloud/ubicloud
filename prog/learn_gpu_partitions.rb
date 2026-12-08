@@ -5,7 +5,7 @@ class Prog::LearnGpuPartitions < Prog::Base
 
   label def start
     if sshable.cmd("test -x /usr/bin/fmpm && echo present || echo absent").strip == "present"
-      gpus_by_slot = vm_host.pci_devices_dataset.where(device_class: ["0300", "0302"]).to_hash(:slot)
+      gpus_by_slot = vm_host.pci_devices_dataset.gpus.to_hash(:slot)
       gpus_by_module_id = gpu_slots_by_module_id.transform_values { gpus_by_slot[it] }
 
       DB.transaction do

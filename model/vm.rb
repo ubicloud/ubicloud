@@ -65,7 +65,7 @@ class Vm < Sequel::Model
   end
 
   def display_gpu
-    gpu_devices = pci_devices.select { |d| ["0300", "0302"].include?(d.device_class) }
+    gpu_devices = pci_devices.select(&:is_gpu)
     "#{gpu_devices.count}x #{PciDevice.device_name(gpu_devices.first.device)}" if gpu_devices.any?
   end
 

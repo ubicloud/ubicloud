@@ -3,7 +3,15 @@
 require_relative "../model"
 
 class PciDevice < Sequel::Model
+  GPU_CLASSES = ["0300", "0302"].freeze
+
   many_to_one :vm, read_only: true
+
+  dataset_module do
+    def gpus
+      where(device_class: GPU_CLASSES)
+    end
+  end
 
   def self.device_name(device_id)
     # https://download.nvidia.com/XFree86/Linux-x86_64/580.95.05/README/supportedchips.html
@@ -24,7 +32,7 @@ class PciDevice < Sequel::Model
   plugin ResourceMethods, etc_type: true
 
   def is_gpu
-    ["0300", "0302"].include? device_class
+    GPU_CLASSES.include?(device_class)
   end
 
   def is_nic
