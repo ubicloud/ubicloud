@@ -9,6 +9,12 @@ RSpec.describe Prog::SetupStorageTrim do
 
   let(:sshable) { Sshable.create }
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(st.transaction_around_run?).to be false
+    end
+  end
+
   describe "#start" do
     it "makes the stock fstrim timer run every three hours on extents of 2 MiB and more, restarts it, and pops" do
       expect(st.sshable).to receive(:_cmd).with("sudo mkdir -p /etc/systemd/system/fstrim.timer.d /etc/systemd/system/fstrim.service.d")

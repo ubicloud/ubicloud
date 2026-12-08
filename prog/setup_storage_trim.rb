@@ -3,6 +3,10 @@
 class Prog::SetupStorageTrim < Prog::Base
   subject_is :sshable
 
+  def transaction_around_run?
+    false
+  end
+
   label def start
     sshable.cmd("sudo mkdir -p /etc/systemd/system/fstrim.timer.d /etc/systemd/system/fstrim.service.d")
     sshable.write_file("/etc/systemd/system/fstrim.timer.d/schedule.conf", <<CONF)
