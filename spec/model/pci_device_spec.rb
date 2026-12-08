@@ -30,5 +30,7 @@ RSpec.describe PciDevice do
     expect(described_class.new(device_class: "0302", vendor: "10de", device: "2901").name).to equal("NVIDIA B200")
     expect(described_class.new(device_class: "0302", vendor: "10de", device: "3182").name).to equal("NVIDIA B300")
     expect(described_class.new(device_class: "0302", vendor: "10de", device: "????").name).to equal("PCI device")
+    expect(described_class.new(device_class: "0207", vendor: "15b3", device: "1023").name).to equal("NVIDIA ConnectX-8")
+    expect(described_class.new(device_class: "0302", vendor: "10de", device: "1023").name).to equal("PCI device")
   end
 end
