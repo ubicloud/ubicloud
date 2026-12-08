@@ -215,7 +215,7 @@ end
 
 desc "Run admin site OIDC login tests, with the feature enabled"
 task "admin_oidc_spec" do
-  sh({"RUBYOPT" => "-w", "RACK_ENV" => "test", "FORCE_AUTOLOAD" => "1", "ADMIN_URL" => "http://admin.ubicloud.com", "CLOVER_ADMIN_OIDC_PROVIDER_ID" => "54b7c03d-b5c8-8016-83ef-13573fa9c51f", "CLOVER_ADMIN_OIDC_GROUPS" => "admins"}, "bundle", "exec", "rspec", "spec/routes/web/admin/oidc_auth_test.rb")
+  sh({"RUBYOPT" => "-w", "RACK_ENV" => "test", "FORCE_AUTOLOAD" => "1", "ADMIN_URL" => "http://admin.ubicloud.com", "CLOVER_ADMIN_OIDC_PROVIDER_ID" => "54b7c03d-b5c8-8016-83ef-13573fa9c51f", "CLOVER_ADMIN_OIDC_GROUPS" => "admins", "CLOVER_ADMIN_OIDC_VIEWER_GROUPS" => "viewers"}, "bundle", "exec", "rspec", "spec/routes/web/admin/oidc_auth_test.rb")
 end
 
 desc "Run rhizome (data plane) tests"
