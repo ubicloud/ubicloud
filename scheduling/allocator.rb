@@ -229,7 +229,7 @@ module Scheduling::Allocator
                            gpu = Sequel.function(:jsonb_build_object, Sequel.lit("'iommu_group'"), :iommu_group, Sequel.lit("'numa_node'"), :numa_node)
                            Sequel.function(:array_agg, gpu).filter(vm_id: nil).as(:available_iommu_groups)
                          end
-              .where(device_class: ["0300", "0302"])
+              .where(device_class: PciDevice::GPU_CLASSES)
               .where { (device =~ request.gpu_device) | request.gpu_device.nil? })
             .with(:gpu_partitions, DB[:gpu_partition]
               .select_group(:vm_host_id)
