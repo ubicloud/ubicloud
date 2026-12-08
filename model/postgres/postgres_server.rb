@@ -399,7 +399,10 @@ class PostgresServer < Sequel::Model
       .select { it.strand.label == "wait" }
 
     candidates = if mode == "planned"
-      candidates.reject { it.needs_recycling? }
+      # During a major upgrade, the standby on the new version is the only way
+      # back for the fenced primary. A pending resize must not exclude it; the
+      # next convergence recycles it after it takes over.
+      candidates.reject { it.needs_recycling? && (read_replica? || it.version == version) }
     else
       candidates.select { it.image_family == image_family }
     end
