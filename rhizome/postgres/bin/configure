@@ -192,6 +192,7 @@ TIMER
 
 r "systemctl daemon-reload"
 r "systemctl", "enable", "--now", "io-throttle@#{v}-main.timer"
+pgsetup.disable_stale_version_timers
 
 # Reload the postmaster to apply changes
 r "pg_ctlcluster :v main reload || pg_ctlcluster :v main restart", v: v

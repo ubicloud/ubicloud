@@ -259,6 +259,29 @@ RSpec.describe PostgresSetup do
     end
   end
 
+  describe "#disable_stale_version_timers" do
+    let(:list_units) { ["systemctl", "list-units", "--all", "--plain", "--no-legend", "disk-full-check@*.timer", "io-throttle@*.timer"] }
+
+    it "disables the timers of other versions" do
+      expect(pg_setup).to receive(:_run_command).with(*list_units).and_return(<<~UNITS)
+        disk-full-check@16.timer loaded active waiting Run disk full check every minute for 16
+        disk-full-check@17.timer loaded active waiting Run disk full check every minute for 17
+        io-throttle@16-main.timer loaded active waiting Run PostgreSQL I/O Throttle every 15 seconds for 16-main
+        io-throttle@17-main.timer loaded active waiting Run PostgreSQL I/O Throttle every 15 seconds for 17-main
+      UNITS
+      expect(pg_setup).to receive(:_run_command).with("systemctl", "disable", "--now", "disk-full-check@16.timer", "io-throttle@16-main.timer")
+      pg_setup.disable_stale_version_timers
+    end
+
+    it "does nothing when only the current version's timers exist" do
+      expect(pg_setup).to receive(:_run_command).with(*list_units).and_return(<<~UNITS)
+        disk-full-check@17.timer loaded active waiting Run disk full check every minute for 17
+        io-throttle@17-main.timer loaded active waiting Run PostgreSQL I/O Throttle every 15 seconds for 17-main
+      UNITS
+      pg_setup.disable_stale_version_timers
+    end
+  end
+
   describe "#quiet_periodic_units" do
     let(:dropin) { PostgresSetup::PERIODIC_UNIT_DROPIN }
     let(:units) { PostgresSetup::PERIODIC_UNITS }
