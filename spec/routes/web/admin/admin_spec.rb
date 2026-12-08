@@ -3024,6 +3024,17 @@ RSpec.describe CloverAdmin do
       expect(st.semaphores.map(&:name)).to eq ["destroy"]
     end
 
+    it "shows systemd unit dir repair rollout strands and allows pausing them" do
+      vm_host = create_vm_host(location_id: Location::GITHUB_RUNNERS_ID)
+      st = Prog::RolloutSystemdUnitDirRepair.assemble(vm_host_ids: [vm_host.id], concurrency: 1, started_by: "admin")
+      page.refresh
+      expect(page.all(".rollouts-table td").map(&:text)).to eq ["RolloutSystemdUnitDirRepair", "wait", "0", st.ubid, "admin", "{\"remaining\" => 1, \"in_progress\" => 0, \"repaired\" => 0, \"skipped\" => 0, \"failed\" => 0}", "", "", ""]
+
+      click_button "Pause"
+      expect(page).to have_flash_notice("Strand #{st.ubid} paused")
+      expect(st.semaphores.map(&:name)).to eq ["pause"]
+    end
+
     it "allows destroying strands" do
       click_button "Start Rhizome Rollout"
 
