@@ -33,6 +33,10 @@ class Prog::Storage::SetupVhostBlockBackend < Prog::Base
     end
   end
 
+  def transaction_around_run?
+    false
+  end
+
   label def start
     register_deadline(nil, 5 * 60, message: "finish setting up vhost block backend")
     hop_install_vhost_backend
@@ -43,9 +47,11 @@ class Prog::Storage::SetupVhostBlockBackend < Prog::Base
     case sshable.cmd("common/bin/daemonizer --check :name", name:)
     when "Succeeded"
       sshable.cmd("common/bin/daemonizer --clean :name", name:)
-      VhostBlockBackend.with_pk!(vhost_block_backend_id).update(allocation_weight:)
-      vm_host.vhost_block_backends_dataset.exclude(id: vhost_block_backend_id).update(allocation_weight: 0) if disable_others
-      pop "VhostBlockBackend was setup"
+      start_transaction do
+        VhostBlockBackend.with_pk!(vhost_block_backend_id).update(allocation_weight:)
+        vm_host.vhost_block_backends_dataset.exclude(id: vhost_block_backend_id).update(allocation_weight: 0) if disable_others
+        pop "VhostBlockBackend was setup"
+      end
     when "Failed", "NotStarted"
       d_command = NetSsh.command("sudo host/bin/setup-vhost-block-backend install :version", version:)
       sshable.cmd("common/bin/daemonizer :d_command :name", name:, d_command:)

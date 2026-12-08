@@ -13,6 +13,12 @@ RSpec.describe Prog::Storage::SetupVhostBlockBackend do
   let(:vm_host) { create_vm_host(used_hugepages_1g: 0, total_hugepages_1g: 20, total_cpus: 96, os_version: "ubuntu-24.04") }
   let(:vbb) { VhostBlockBackend.with_pk!(setup_vhost_block_backend.vhost_block_backend_id) }
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(setup_vhost_block_backend.transaction_around_run?).to be false
+    end
+  end
+
   describe ".assemble" do
     it "creates a disabled backend and records the options in the frame" do
       st = described_class.assemble(vm_host.id, version, allocation_weight: 50, disable_others: false)
