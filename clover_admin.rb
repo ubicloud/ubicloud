@@ -416,7 +416,7 @@ class CloverAdmin < Roda
     # checked before an identity or account is created.
     before_omniauth_callback_route do
       groups = omniauth_info["groups"]
-      unless omniauth_email && (Array(groups) & Config.clover_admin_oidc_groups).any?
+      unless omniauth_email && (Array(groups) & (Config.clover_admin_oidc_groups + Config.clover_admin_oidc_viewer_groups)).any?
         Clog.emit("Admin OIDC login rejected", {admin_oidc_login_rejected: {email: omniauth_email, groups:, groups_claim: request.env["clover.oidc_provider"].groups_claim}})
         set_redirect_error_flash "Your account is not allowed to access the admin site"
         redirect "/login"
@@ -490,6 +490,12 @@ class CloverAdmin < Roda
       rodauth_get_salt: :rodauth_admin_get_salt,
       rodauth_valid_password_hash: :rodauth_admin_valid_password_hash,
     }.to_proc)
+
+    after_login do
+      if omniauth_auth && (Array(omniauth_info["groups"]) & Config.clover_admin_oidc_groups).empty?
+        session["admin_viewer"] = true
+      end
+    end
 
     close_account_redirect "/login"
     before_close_account do
@@ -1820,6 +1826,13 @@ class CloverAdmin < Roda
       # simplecov:disable
       rodauth.require_two_factor_setup unless skip_webauthn_requirement
       # simplecov:enable
+    end
+
+    if session["admin_viewer"] && r.post? && !r.path_info.start_with?("/theme/")
+      response.status = 403
+      @page_title = "Your account has read-only access"
+      response.write(view(content: ""))
+      r.halt
     end
 
     # simplecov:disable
