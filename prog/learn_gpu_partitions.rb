@@ -10,7 +10,7 @@ class Prog::LearnGpuPartitions < Prog::Base
       gpus_by_module_id = gpu_slots_by_module_id.transform_values { gpus_by_slot[it] }
 
       DB.transaction do
-        sshable.cmd_json("/usr/bin/fmpm -l").fetch("partitionInfo").each do |partition|
+        fmpm_list.fetch("partitionInfo").each do |partition|
           partition_id = partition.fetch("partitionId")
 
           # Fabric Manager's physicalId is the GPU's module ID
@@ -31,6 +31,11 @@ class Prog::LearnGpuPartitions < Prog::Base
     end
 
     pop "learned GPU partitions"
+  end
+
+  def fmpm_list
+    output = sshable.cmd("/usr/bin/fmpm -l")
+    JSON.parse(output[/^\{$.*^\}$/m] || fail("BUG: no JSON in fmpm output"))
   end
 
   def gpu_slots_by_module_id
