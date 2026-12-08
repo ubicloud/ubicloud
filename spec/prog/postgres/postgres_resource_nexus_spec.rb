@@ -453,6 +453,19 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       # archived firewall rules are not restored, assemble's defaults remain
       expect(restored.customer_firewall.firewall_rules.count).to eq(4)
     end
+
+    it "leaves the customer firewall without rules when asked to" do
+      original = described_class.assemble(project_id: customer_project.id, location_id:, name: "pg-archived", target_vm_size: "standard-2", target_storage_size_gib: 128).subject
+      original.representative_server.timeline.update(cached_earliest_backup_at: Time.now - 30 * 60)
+      id = original.id
+      original.representative_server.destroy
+      original.destroy
+
+      restored = described_class.unarchive(id, with_firewall_rules: false).subject
+
+      expect(restored.customer_firewall.firewall_rules).to be_empty
+      expect(restored.internal_firewall.firewall_rules).not_to be_empty
+    end
   end
 
   describe "#before_run" do
