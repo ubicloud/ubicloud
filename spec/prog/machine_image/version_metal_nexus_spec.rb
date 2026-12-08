@@ -16,6 +16,12 @@ RSpec.describe Prog::MachineImage::VersionMetalNexus do
   let(:strand) { miv.strand }
   let(:prog) { described_class.new(strand) }
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(prog.transaction_around_run?).to be false
+    end
+  end
+
   describe ".assemble_from_vm" do
     it "creates a strand at 'archive'" do
       s = described_class.assemble_from_vm(machine_image, "1.0", source_vm, store, destroy_source_after: true)
