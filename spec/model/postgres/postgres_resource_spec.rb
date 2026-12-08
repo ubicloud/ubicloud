@@ -2455,4 +2455,20 @@ RSpec.describe PostgresResource do
     PrivateLinkService.create(name: "pl", project_id: project.id, location_id:, private_subnet_id: private_subnet.id, postgres_resource_id: postgres_resource.id)
     expect(described_class.without_private_link_service).to be_empty
   end
+
+  describe "extension config" do
+    it "folds extension entries into configs and unions shared_preload_libraries" do
+      postgres_resource.update(extension_config: {
+        "pgvector" => {"shared_preload_libraries" => "vector", "pgvector.lists" => "100"},
+        "pg_partman" => {"shared_preload_libraries" => "pg_partman_bgw"},
+        "bad" => "not-a-hash",
+      })
+
+      configs = {"shared_preload_libraries" => "'pg_cron,pg_stat_statements'"}
+      postgres_resource.merge_extension_config(configs, {"shared_preload_libraries" => "pg_stat_statements,auto_explain"})
+
+      expect(configs["shared_preload_libraries"]).to eq("'pg_cron,pg_stat_statements,auto_explain,vector,pg_partman_bgw'")
+      expect(configs["pgvector.lists"]).to eq("'100'")
+    end
+  end
 end

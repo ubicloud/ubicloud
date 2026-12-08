@@ -479,6 +479,20 @@ class PostgresResource < Sequel::Model
     parent_id && restore_target.nil?
   end
 
+  def merge_extension_config(configs, user_config)
+    entries = extension_config.values.select { it.is_a?(Hash) }
+    entries.each do |entry|
+      entry.each do |k, v|
+        next if k == "shared_preload_libraries"
+        configs[k] = "'#{v.to_s.gsub("\\") { "\\\\" }.gsub("'", "''")}'"
+      end
+    end
+    to_list = ->(v) { v.to_s.tr("'", "").split(",").map(&:strip) }
+    libraries = to_list[configs["shared_preload_libraries"]] + to_list[user_config["shared_preload_libraries"]] +
+      entries.flat_map { to_list[it["shared_preload_libraries"]] }
+    configs["shared_preload_libraries"] = "'#{libraries.uniq.join(",")}'"
+  end
+
   # nil when backup downloads are available; otherwise a user-facing message explaining
   # why, which the route raises and the view branches on, so the two never drift.
   def backup_download_unavailable_message
@@ -969,6 +983,7 @@ end
 #  client_cert_key                 | text                     |
 #  parseable_password              | text                     |
 #  maintenance_window_days_bitmask | smallint                 | NOT NULL DEFAULT 0
+#  extension_config                | jsonb                    | NOT NULL DEFAULT '{}'::jsonb
 #  preferred_availability_zone_id  | text                     |
 #  required_availability_zone_id   | text                     |
 #  target_image_family             | text                     | NOT NULL DEFAULT 'ubuntu-2204'::text
