@@ -82,6 +82,43 @@ RSpec.describe CloverAdmin, "OIDC login" do
     expect(DB[:admin_account].count).to eq 0
   end
 
+  context "with viewer groups" do
+    before do
+      allow(Config).to receive(:clover_admin_oidc_viewer_groups).and_return(["viewers"])
+    end
+
+    let(:strand) { Strand.create(prog: "Test", label: "hop_entry", schedule: Time.now + 10) }
+
+    def show_strand
+      fill_in "UBID, UUID, or prefix:term", with: strand.ubid
+      click_button "Show Object"
+      expect(page.title).to eq "Ubicloud Admin - Strand #{strand.ubid}"
+    end
+
+    it "lets a viewer browse and change the theme but not run actions" do
+      stub_token_endpoint(groups: ["viewers"])
+      oidc_login
+      show_strand
+      click_button "Schedule Strand to Run Immediately"
+      expect(page.status_code).to eq 403
+      expect(page.title).to eq "Ubicloud Admin - Read-only admin accounts cannot make changes"
+      expect(strand.reload.schedule).to be > Time.now
+
+      visit "/"
+      click_button "Dark"
+      expect(page.title).to eq "Ubicloud Admin"
+      expect(page).to have_css("form.current[action='/theme/dark']")
+    end
+
+    it "gives full access to a member of both admin and viewer groups" do
+      stub_token_endpoint(groups: ["viewers", "admins"])
+      oidc_login
+      show_strand
+      click_button "Schedule Strand to Run Immediately"
+      expect(page).to have_flash_notice("Scheduled strand to run immediately")
+    end
+  end
+
   it "does not start a login when the provider no longer exists" do
     visit "/"
     oidc_provider.destroy
