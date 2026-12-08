@@ -55,19 +55,27 @@ class Prog::LearnStorage < Prog::Base
     end
   end
 
+  def transaction_around_run?
+    false
+  end
+
   label def start
     sshable.cmd("sudo host/bin/format-storage-disks") if format_storage
 
-    make_model_instances.each do |sd|
-      sd.skip_auto_validations(:unique) do
-        sd.insert_conflict(target: [:vm_host_id, :name],
-          update: {
-            total_storage_gib: Sequel[:excluded][:total_storage_gib],
-            available_storage_gib: Sequel[:excluded][:available_storage_gib],
-          }).save_changes
-      end
-    end
+    storage_devices = make_model_instances
 
-    pop("created StorageDevice records")
+    start_transaction do
+      storage_devices.each do |sd|
+        sd.skip_auto_validations(:unique) do
+          sd.insert_conflict(target: [:vm_host_id, :name],
+            update: {
+              total_storage_gib: Sequel[:excluded][:total_storage_gib],
+              available_storage_gib: Sequel[:excluded][:available_storage_gib],
+            }).save_changes
+        end
+      end
+
+      pop("created StorageDevice records")
+    end
   end
 end

@@ -3,6 +3,12 @@
 require_relative "../model/spec_helper"
 
 RSpec.describe Prog::LearnStorage do
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(described_class.new(Strand.new(stack: [{}])).transaction_around_run?).to be false
+    end
+  end
+
   describe "#start" do
     it "exits, saving StorageDevice model instances" do
       vmh = Prog::Vm::HostNexus.assemble("::1").subject
