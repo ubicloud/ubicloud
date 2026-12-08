@@ -72,6 +72,10 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
       stack: [frame])
   end
 
+  def transaction_around_run?
+    false
+  end
+
   label def archive
     # 12 minutes per 10 GiB for VM sources, fixed 1 hour for URL sources.
     register_deadline("wait", source_vm_id ? Vm[source_vm_id].storage_size_gib * 72 : 3600, message: "finish archiving")
@@ -92,8 +96,10 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
         },
       })
       if archive_failures >= MAX_ARCHIVE_FAILURES
-        machine_image_version_metal.update(status: "failed", pinned_source_vm_id: nil)
-        hop_destroy_objects
+        start_transaction do
+          machine_image_version_metal.update(status: "failed", pinned_source_vm_id: nil)
+          hop_destroy_objects
+        end
       else
         # retry in 60 seconds
         sshable.d_clean(archive_unit)
@@ -113,25 +119,27 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
   label def finish_archive
     sshable.cmd("sudo rm -f :stats_path", stats_path: stats_file)
 
-    machine_image_version_metal.update(
-      status: "ready",
-      archive_size_mib: (physical_size_bytes/1048576r).ceil,
-      pinned_source_vm_id: nil,
-    )
-    machine_image_version_metal.create_billing_record
+    start_transaction do
+      machine_image_version_metal.update(
+        status: "ready",
+        archive_size_mib: (physical_size_bytes/1048576r).ceil,
+        pinned_source_vm_id: nil,
+      )
+      machine_image_version_metal.create_billing_record
 
-    miv = machine_image_version_metal.machine_image_version
-    miv.update(actual_size_mib: (logical_size_bytes/1048576r).ceil)
+      miv = machine_image_version_metal.machine_image_version
+      miv.update(actual_size_mib: (logical_size_bytes/1048576r).ceil)
 
-    if destroy_source_after
-      Vm[source_vm_id].incr_destroy
+      if destroy_source_after
+        Vm[source_vm_id].incr_destroy
+      end
+
+      if set_as_latest
+        miv.machine_image.update(latest_version_id: miv.id)
+      end
+
+      nap_hop(365 * 24 * 60 * 60, :wait)
     end
-
-    if set_as_latest
-      miv.machine_image.update(latest_version_id: miv.id)
-    end
-
-    nap_hop(365 * 24 * 60 * 60, :wait)
   end
 
   label def wait
@@ -145,31 +153,32 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
     if machine_image_version_metal.status == "creating"
       sshable.d_stop(archive_unit) if sshable.d_check(archive_unit) == "InProgress"
       sshable.d_clean(archive_unit)
-      machine_image_version_metal.update(pinned_source_vm_id: nil)
     end
 
-    miv = machine_image_version_metal.machine_image_version
-    # Serialize with other `VersionMetalNexus#destroy` labels of the same
-    # machine image. This is to prevent latest_version_id from being updated
-    # to a concurrently destroyed version when auto-reassigning it.
-    mi = miv.machine_image(&:for_update)
+    start_transaction do
+      miv = machine_image_version_metal.machine_image_version
+      # Serialize with other `VersionMetalNexus#destroy` labels of the same
+      # machine image. This is to prevent latest_version_id from being updated
+      # to a concurrently destroyed version when auto-reassigning it.
+      mi = miv.machine_image(&:for_update)
 
-    # Serialize with other transactions that check or update `status`.
-    machine_image_version_metal.lock!
+      # Serialize with other transactions that check or update `status`.
+      machine_image_version_metal.lock!
 
-    machine_image_version_metal.update(status: "destroying")
-    machine_image_version_metal.active_billing_records.each(&:finalize)
+      machine_image_version_metal.update(status: "destroying", pinned_source_vm_id: nil)
+      machine_image_version_metal.active_billing_records.each(&:finalize)
 
-    if mi.latest_version_id == miv.id
-      new_latest = mi.versions_dataset
-        .association_join(:metal)
-        .where(Sequel[:metal][:status] => "ready")
-        .reverse(:created_at)
-        .get(Sequel[:machine_image_version][:id])
-      mi.update(latest_version_id: new_latest)
+      if mi.latest_version_id == miv.id
+        new_latest = mi.versions_dataset
+          .association_join(:metal)
+          .where(Sequel[:metal][:status] => "ready")
+          .reverse(:created_at)
+          .get(Sequel[:machine_image_version][:id])
+        mi.update(latest_version_id: new_latest)
+      end
+
+      hop_wait_vms
     end
-
-    hop_wait_vms
   end
 
   label def wait_vms
@@ -237,12 +246,14 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
   end
 
   label def finish_destroy
-    miv = machine_image_version_metal.machine_image_version
-    archive_kek = machine_image_version_metal.archive_kek
-    machine_image_version_metal.destroy
-    archive_kek.destroy
-    miv.destroy
-    pop "Metal machine image version is destroyed"
+    start_transaction do
+      miv = machine_image_version_metal.machine_image_version
+      archive_kek = machine_image_version_metal.archive_kek
+      machine_image_version_metal.destroy
+      archive_kek.destroy
+      miv.destroy
+      pop "Metal machine image version is destroyed"
+    end
   end
 
   label def failed
