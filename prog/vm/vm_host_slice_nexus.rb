@@ -28,6 +28,10 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
     @host ||= vm_host_slice.vm_host
   end
 
+  def transaction_around_run?
+    false
+  end
+
   label def prep
     name = vm_host_slice.name
     case host.sshable.cmd("common/bin/daemonizer --check prep_:name", name:)
@@ -80,14 +84,16 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
 
     host.sshable.cmd("sudo host/bin/setup-slice delete :inhost_name", inhost_name:, log: :on_error)
 
-    VmHost.dataset.where(id: host.id).update(
-      used_cores: Sequel[:used_cores] - vm_host_slice.cores,
-      used_hugepages_1g: Sequel[:used_hugepages_1g] - vm_host_slice.total_memory_gib,
-    )
+    start_transaction do
+      VmHost.dataset.where(id: host.id).update(
+        used_cores: Sequel[:used_cores] - vm_host_slice.cores,
+        used_hugepages_1g: Sequel[:used_hugepages_1g] - vm_host_slice.total_memory_gib,
+      )
 
-    vm_host_slice.destroy
+      vm_host_slice.destroy
 
-    pop "vm_host_slice destroyed"
+      pop "vm_host_slice destroyed"
+    end
   end
 
   label def start_after_host_reboot
