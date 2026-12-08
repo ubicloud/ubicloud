@@ -3,7 +3,7 @@
 require_relative "../model/spec_helper"
 
 RSpec.describe Prog::LearnPci do
-  describe "#make_model_instances" do
+  describe "#learn_devices" do
     let(:nvidia_gpu_with_audio) do
     end
 
@@ -92,36 +92,81 @@ SDevice:	16fa
 Rev:	a1
 EOS
       expect(lp.sshable).to receive(:_cmd).with("/usr/bin/lspci -vnmm -d 15b3:1023").and_return("")
-      expect(lp.make_model_instances).to eq([])
+      expect(lp.learn_devices).to eq([[], {}])
     end
 
-    it "learns the ConnectX-8s in the IOMMU groups of NVIDIA devices only" do
-      vmh = Prog::Vm::HostNexus.assemble("::1").subject
-      lp = described_class.new(Strand.new(stack: [{"subject_id" => vmh.id}]))
+    def expect_b300_devices(lp)
       expect(lp.sshable).to receive(:_cmd).with("/usr/bin/lspci -vnmm -d 10de::").and_return(<<EOS)
-Slot:	04:00.0
+Slot:	06:00.0
 Class:	0302
 Vendor:	10de
 Device:	3182
 NUMANode:	0
-IOMMUGroup:	36
+IOMMUGroup:	26
+
+Slot:	1c:00.0
+Class:	0302
+Vendor:	10de
+Device:	3182
+NUMANode:	1
+IOMMUGroup:	104
 EOS
       expect(lp.sshable).to receive(:_cmd).with("/usr/bin/lspci -vnmm -d 15b3:1023").and_return(<<EOS)
 Slot:	03:00.0
-Class:	0207
+Class:	0200
 Vendor:	15b3
 Device:	1023
 NUMANode:	0
-IOMMUGroup:	36
+IOMMUGroup:	26
+
+Slot:	19:00.0
+Class:	0207
+Vendor:	15b3
+Device:	1023
+NUMANode:	1
+IOMMUGroup:	101
 
 Slot:	a3:00.0
-Class:	0200
+Class:	0207
 Vendor:	15b3
 Device:	1023
 NUMANode:	1
 IOMMUGroup:	90
 EOS
-      expect(lp.make_model_instances.map { [it.slot, it.device_class, it.iommu_group] }).to eq([["04:00.0", "0302", 36], ["03:00.0", "0207", 36]])
+      expect(lp.sshable).to receive(:_cmd).with("realpath /sys/bus/pci/devices/*").and_return(<<EOS)
+/sys/devices/pci0000:00/0000:00:01.1
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/0000:03:00.0
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:02.0
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:02.0/0000:04:00.0/0000:05:00.0/0000:06:00.0
+/sys/devices/pci0000:14/0000:14:02.0/0000:15:00.0/0000:16:00.0/0000:17:00.0/0000:18:00.0/0000:19:00.0
+/sys/devices/pci0000:14/0000:14:02.0/0000:15:00.0/0000:16:00.0/0000:17:00.0/0000:18:02.0/0000:1a:00.0/0000:1b:00.0/0000:1c:00.0
+/sys/devices/pci0000:a0/0000:a0:01.1/0000:a1:00.0/0000:a2:00.0/0000:a3:00.0
+EOS
+    end
+
+    it "pairs each ConnectX-8 with the GPU behind the same ConnectX-8 switch, and learns only those ConnectX-8s" do
+      vmh = Prog::Vm::HostNexus.assemble("::1").subject
+      lp = described_class.new(Strand.new(stack: [{"subject_id" => vmh.id}]))
+      expect_b300_devices(lp)
+      records, gpu_slots = lp.learn_devices
+      expect(records.map { [it.slot, it.device_class, it.iommu_group] }).to eq([["06:00.0", "0302", "26"], ["1c:00.0", "0302", "104"], ["03:00.0", "0200", "26"], ["19:00.0", "0207", "101"]])
+      expect(gpu_slots).to eq("03:00.0" => "06:00.0", "19:00.0" => "1c:00.0")
+    end
+
+    it "saves the ConnectX-8s with the GPUs they are paired with, also when the GPUs were learned before" do
+      vmh = Prog::Vm::HostNexus.assemble("::1").subject
+      lp = described_class.new(Strand.new(stack: [{"subject_id" => vmh.id}]))
+      gpu = PciDevice.create(vm_host_id: vmh.id, slot: "1c:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 1, iommu_group: 104)
+      expect_b300_devices(lp)
+      expect { lp.start }.to hop("learn_gpu_partitions")
+      expect(vmh.pci_devices_dataset.to_hash(:slot, :gpu_id)).to eq(
+        "06:00.0" => nil,
+        "1c:00.0" => nil,
+        "03:00.0" => vmh.pci_devices_dataset.first(slot: "06:00.0").id,
+        "19:00.0" => gpu.id,
+      )
     end
 
     it "can raise a data parse error" do
@@ -137,7 +182,7 @@ Rev:	a1
 IOMMUGroup:	13
 EOS
 
-      expect { lp.make_model_instances }.to raise_error RuntimeError, "BUG: lspci parse failed"
+      expect { lp.learn_devices }.to raise_error RuntimeError, "BUG: lspci parse failed"
     end
   end
 

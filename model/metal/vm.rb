@@ -113,7 +113,7 @@ class Vm < Sequel::Model
         storage_volumes:,
         swap_size_bytes:,
         pci_devices: pci_devices.reject(&:is_nic).map { [it.slot, it.iommu_group] },
-        ib_devices: project.get_ff_infiniband ? pci_devices.select(&:is_nic).map { [it.slot, it.iommu_group] } : [],
+        ib_devices: project.get_ff_infiniband ? pci_devices.select(&:is_nic).map { |nic| [nic.slot, nic.iommu_group, pci_devices.find { it.id == nic.gpu_id }.iommu_group] } : [],
         gpu_partition_id: gpu_partition&.partition_id,
         slice_name: vm_host_slice&.inhost_name || "system.slice",
         cpu_percent_limit: cpu_percent_limit || 0,
