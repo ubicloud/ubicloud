@@ -19,13 +19,17 @@ class Prog::Test::UpgradePostgresResource < Prog::Test::PostgresBase
       (SELECT extversion = default_version FROM pg_extension JOIN pg_available_extensions ON name = extname WHERE extname = 'postgis');
   SQL
 
+  # One row per library: psql --csv would quote a value that has commas
+  SHARED_PRELOAD_LIBRARIES_SQL = "SELECT string_to_table(setting, ',') FROM pg_settings WHERE name = 'shared_preload_libraries' AND sourcefile LIKE '%/001-service.conf'"
+
   def self.assemble(provider: "metal", start_version: "17", **)
     super(provider:, project_name: "Postgres-Upgrade-Test-Project", frame: {"start_version" => start_version}, **)
   end
 
   label def start
     # wal_level=logical needed to create the logical replication slot under test
-    user_config = {"wal_level" => "logical"}
+    # auto_explain checks that a user library survives the upgrade
+    user_config = {"wal_level" => "logical", "shared_preload_libraries" => "auto_explain"}
     if start_version.to_i >= 17
       # sync_replication_slots is PG17+; PG16 would reject config
       # hot_standby_feedback=on required on standby for PG17 logical slot sync
@@ -281,6 +285,13 @@ SQL
         self.fail_message = "Unexpected extension state on #{server.ubid} after upgrade: #{result.inspect}"
         hop_destroy
       end
+    end
+
+    # bin/upgrade puts the list in 099-user.conf, configure must move it back
+    Clog.emit("Verifying shared_preload_libraries after upgrade")
+    unless (result = representative_server.run_query(SHARED_PRELOAD_LIBRARIES_SQL)) == "pg_cron\npg_stat_statements\nauto_explain"
+      self.fail_message = "Unexpected shared_preload_libraries from 001-service.conf after upgrade: #{result.inspect}"
+      hop_destroy
     end
 
     Clog.emit("All upgrade tests passed successfully!")
