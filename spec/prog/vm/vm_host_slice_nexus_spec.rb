@@ -47,6 +47,12 @@ RSpec.describe Prog::Vm::VmHostSliceNexus do
     }
   end
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(nx.transaction_around_run?).to be false
+    end
+  end
+
   describe ".assemble_with_host" do
     it "creates vm host slice" do
       # prepare the host for the test
