@@ -73,6 +73,12 @@ RSpec.describe Prog::LearnGpuPartitions do
     expect(GpuPartition.count).to eq(0)
   end
 
+  it "leaves the partitions alone while a GPU of the host is in a VM, as nvidia-smi does not list it" do
+    gpus.first.update(vm_id: create_vm(vm_host_id: vm_host.id).id)
+    expect { lgp.start }.to exit({"msg" => "learned GPU partitions"})
+    expect(GpuPartition.count).to eq(0)
+  end
+
   it "creates the partitions with their GPUs, matched by module ID, and updates them when run again" do
     gpus
     PciDevice.create(vm_host_id: vm_host.id, slot: "07:00.0", device_class: "0200", vendor: "15b3", device: "1023", numa_node: 0, iommu_group: 5)
