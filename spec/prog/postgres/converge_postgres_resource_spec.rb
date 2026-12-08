@@ -455,6 +455,18 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.recycle_representative_server }.to hop("prune_servers")
     end
 
+    it "fails over to the upgraded candidate even if storage auto-scale was canceled" do
+      server = create_server(is_representative: true, version: "17")
+      server.strand.update(label: "wait_in_fence")
+      candidate = create_server(version: pg.target_version)
+      candidate.update(physical_slot_ready_id: server.id)
+      candidate.incr_upgrade_candidate
+      pg.incr_storage_auto_scale_canceled
+      expect(nx.postgres_resource.servers.find { it.id == candidate.id }.vm.sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1'", stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
+      expect { nx.recycle_representative_server }.to nap(60)
+      expect(candidate.planned_take_over_set?(cached: false)).to be true
+    end
+
     it "naps if advisory lock cannot be acquired before failover" do
       server = create_server(is_representative: true)
       server.incr_recycle

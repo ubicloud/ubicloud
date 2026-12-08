@@ -181,7 +181,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
         hop_start_reindex if reindex_jobs
         hop_prune_servers
       end
-      hop_prune_servers if postgres_resource.storage_auto_scale_canceled_set?
+      # The fenced primary of an upgrade only comes back through the failover.
+      hop_prune_servers if postgres_resource.storage_auto_scale_canceled_set? && !upgrading?
       hop_provision_servers unless postgres_resource.has_enough_ready_servers?
 
       # Acquire advisory lock to prevent race with cancel_storage_auto_scale
