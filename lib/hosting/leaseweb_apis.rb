@@ -110,6 +110,12 @@ class Hosting::LeasewebApis < Hosting::ProviderApis
     specs = server.fetch("specs")
     contract = server.fetch("contract")
     monthly = contract.fetch("billingFrequency") == "MONTH" && contract.fetch("billingCycle") == 1
+    if monthly
+      monthly_price = BigDecimal(contract.fetch("pricePerFrequency"))
+      unless monthly_price.positive? && monthly_price.finite? && monthly_price.exponent.between?(-5, 10)
+        raise "invalid monthly price: #{contract.fetch("pricePerFrequency").inspect}"
+      end
+    end
 
     cpu = specs.fetch("cpu")
     ram = specs.fetch("ram")
@@ -124,7 +130,7 @@ class Hosting::LeasewebApis < Hosting::ProviderApis
       storage:,
       uplink: server.fetch("rack").fetch("capacity").sub(/G\z/, "Gbps"),
       gpu: nil,
-      monthly_price: (BigDecimal(contract.fetch("pricePerFrequency")) if monthly),
+      monthly_price:,
       currency: (contract.fetch("currency") if monthly),
     }
   end
