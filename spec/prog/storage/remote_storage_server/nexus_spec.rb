@@ -15,6 +15,12 @@ RSpec.describe Prog::Storage::RemoteStorageServer::Nexus do
   let(:rss) { nx.remote_storage_server }
   let(:sshable) { nx.sshable }
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(nx.transaction_around_run?).to be false
+    end
+  end
+
   describe ".assemble" do
     it "creates a server with a psk, identity, and free port" do
       expect(rss.source_vm_storage_volume).to eq(source_volume)

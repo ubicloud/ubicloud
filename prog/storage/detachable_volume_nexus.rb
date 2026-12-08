@@ -14,6 +14,10 @@ class Prog::Storage::DetachableVolumeNexus < Prog::Base
     end
   end
 
+  def transaction_around_run?
+    false
+  end
+
   label def wait
     when_destroy_set? do
       hop_destroy
@@ -33,8 +37,10 @@ class Prog::Storage::DetachableVolumeNexus < Prog::Base
     status = host.sshable.cmd_json("sudo host/bin/detachable-volume status :volume_id", volume_id: detachable_volume.ubid)
     nap 5 unless status["caught_up"]
 
-    detachable_volume.remote_storage_server&.incr_destroy
-    hop_wait
+    start_transaction do
+      detachable_volume.remote_storage_server&.incr_destroy
+      hop_wait
+    end
   end
 
   label def destroy
@@ -55,7 +61,9 @@ class Prog::Storage::DetachableVolumeNexus < Prog::Base
     if (host = detachable_volume.vm_host)
       host.sshable.cmd_json("sudo host/bin/detachable-volume delete :volume_id", volume_id: detachable_volume.ubid)
     end
-    detachable_volume.destroy
-    pop "detachable volume destroyed"
+    start_transaction do
+      detachable_volume.destroy
+      pop "detachable volume destroyed"
+    end
   end
 end
