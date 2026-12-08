@@ -179,7 +179,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     restore_target
   end
 
-  def self.unarchive(postgres_resource_id)
+  def self.unarchive(postgres_resource_id, with_firewall_rules: true)
     if postgres_resource_id.is_a?(String) && postgres_resource_id.bytesize == 26
       postgres_resource_id = UBID.to_uuid(postgres_resource_id) || fail("Invalid UBID: #{postgres_resource_id}")
     end
@@ -219,12 +219,14 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
         hostname_version: v["hostname_version"],
         restore_from_timeline_id: timeline_id,
         target_image_family: archived_representative_server[:model_values]["image_family"] || "ubuntu-2204",
+        with_firewall_rules:,
       )
 
       postgres_resource = strand.subject
       # assemble omits these customer-config columns; restore from archive.
       # Encrypted columns & metric/log destination secrets aren't archived,
-      # and firewall rules are deliberately left at assemble's defaults.
+      # and firewall rules are not restored: with_firewall_rules decides
+      # whether assemble's defaults are added in their place.
       postgres_resource.update(
         maintenance_window_start_at: v["maintenance_window_start_at"],
         cert_auth_users: v["cert_auth_users"] || [],
