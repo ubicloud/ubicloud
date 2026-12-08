@@ -342,7 +342,7 @@ class CloverAdmin < Roda
 
   plugin :rodauth, route_csrf: true do
     enable :argon2, :login, :logout, :webauthn, :change_password, :close_account, :internal_request,
-      :audit_logging
+      :audit_logging, :omniauth
 
     internal_request_configuration do
       enable :create_account
@@ -373,12 +373,75 @@ class CloverAdmin < Roda
     webauthn_user_ids_table :admin_webauthn_user_id
     login_column :login
     audit_logging_table :admin_account_authentication_audit_log
+    omniauth_identities_table :admin_account_identities
+
+    require_relative "vendor/omniauth_oidc"
+    omniauth_provider :oidc
+
+    auth_class_eval do
+      def route_omniauth!
+        if (id = Config.clover_admin_oidc_provider_id) &&
+            request.path_info.match?(%r{\A/auth/#{UBID.from_uuidish(id)}(?:/callback)?\z}) &&
+            (provider = OidcProvider[id])
+          request.env["clover.oidc_provider"] = provider
+          request.env["clover.oidc_callback_url"] = "#{base_url}/auth/#{provider.ubid}/callback"
+          request.env["clover.oidc_need_groups"] = true
+        end
+
+        super
+      end
+
+      # OmniAuth uses rack.session, but the admin session uses a separate env key.
+      def set_omniauth_session
+        rack_session = request.env["rack.session"]
+        request.env["rack.session"] = session
+        yield
+      ensure
+        request.env["rack.session"] = rack_session
+      end
+    end
+
+    login_form_footer do
+      footer = super()
+      if (id = Config.clover_admin_oidc_provider_id) && (provider = OidcProvider[id])
+        uri = URI(provider.url)
+        uri.path = ""
+        scope.content_security_policy.add_form_action(uri.to_s)
+        footer += scope.form({action: "/auth/#{provider.ubid}", method: :post}, button: "Login with #{provider.display_name}")
+      end
+      footer
+    end
+
+    # Admin access is granted only to members of the configured IdP groups,
+    # checked before an identity or account is created.
+    before_omniauth_callback_route do
+      groups = omniauth_info["groups"]
+      unless omniauth_email && (Array(groups) & Config.clover_admin_oidc_groups).any?
+        Clog.emit("Admin OIDC login rejected", {admin_oidc_login_rejected: {email: omniauth_email, groups:, groups_claim: request.env["clover.oidc_provider"].groups_claim}})
+        set_redirect_error_flash "Your account is not allowed to access the admin site"
+        redirect "/login"
+      end
+    end
+
+    omniauth_failure_redirect "/login"
+    omniauth_on_failure do
+      Clog.emit("Admin OIDC login failed", {admin_oidc_login_failed: {omniauth_error_type:, omniauth_error: omniauth_error.message}})
+      super()
+    end
+
+    # Accounts created by OIDC login have no password, and must not be able
+    # to set one, as password logins skip the IdP group checks.
+    change_password_requires_password? true
 
     # simplecov:disable
     unless skip_webauthn_requirement
       # simplecov:enable
       login_redirect do
-        uses_two_factor_authentication? ? "/webauthn-auth" : "/webauthn-setup"
+        if authenticated_by.include?("omniauth")
+          "/"
+        else
+          uses_two_factor_authentication? ? "/webauthn-auth" : "/webauthn-setup"
+        end
       end
 
       remove_webauthn_key do |webauthn_id|
@@ -1752,8 +1815,14 @@ class CloverAdmin < Roda
     rodauth.require_authentication
     rodauth.require_account
 
+    # The IdP is relied on for the second factor of OIDC logins.
+    unless rodauth.authenticated_by.include?("omniauth")
+      # simplecov:disable
+      rodauth.require_two_factor_setup unless skip_webauthn_requirement
+      # simplecov:enable
+    end
+
     # simplecov:disable
-    rodauth.require_two_factor_setup unless skip_webauthn_requirement
     r.exception_page_assets if Config.development?
     # simplecov:enable
 
