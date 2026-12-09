@@ -171,6 +171,7 @@ class Clover
     ip = request.ip
     name = typecast_params.nonempty_str("name")&.strip&.downcase
     postgres_ember_check_name(name) if name
+    allowed_cidrs = postgres_ember_validated_cidrs(typecast_params.array(:str, "allowed_cidrs"))
 
     postgres_ember_check_anonymous_limit(ip, "embers")
 
@@ -182,6 +183,7 @@ class Clover
         database: typecast_params.nonempty_str("database") || "postgres",
         expires_at: postgres_ember_unclaimed_expiry,
         host_label: name, password: typecast_params.nonempty_str("password"),
+        allowed_cidrs:,
       )
     rescue Sequel::UniqueConstraintViolation
       fail CloverError.new(409, "AlreadyExists", "That name is already taken. Pick another name.")
@@ -407,12 +409,38 @@ class Clover
     postgres_ember_route_response(pg.ember).merge("notice" => postgres_ember_created_notice(pg, label, token))
   end
 
+  # A list of CIDRs a database accepts connections from, or nil to validate and
+  # normalise one that was given. Networks are what a database owner locks it
+  # down to: only a client whose address falls in one may connect, which is how
+  # a database is made private to a known set of sources.
+  def postgres_ember_validated_cidrs(value)
+    return if value.nil?
+    fail CloverError.new(400, "InvalidRequest", "allowed_cidrs must be a list of CIDRs") unless value.is_a?(Array)
+    value.map do |entry|
+      NetAddr.parse_net(entry.to_s).to_s
+    rescue
+      fail CloverError.new(400, "InvalidRequest", "#{entry.inspect} is not a valid CIDR")
+    end
+  end
+
+  # Replaces a database's source allow list. An empty list opens it to any
+  # address again, which is the default a database is created with.
+  def postgres_ember_set_allowed_cidrs(ember)
+    cidrs = postgres_ember_validated_cidrs(typecast_params.array(:str, "allowed_cidrs")) || []
+    ember.update(allowed_cidrs: cidrs.empty? ? nil : Sequel.pg_array(cidrs, "cidr"))
+    Serializers::PostgresEmber.serialize(ember.reload, include_credentials: true)
+  end
+
   def postgres_ember_route_response(ember)
+    pg = PostgresEmber[ember.id]
     {
       "ember_id" => ember.ubid,
       "state" => ember.state,
       "target_ip6" => ember.ip6&.to_s,
       "port" => 5432,
+      # Only these addresses may connect; empty means anyone, which is what an
+      # unrestricted database sends. The gateway turns the rest away.
+      "allowed_cidrs" => pg&.allowed_cidrs&.map(&:to_s) || [],
       # Absent by design: the hop is encrypted below PostgreSQL, so the
       # ember has no certificate of its own and the gateway connects in
       # plaintext. Setting upstream_tls here is what would switch it back.

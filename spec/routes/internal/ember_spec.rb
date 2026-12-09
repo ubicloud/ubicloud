@@ -59,6 +59,7 @@ RSpec.describe Clover, "internal ember api" do
       expect(body["state"]).to eq("running")
       expect(body["target_ip6"]).to eq("2a01:db8::3")
       expect(body["port"]).to eq(5432)
+      expect(body["allowed_cidrs"]).to eq([])
       # The hop is encrypted below PostgreSQL, so no second TLS session.
       expect(body["upstream_tls"]).to be false
     end

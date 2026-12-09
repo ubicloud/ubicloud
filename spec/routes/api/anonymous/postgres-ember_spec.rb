@@ -221,6 +221,22 @@ RSpec.describe Clover, "anonymous ember" do
     end
   end
 
+  it "takes an allow list of source networks, normalised" do
+    expect(PostgresEmberOperations).to receive(:create) { |**args|
+      expect(args[:allowed_cidrs]).to eq(["203.0.113.0/24", "198.51.100.5/32"])
+      ember
+    }
+    post "/postgres-ember", {allowed_cidrs: ["203.0.113.0/24", "198.51.100.5"]}.to_json
+    expect(last_response.status).to eq(201)
+  end
+
+  it "rejects an invalid CIDR in the allow list" do
+    expect(PostgresEmberOperations).not_to receive(:create)
+    post "/postgres-ember", {allowed_cidrs: ["nonsense"]}.to_json
+    expect(last_response.status).to eq(400)
+    expect(JSON.parse(last_response.body).dig("error", "message")).to include("not a valid CIDR")
+  end
+
   describe "manage" do
     let(:token) { "token-that-was-handed-out" }
 
@@ -255,6 +271,17 @@ RSpec.describe Clover, "anonymous ember" do
       get "/postgres-ember/#{ember.ubid}"
       expect(last_response.status).to eq(200)
       expect(JSON.parse(last_response.body)["connection_string"]).to include(ember.ubid)
+    end
+
+    it "sets and clears the source allow list" do
+      authorize(token)
+      post "/postgres-ember/#{ember.ubid}/allowed-cidrs", {allowed_cidrs: ["203.0.113.0/24"]}.to_json
+      expect(last_response.status).to eq(200)
+      expect(ember.reload.allowed_cidrs.map(&:to_s)).to eq(["203.0.113.0/24"])
+
+      post "/postgres-ember/#{ember.ubid}/allowed-cidrs", {allowed_cidrs: []}.to_json
+      expect(last_response.status).to eq(200)
+      expect(ember.reload.allowed_cidrs).to be_nil
     end
 
     it "pauses, resumes and resets the password" do

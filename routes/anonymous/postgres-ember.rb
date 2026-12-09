@@ -61,6 +61,13 @@ class Clover
         postgres_ember_action(ember, action)
       end
 
+      # Lock the database down to a set of source networks, or open it up again
+      # with an empty list. The gateway turns away anyone outside them.
+      r.post "allowed-cidrs" do
+        no_audit_log
+        postgres_ember_set_allowed_cidrs(ember)
+      end
+
       r.is do
         r.get do
           anonymous_postgres_ember_response(ember)

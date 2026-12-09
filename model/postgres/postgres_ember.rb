@@ -161,6 +161,7 @@ end
 #  claimed_at         | timestamp with time zone |
 #  creator_ip         | inet                     |
 #  host_label         | text                     |
+#  allowed_cidrs      | cidr[]                   |
 # Indexes:
 #  postgres_ember_pkey            | PRIMARY KEY btree (id)
 #  postgres_ember_host_label_uidx | UNIQUE btree (host_label)

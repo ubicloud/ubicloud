@@ -13,7 +13,8 @@ module PostgresEmberOperations
 
   # Returns the PostgresEmber, running; its Ember is reachable through #ember.
   def create(project_id:, location:, name: nil, pg_version: "18", database: "postgres",
-    creator_ip: nil, expires_at: nil, claim_token: nil, password: nil, host_label: nil)
+    creator_ip: nil, expires_at: nil, claim_token: nil, password: nil, host_label: nil,
+    allowed_cidrs: nil)
     ember = EmberOperations.create(project_id:, location:, workload: WORKLOAD, version: pg_version,
       name:, expires_at:) do |ember|
       PostgresEmber.create_with_id(
@@ -22,6 +23,7 @@ module PostgresEmberOperations
         superuser_password: password || SecureRandom.urlsafe_base64(24),
         host_label:,
         creator_ip:,
+        allowed_cidrs: allowed_cidrs && Sequel.pg_array(allowed_cidrs, "cidr"),
         claim_token_digest: claim_token && PostgresEmber.hash_claim_token(claim_token),
       )
     end

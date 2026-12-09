@@ -1,8 +1,8 @@
 diff --git a/control.go b/control.go
-index b9d497a..a3bda61 100644
+index b9d497a..48462d8 100644
 --- a/control.go
 +++ b/control.go
-@@ -18,7 +18,7 @@ import (
+@@ -18,11 +18,17 @@ import (
  
  // route is what the control plane knows about a cell endpoint.
  type route struct {
@@ -11,7 +11,17 @@ index b9d497a..a3bda61 100644
  	State     string `json:"state"`
  	TargetIP6 string `json:"target_ip6"`
  	Port      int    `json:"port"`
-@@ -47,7 +47,7 @@ func (r *route) running() bool { return r.State == "running" }
+ 
++	// AllowedCIDRs, when non-empty, is the set of source networks the cell
++	// accepts connections from. A client whose address falls outside all of
++	// them is turned away before the cell is dialed, which is how a database
++	// is made private to a known set of sources. Empty means anyone.
++	AllowedCIDRs []string `json:"allowed_cidrs"`
++
+ 	// UpstreamTLS asks for a second TLS session to the cell, verified
+ 	// against the cell root CA with CertCN as the expected common name.
+ 	//
+@@ -47,7 +53,7 @@ func (r *route) running() bool { return r.State == "running" }
  // activityReport is the per-cell usage the control plane needs for idle
  // detection (design doc 7.4).
  type activityReport struct {
@@ -20,7 +30,7 @@ index b9d497a..a3bda61 100644
  	LastActivityAt time.Time `json:"last_activity_at"`
  	Connections    int       `json:"connections"`
  	Bytes          int64     `json:"bytes"`
-@@ -72,6 +72,9 @@ type controlPlane interface {
+@@ -72,6 +78,9 @@ type controlPlane interface {
  	// reportActivity sends the window's activity and the hosts still in the
  	// route cache, and returns the ones the control plane says are stale.
  	reportActivity(ctx context.Context, reports []activityReport, cached []string) ([]string, error)
@@ -30,7 +40,7 @@ index b9d497a..a3bda61 100644
  }
  
  // httpControlPlane talks to the control plane's internal endpoints.
-@@ -98,7 +101,7 @@ func newHTTPControlPlane(baseURL string, secret []byte, timeout time.Duration) *
+@@ -98,7 +107,7 @@ func newHTTPControlPlane(baseURL string, secret []byte, timeout time.Duration) *
  func (c *httpControlPlane) lookup(ctx context.Context, host string) (*route, error) {
  	var r route
  	status, err := c.do(ctx, http.MethodGet,
@@ -39,7 +49,7 @@ index b9d497a..a3bda61 100644
  	switch {
  	case err != nil:
  		return nil, err
-@@ -113,7 +116,7 @@ func (c *httpControlPlane) lookup(ctx context.Context, host string) (*route, err
+@@ -113,7 +122,7 @@ func (c *httpControlPlane) lookup(ctx context.Context, host string) (*route, err
  func (c *httpControlPlane) resume(ctx context.Context, cellID string) (*route, error) {
  	var r route
  	status, err := c.do(ctx, http.MethodPost,
@@ -48,7 +58,7 @@ index b9d497a..a3bda61 100644
  	switch {
  	case err != nil:
  		return nil, err
-@@ -147,6 +150,20 @@ func (c *httpControlPlane) reportActivity(ctx context.Context, reports []activit
+@@ -147,6 +156,20 @@ func (c *httpControlPlane) reportActivity(ctx context.Context, reports []activit
  	return out.Invalidate, nil
  }
  
@@ -69,7 +79,7 @@ index b9d497a..a3bda61 100644
  // activityRequest carries the window's reports and, with them, the hosts this
  // gateway still has cached.
  //
-@@ -186,6 +203,10 @@ func (c *httpControlPlane) do(ctx context.Context, method, path string, body, ou
+@@ -186,6 +209,10 @@ func (c *httpControlPlane) do(ctx context.Context, method, path string, body, ou
  		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
  			return res.StatusCode, fmt.Errorf("decoding response: %w", err)
  		}
@@ -722,7 +732,7 @@ index 0000000..15f3cc4
 +	}
 +}
 diff --git a/gateway.go b/gateway.go
-index e828f06..f4353c9 100644
+index e828f06..5577bc2 100644
 --- a/gateway.go
 +++ b/gateway.go
 @@ -55,6 +55,15 @@ func (g *gateway) serve(ctx context.Context, ln net.Listener) error {
@@ -785,7 +795,7 @@ index e828f06..f4353c9 100644
  		_ = writeAll(client, errorResponse(sqlStateConnectionFailure, err.Error(),
  			"connect to <cell-id>."+g.cfg.hostnameSuffix+", or pass the cell id "+
  				"as options=-c cell=<id> or as user=<user>@<cell-id>"))
-@@ -104,12 +119,30 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+@@ -104,12 +119,38 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
  	}
  
  	r, err := g.route(ctx, host, cellID)
@@ -811,12 +821,20 @@ index e828f06..f4353c9 100644
  	}
  
 +	rec = append(rec, "ember", r.CellID)
++	if !clientAllowed(raw.RemoteAddr(), r.AllowedCIDRs) {
++		// Blackhole: close without a reply. A disallowed caller learns nothing
++		// -- not that the database exists, nor that an allow list turned it
++		// away -- so a locked-down database looks the same as no database. We
++		// still record it for the owner (outcome below).
++		outcome = "not_allowed"
++		return
++	}
  	if !g.tracker.acquire(r.CellID, g.now()) {
 +		outcome = "too_many_connections"
  		_ = writeAll(client, errorResponse(sqlStateTooManyConnections,
  			fmt.Sprintf("cell %s already has %d connections", r.CellID, g.cfg.maxConnsPerCell),
  			"close an existing connection and retry"))
-@@ -119,6 +152,7 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+@@ -119,6 +160,7 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
  
  	upstream, err := g.dialCell(ctx, r)
  	if err != nil {
@@ -824,7 +842,7 @@ index e828f06..f4353c9 100644
  		// A cached route that will not dial is a route that has gone stale:
  		// the cell was paused, or moved to another host, inside the cache
  		// TTL. Throw the entry away and resolve it again -- which resumes the
-@@ -140,14 +174,27 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
+@@ -140,14 +182,27 @@ func (g *gateway) handle(ctx context.Context, raw net.Conn) {
  	defer func() { _ = upstream.Close() }()
  
  	if err := writeAll(upstream, forward); err != nil {
@@ -853,7 +871,7 @@ index e828f06..f4353c9 100644
  }
  
  // negotiateTLS answers the PostgreSQL pre-TLS handshake and upgrades. Plain
-@@ -258,7 +305,8 @@ func (g *gateway) route(ctx context.Context, host, cellID string) (*route, error
+@@ -258,7 +313,8 @@ func (g *gateway) route(ctx context.Context, host, cellID string) (*route, error
  	}
  	resumeCtx, cancel := context.WithTimeout(ctx, g.cfg.resumeWait)
  	defer cancel()
@@ -863,7 +881,7 @@ index e828f06..f4353c9 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -278,7 +326,7 @@ func (g *gateway) writeRouteError(client io.Writer, cellID string, err error) {
+@@ -278,7 +334,7 @@ func (g *gateway) writeRouteError(client io.Writer, cellID string, err error) {
  			"cell "+cellID+" is starting up", "retry in a moment"))
  	case errors.As(err, &missing):
  		_ = writeAll(client, errorResponse(sqlStateConnectionFailure,
@@ -872,7 +890,7 @@ index e828f06..f4353c9 100644
  	default:
  		g.log.Warn("routing failed", "cell", cellID, "error", err)
  		_ = writeAll(client, errorResponse(sqlStateConnectionFailure,
-@@ -396,7 +444,7 @@ func sslRequestPacket() []byte {
+@@ -396,7 +452,7 @@ func sslRequestPacket() []byte {
  
  // splice moves bytes both ways until either side finishes, counting them for
  // idle detection.
@@ -881,7 +899,7 @@ index e828f06..f4353c9 100644
  	done := make(chan struct{}, 2)
  	go func() {
  		g.copyCounting(cellID, upstream, client)
-@@ -404,7 +452,9 @@ func (g *gateway) splice(cellID string, client, upstream net.Conn) {
+@@ -404,7 +460,9 @@ func (g *gateway) splice(cellID string, client, upstream net.Conn) {
  		done <- struct{}{}
  	}()
  	go func() {
@@ -892,6 +910,33 @@ index e828f06..f4353c9 100644
  		closeWrite(client)
  		done <- struct{}{}
  	}()
+@@ -440,3 +498,26 @@ func writeAll(w io.Writer, b []byte) error {
+ 	_, err := w.Write(b)
+ 	return err
+ }
++
++// clientAllowed reports whether a client address falls within the cell's
++// source allow list. An empty list allows anyone, which is an unrestricted
++// database.
++func clientAllowed(remote net.Addr, cidrs []string) bool {
++	if len(cidrs) == 0 {
++		return true
++	}
++	host, _, err := net.SplitHostPort(remote.String())
++	if err != nil {
++		host = remote.String()
++	}
++	ip := net.ParseIP(host)
++	if ip == nil {
++		return false
++	}
++	for _, c := range cidrs {
++		if _, network, err := net.ParseCIDR(c); err == nil && network.Contains(ip) {
++			return true
++		}
++	}
++	return false
++}
 diff --git a/gateway_test.go b/gateway_test.go
 index 79a3058..6622427 100644
 --- a/gateway_test.go
