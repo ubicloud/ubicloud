@@ -109,6 +109,9 @@ class Prog::Test::VmGroup < Prog::Test::Base
 
   label def test_reboot
     when_allow_reboot_set? do
+      # A VM that starts a firewall update while the host is down gets stuck.
+      nap 5 unless firewall_rules_applied?(*subnets.map { PrivateSubnet[it] })
+
       decr_allow_reboot
       vm_host.incr_reboot
       hop_wait_reboot

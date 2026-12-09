@@ -257,21 +257,34 @@ RSpec.describe Prog::Test::VmGroup do
   end
 
   describe "#test_reboot" do
-    it "hops to wait_reboot once the reboot is allowed" do
-      vm_host = create_vm_host
-      vm = create_vm(vm_host_id: vm_host.id)
-      refresh_frame(vg_test, new_values: {"vms" => [vm.id]})
+    let(:vm_host) { create_vm_host }
+    let(:vm) { create_vm(vm_host_id: vm_host.id) }
+
+    before do
+      Strand.create_with_id(vm_host, prog: "Vm::HostNexus", label: "wait")
+      Strand.create_with_id(vm, prog: "Vm::Metal::Nexus", label: "wait")
+      Nic.create(private_subnet_id: ps1.id, vm_id: vm.id, name: "nic-1", private_ipv4: ps1.net4.nth(3).to_s, private_ipv6: ps1.net6.nth(3).to_s, mac: "00:00:00:00:00:01", state: "active")
+      refresh_frame(vg_test, new_values: {"vms" => [vm.id], "subnets" => [ps1.id, ps2.id]})
+    end
+
+    it "reboots the host and hops to wait_reboot once the reboot is allowed" do
       vg_test.incr_allow_reboot
 
       expect { vg_test.test_reboot }.to hop("wait_reboot")
+      expect(Semaphore.where(strand_id: vm_host.id, name: "reboot").count).to eq(1)
     end
 
     it "naps until the reboot is allowed" do
-      vm_host = create_vm_host
-      vm = create_vm(vm_host_id: vm_host.id)
-      refresh_frame(vg_test, new_values: {"vms" => [vm.id]})
-
       expect { vg_test.test_reboot }.to nap(10)
+    end
+
+    it "naps while a VM is still applying firewall rules" do
+      vg_test.incr_allow_reboot
+      vm.strand.update(label: "update_firewall_rules")
+
+      expect { vg_test.test_reboot }.to nap(5)
+      expect(Semaphore.where(strand_id: vm_host.id, name: "reboot").count).to eq(0)
+      expect(vg_test.allow_reboot_set?).to be true
     end
   end
 
