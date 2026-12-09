@@ -915,7 +915,7 @@ RSpec.describe VmHost do
           "http://localhost:9100/metrics",
         ],
         max_file_retention: 120,
-        interval: "15s",
+        interval: "30s",
         additional_labels: {ubicloud_resource_id: vm_host.ubid},
         exclude_metrics: [
           "[{,]device=\"vetho",
