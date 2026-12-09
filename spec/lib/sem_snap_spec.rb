@@ -90,4 +90,48 @@ RSpec.describe SemSnap do
     snap.send(:add_semaphore_instance_to_snapshot, sem)
     expect(described_class.new(st).set_at(:test)).to be_within(1).of(t)
   end
+
+  describe "when strand has semaphore data loaded by Strand#take_lease_and_reload" do
+    def snap_after_lease
+      snap = nil
+      st.take_lease_and_reload do
+        values = st.values
+        expect(values).to have_key(:semaphore_data)
+        snap = described_class.new(st)
+        expect(values).not_to have_key(:semaphore_data)
+      end
+      snap
+    end
+
+    it "handles case with no semaphores" do
+      snap = snap_after_lease
+      expect(snap.instance_variable_get(:@extant)).to eq({})
+      expect(snap.set?(:test)).to be false
+    end
+
+    it "handles case with a single semaphore" do
+      sem = Semaphore.create(strand_id: st.id, name: "test")
+      snap = snap_after_lease
+      expect(snap.instance_variable_get(:@extant)).to eq(test: [sem.id])
+      expect(snap.set?(:test)).to be true
+
+      expect { snap.decr(:test) }.to change { Semaphore.where(strand_id: st.id).count }.from(1).to(0)
+    end
+
+    it "handles case with multiple semaphores" do
+      sem1 = Semaphore.create(strand_id: st.id, name: "test")
+      sem2 = Semaphore.create(strand_id: st.id, name: "test")
+      sem3 = Semaphore.create(strand_id: st.id, name: "other_test")
+      snap = snap_after_lease
+      extant = snap.instance_variable_get(:@extant)
+      expect(extant.keys).to contain_exactly(:test, :other_test)
+      expect(extant[:test]).to contain_exactly(sem1.id, sem2.id)
+      expect(extant[:other_test]).to eq [sem3.id]
+      expect(snap.set?(:test)).to be true
+      expect(snap.set?(:other_test)).to be true
+      expect(snap.set?(:missing)).to be false
+
+      expect { snap.decr(:test) }.to change { Semaphore.where(strand_id: st.id).select_order_map(:name) }.from(%w[other_test test test]).to(%w[other_test])
+    end
+  end
 end

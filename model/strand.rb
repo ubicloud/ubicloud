@@ -118,7 +118,8 @@ class Strand < Sequel::Model
   SCHEDULE_NO_LATER_THAN_NOW = Sequel.function(:least, Sequel[:schedule], Sequel.function(:clock_timestamp)) - Sequel.cast("1 microsecond", :interval)
 
   TAKE_LEASE = Sequel::Postgres::AutoParameterize::PlaceholderLiteralizer.loader(DB.dataset) do |pl, ds|
-    ds.with_sql("UPDATE strand
+    ds.with_sql("WITH updated_strand AS (
+UPDATE strand
 SET
   lease = (CURRENT_TIMESTAMP + CAST('120 seconds' AS interval)),
   try = (try + 1),
@@ -126,7 +127,9 @@ SET
 WHERE ((id IN (SELECT id FROM strand WHERE (id = ?) FOR NO KEY UPDATE SKIP LOCKED))
   AND (exitval IS NULL)
   AND (lease < CURRENT_TIMESTAMP))
-RETURNING *",
+RETURNING *)
+SELECT *, (SELECT string_agg(id::text || name, ' ') FROM semaphore WHERE strand_id = updated_strand.id) AS semaphore_data
+FROM updated_strand",
       pl.arg)
   end
 

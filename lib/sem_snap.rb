@@ -9,7 +9,21 @@ class SemSnap
     @extant = Hash.new(&EXTANT_DEFAULT)
     @defer_delete = []
 
-    Semaphore.where(strand_id:).each do |sem|
+    strand_values = strand.values
+    semaphores = if strand_values.has_key?(:semaphore_data)
+      if (data = strand_values.delete(:semaphore_data))
+        data.split(" ").map do |name|
+          id = name.slice!(0, 36)
+          Semaphore.call(id:, name:, strand_id:)
+        end
+      else
+        [].freeze
+      end
+    else
+      Semaphore.where(strand_id:)
+    end
+
+    semaphores.each do |sem|
       add_semaphore_instance_to_snapshot(sem)
     end
   end
