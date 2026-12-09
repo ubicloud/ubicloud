@@ -117,7 +117,15 @@ class Strand < Sequel::Model
   # priority, e.g. when strand handling is running behind.
   SCHEDULE_NO_LATER_THAN_NOW = Sequel.function(:least, Sequel[:schedule], Sequel.function(:clock_timestamp)) - Sequel.cast("1 microsecond", :interval)
 
+  # The (lease = (SELECT lease FROM strand WHERE id = ?))) is there to prevent
+  # a race condition that happens if two separate respirate processes attempt
+  # to lease the strand at the same time and one of the processes successfully
+  # leases and completes while the other process is still running the lease
+  # query. In this case, if the strand run that completed modified a semaphore,
+  # the strand could be leased but not pick up the semaphore changes. This
+  # clause prevents the issue in PostgreSQL, but it seems risky.
   TAKE_LEASE = Sequel::Postgres::AutoParameterize::PlaceholderLiteralizer.loader(DB.dataset) do |pl, ds|
+    arg = pl.arg
     ds.with_sql("WITH updated_strand AS (
 UPDATE strand
 SET
@@ -126,11 +134,12 @@ SET
   schedule = (CURRENT_TIMESTAMP + ((least(power(2, least(try, 20)), 600) * random()) * CAST('1 second' AS interval)))
 WHERE ((id IN (SELECT id FROM strand WHERE (id = ?) FOR NO KEY UPDATE SKIP LOCKED))
   AND (exitval IS NULL)
-  AND (lease < CURRENT_TIMESTAMP))
+  AND (lease < CURRENT_TIMESTAMP)
+  AND (lease = (SELECT lease FROM strand WHERE id = ?)))
 RETURNING *)
 SELECT *, (SELECT string_agg(id::text || name, ' ') FROM semaphore WHERE strand_id = updated_strand.id) AS semaphore_data
 FROM updated_strand",
-      pl.arg)
+      arg, arg)
   end
 
   RELEASE_LEASE = Sequel::Postgres::AutoParameterize::PlaceholderLiteralizer.loader(DB.dataset) do |pl, ds|
