@@ -174,7 +174,7 @@ RSpec.describe Clover, "private subnet" do
           click_button "Delete"
           expect(page).to have_flash_notice("Private subnet scheduled for deletion.")
 
-          expect(SemSnap.new(ps.id).set?("destroy")).to be true
+          expect(ps.destroy_set?(cached: false)).to be true
           ps.destroy
         end
 
@@ -454,7 +454,7 @@ RSpec.describe Clover, "private subnet" do
         click_button "Delete"
         expect(page).to have_flash_notice("Private subnet scheduled for deletion.")
 
-        expect(SemSnap.new(private_subnet.id).set?("destroy")).to be true
+        expect(private_subnet.destroy_set?(cached: false)).to be true
       end
 
       it "can not delete private subnet when does not have permissions" do
