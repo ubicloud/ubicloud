@@ -450,6 +450,28 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
       expect { nx.start }.to hop("wait_create_op")
     end
 
+    it "boots a z4d VM from Hyperdisk Balanced and terminates one too large to live migrate" do
+      nic.strand.update(label: "wait")
+      ensure_nic_gcp_resource(nic)
+
+      nx.vm.update(family: "z4d-highmem-highlssd", vcpus: 192)
+      VmStorageVolume.create(vm_id: vm.id, boot: false, size_gib: 84000, disk_index: 1)
+
+      op = instance_double(Gapic::GenericLRO::Operation, name: "op-z4d")
+      expect(compute_client).to receive(:insert) do |args|
+        instance = args[:instance_resource]
+        expect(instance.machine_type).to end_with("machineTypes/z4d-highmem-192-highlssd")
+        expect(instance.scheduling.on_host_maintenance).to eq("TERMINATE")
+        expect(instance.disks.length).to eq(1)
+        params = instance.disks[0].initialize_params
+        expect(params.disk_type).to end_with("diskTypes/hyperdisk-balanced")
+        expect(params.has_provisioned_iops?).to be false
+        op
+      end
+
+      expect { nx.start }.to hop("wait_create_op")
+    end
+
     it "leaves the private IPv4 to GCE when the NIC has none" do
       nic.strand.update(label: "wait")
       ensure_nic_gcp_resource(nic)

@@ -17100,6 +17100,80 @@ providers:
               memory_gib: 1406
               storage_size_options:
               - 36000
+          z4d-highmem-highlssd:
+            sizes:
+            - name: z4d-highmem-highlssd-8
+              vcpus: 8
+              memory_gib: 63
+              storage_size_options:
+              - 3500
+            - name: z4d-highmem-highlssd-16
+              vcpus: 16
+              memory_gib: 126
+              storage_size_options:
+              - 7000
+            - name: z4d-highmem-highlssd-32
+              vcpus: 32
+              memory_gib: 252
+              storage_size_options:
+              - 14000
+            - name: z4d-highmem-highlssd-48
+              vcpus: 48
+              memory_gib: 378
+              storage_size_options:
+              - 21000
+            - name: z4d-highmem-highlssd-64
+              vcpus: 64
+              memory_gib: 504
+              storage_size_options:
+              - 28000
+            - name: z4d-highmem-highlssd-96
+              vcpus: 96
+              memory_gib: 756
+              storage_size_options:
+              - 42000
+            - name: z4d-highmem-highlssd-192
+              vcpus: 192
+              memory_gib: 1512
+              storage_size_options:
+              - 84000
+          z4d-highmem-standardlssd:
+            sizes:
+            - name: z4d-highmem-standardlssd-16
+              vcpus: 16
+              memory_gib: 126
+              storage_size_options:
+              - 3500
+            - name: z4d-highmem-standardlssd-32
+              vcpus: 32
+              memory_gib: 252
+              storage_size_options:
+              - 7000
+            - name: z4d-highmem-standardlssd-48
+              vcpus: 48
+              memory_gib: 378
+              storage_size_options:
+              - 10500
+            - name: z4d-highmem-standardlssd-64
+              vcpus: 64
+              memory_gib: 504
+              storage_size_options:
+              - 14000
+            - name: z4d-highmem-standardlssd-96
+              vcpus: 96
+              memory_gib: 756
+              storage_size_options:
+              - 21000
+            - name: z4d-highmem-standardlssd-192
+              vcpus: 192
+              memory_gib: 1512
+              storage_size_options:
+              - 42000
+            - name: z4d-highmem-standardlssd-384
+              vcpus: 384
+              memory_gib: 3024
+              storage_size_options:
+              - 84000
       gcp-us-east1:
         families:
           c3-standard-lssd:
@@ -18145,6 +18219,80 @@ providers:
               memory_gib: 1406
               storage_size_options:
               - 36000
+          z4d-highmem-highlssd:
+            sizes:
+            - name: z4d-highmem-highlssd-8
+              vcpus: 8
+              memory_gib: 63
+              storage_size_options:
+              - 3500
+            - name: z4d-highmem-highlssd-16
+              vcpus: 16
+              memory_gib: 126
+              storage_size_options:
+              - 7000
+            - name: z4d-highmem-highlssd-32
+              vcpus: 32
+              memory_gib: 252
+              storage_size_options:
+              - 14000
+            - name: z4d-highmem-highlssd-48
+              vcpus: 48
+              memory_gib: 378
+              storage_size_options:
+              - 21000
+            - name: z4d-highmem-highlssd-64
+              vcpus: 64
+              memory_gib: 504
+              storage_size_options:
+              - 28000
+            - name: z4d-highmem-highlssd-96
+              vcpus: 96
+              memory_gib: 756
+              storage_size_options:
+              - 42000
+            - name: z4d-highmem-highlssd-192
+              vcpus: 192
+              memory_gib: 1512
+              storage_size_options:
+              - 84000
+          z4d-highmem-standardlssd:
+            sizes:
+            - name: z4d-highmem-standardlssd-16
+              vcpus: 16
+              memory_gib: 126
+              storage_size_options:
+              - 3500
+            - name: z4d-highmem-standardlssd-32
+              vcpus: 32
+              memory_gib: 252
+              storage_size_options:
+              - 7000
+            - name: z4d-highmem-standardlssd-48
+              vcpus: 48
+              memory_gib: 378
+              storage_size_options:
+              - 10500
+            - name: z4d-highmem-standardlssd-64
+              vcpus: 64
+              memory_gib: 504
+              storage_size_options:
+              - 14000
+            - name: z4d-highmem-standardlssd-96
+              vcpus: 96
+              memory_gib: 756
+              storage_size_options:
+              - 21000
+            - name: z4d-highmem-standardlssd-192
+              vcpus: 192
+              memory_gib: 1512
+              storage_size_options:
+              - 42000
+            - name: z4d-highmem-standardlssd-384
+              vcpus: 384
+              memory_gib: 3024
+              storage_size_options:
+              - 84000
       gcp-us-east5:
         families:
           c3-standard-lssd:
@@ -18612,6 +18760,80 @@ providers:
               memory_gib: 1406
               storage_size_options:
               - 36000
+          z4d-highmem-highlssd:
+            sizes:
+            - name: z4d-highmem-highlssd-8
+              vcpus: 8
+              memory_gib: 63
+              storage_size_options:
+              - 3500
+            - name: z4d-highmem-highlssd-16
+              vcpus: 16
+              memory_gib: 126
+              storage_size_options:
+              - 7000
+            - name: z4d-highmem-highlssd-32
+              vcpus: 32
+              memory_gib: 252
+              storage_size_options:
+              - 14000
+            - name: z4d-highmem-highlssd-48
+              vcpus: 48
+              memory_gib: 378
+              storage_size_options:
+              - 21000
+            - name: z4d-highmem-highlssd-64
+              vcpus: 64
+              memory_gib: 504
+              storage_size_options:
+              - 28000
+            - name: z4d-highmem-highlssd-96
+              vcpus: 96
+              memory_gib: 756
+              storage_size_options:
+              - 42000
+            - name: z4d-highmem-highlssd-192
+              vcpus: 192
+              memory_gib: 1512
+              storage_size_options:
+              - 84000
+          z4d-highmem-standardlssd:
+            sizes:
+            - name: z4d-highmem-standardlssd-16
+              vcpus: 16
+              memory_gib: 126
+              storage_size_options:
+              - 3500
+            - name: z4d-highmem-standardlssd-32
+              vcpus: 32
+              memory_gib: 252
+              storage_size_options:
+              - 7000
+            - name: z4d-highmem-standardlssd-48
+              vcpus: 48
+              memory_gib: 378
+              storage_size_options:
+              - 10500
+            - name: z4d-highmem-standardlssd-64
+              vcpus: 64
+              memory_gib: 504
+              storage_size_options:
+              - 14000
+            - name: z4d-highmem-standardlssd-96
+              vcpus: 96
+              memory_gib: 756
+              storage_size_options:
+              - 21000
+            - name: z4d-highmem-standardlssd-192
+              vcpus: 192
+              memory_gib: 1512
+              storage_size_options:
+              - 42000
+            - name: z4d-highmem-standardlssd-384
+              vcpus: 384
+              memory_gib: 3024
+              storage_size_options:
+              - 84000
       gcp-us-south1:
         families:
           c3-standard-lssd:

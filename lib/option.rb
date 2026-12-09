@@ -161,24 +161,27 @@ module Option
     "z3-highmem-standardlssd" => {gce_prefix: "z3-highmem", gce_suffix: "standardlssd", arch: "x64", mem_ratio: 8, ssd_gib: 3000,
                                   shapes: {14 => 1, 22 => 2, 44 => 3, 88 => 6, 176 => 12},
                                   # z3-highmem-176-standardlssd ships 1406 GiB, not the 1408 the 8x ratio gives.
-                                  memory_gib_overrides: {176 => 1406}},
+                                  memory_gib_overrides: {176 => 1406}, live_migration_max_local_ssd_gib: 18000},
     "z3-highmem-highlssd" => {gce_prefix: "z3-highmem", gce_suffix: "highlssd", arch: "x64", mem_ratio: 8, ssd_gib: 3000,
-                              shapes: {8 => 1, 16 => 2, 22 => 3, 32 => 4, 44 => 6, 88 => 12}},
+                              shapes: {8 => 1, 16 => 2, 22 => 3, 32 => 4, 44 => 6, 88 => 12}, live_migration_max_local_ssd_gib: 18000},
+    # z4d has no Persistent Disk, so it boots from Hyperdisk like n4d.
+    "z4d-highmem-standardlssd" => {gce_prefix: "z4d-highmem", gce_suffix: "standardlssd", arch: "x64", mem_ratio: 7.875, ssd_gib: 3500,
+                                   shapes: {16 => 1, 32 => 2, 48 => 3, 64 => 4, 96 => 6, 192 => 12, 384 => 24},
+                                   boot_disk_type: "hyperdisk-balanced", live_migration_max_local_ssd_gib: 42000},
+    "z4d-highmem-highlssd" => {gce_prefix: "z4d-highmem", gce_suffix: "highlssd", arch: "x64", mem_ratio: 7.875, ssd_gib: 3500,
+                               shapes: {8 => 1, 16 => 2, 32 => 4, 48 => 6, 64 => 8, 96 => 12, 192 => 24},
+                               boot_disk_type: "hyperdisk-balanced", live_migration_max_local_ssd_gib: 42000},
     "n2d-standard" => {gce_prefix: "n2d-standard", gce_suffix: nil, arch: "x64", mem_ratio: 4, ssd_gib: 375, shapes: n2d_shapes.merge(128 => [24], 224 => [24]), boot_disk_type: "pd-balanced"},
     "n2d-highmem" => {gce_prefix: "n2d-highmem", gce_suffix: nil, arch: "x64", mem_ratio: 8, ssd_gib: 375, shapes: n2d_shapes, boot_disk_type: "pd-balanced"},
     "n4d-standard" => {gce_prefix: "n4d-standard", gce_suffix: nil, arch: "x64", mem_ratio: 4, ssd_gib: 375, shapes: n4d_shapes, boot_disk_type: "hyperdisk-balanced", runner_only: true,
                        missing_zones: ["europe-west3-c"]},
   }.freeze
 
-  # GCE can live migrate a VM with at most this much attached local SSD.
-  # A larger VM must terminate and restart on host maintenance instead.
-  # z3 rejects creation outright when the maintenance policy is wrong.
-  # Only the largest z3 shapes exceed this, so a single limit covers every family.
-  GCP_LIVE_MIGRATION_MAX_LOCAL_SSD_GIB = 18000
-
+  # Only z3 and z4d cap the local SSD a VM can live migrate with. A VM over
+  # its family's cap must terminate and restart on host maintenance.
   def self.gcp_on_host_maintenance(family, vcpu_count)
-    total_gib = GCP_STORAGE_SIZE_OPTIONS.fetch(family).fetch(vcpu_count).max
-    (total_gib > GCP_LIVE_MIGRATION_MAX_LOCAL_SSD_GIB) ? "TERMINATE" : "MIGRATE"
+    limit = GCP_FAMILY_VM_CONFIG.fetch(family)[:live_migration_max_local_ssd_gib]
+    (limit && GCP_STORAGE_SIZE_OPTIONS.fetch(family).fetch(vcpu_count).max > limit) ? "TERMINATE" : "MIGRATE"
   end
 
   GCP_FAMILY_OPTIONS = GCP_FAMILY_VM_CONFIG.reject { |_, config| config[:runner_only] }.keys.freeze
@@ -299,6 +302,8 @@ module Option
     ["c3d-highmem-lssd", "Memory Optimized, AMD EPYC", "memory-optimized"],
     ["z3-highmem-standardlssd", "Storage Optimized, Intel Xeon", "storage-optimized"],
     ["z3-highmem-highlssd", "Storage Optimized, Intel Xeon, double storage per vCPU", "storage-optimized"],
+    ["z4d-highmem-standardlssd", "Storage Optimized, AMD EPYC", "storage-optimized"],
+    ["z4d-highmem-highlssd", "Storage Optimized, AMD EPYC, double storage per vCPU", "storage-optimized"],
     ["n2d-standard", "General Purpose, AMD EPYC, configurable storage", "general-purpose"],
     ["n2d-highmem", "Memory Optimized, AMD EPYC, configurable storage", "memory-optimized"],
   ].to_h { |args| [args[0], PostgresFamilyOption.new(*args)] }.freeze

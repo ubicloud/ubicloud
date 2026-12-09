@@ -48,6 +48,7 @@ RSpec.describe Option do
         "c3-standard-lssd",
         "c3d-standard-lssd", "c3d-highmem-lssd",
         "z3-highmem-standardlssd", "z3-highmem-highlssd",
+        "z4d-highmem-standardlssd", "z4d-highmem-highlssd",
         "n2d-standard", "n2d-highmem",
       ])
     end
@@ -124,6 +125,8 @@ RSpec.describe Option do
       expect(Option::VmSizes.find { it.name == "c4-highmem-lssd-8" }.memory_gib).to eq(62)
       expect(Option::POSTGRES_SIZE_OPTIONS["c4d-standard-lssd-8"].memory_gib).to eq(31)
       expect(Option::POSTGRES_SIZE_OPTIONS["c4d-highmem-lssd-8"].memory_gib).to eq(63)
+      expect(Option::POSTGRES_SIZE_OPTIONS["z4d-highmem-highlssd-8"].memory_gib).to eq(63)
+      expect(Option::POSTGRES_SIZE_OPTIONS["z4d-highmem-standardlssd-384"].memory_gib).to eq(3024)
     end
 
     it "uses the family's memory_gib_overrides for shapes that do not follow the ratio" do
@@ -141,6 +144,8 @@ RSpec.describe Option do
       expect(described_class.gcp_instance_type_name("c3d-highmem-lssd", 360)).to eq("c3d-highmem-360-lssd")
       expect(described_class.gcp_instance_type_name("z3-highmem-standardlssd", 44)).to eq("z3-highmem-44-standardlssd")
       expect(described_class.gcp_instance_type_name("z3-highmem-highlssd", 32)).to eq("z3-highmem-32-highlssd")
+      expect(described_class.gcp_instance_type_name("z4d-highmem-standardlssd", 16)).to eq("z4d-highmem-16-standardlssd")
+      expect(described_class.gcp_instance_type_name("z4d-highmem-highlssd", 8)).to eq("z4d-highmem-8-highlssd")
       expect(described_class.gcp_instance_type_name("n2d-highmem", 8)).to eq("n2d-highmem-8")
       expect(described_class.gcp_instance_type_name("n2d-standard", 224, lssd: false)).to eq("n2d-standard-224")
     end
@@ -149,6 +154,10 @@ RSpec.describe Option do
       expect(described_class.gcp_on_host_maintenance("z3-highmem-highlssd", 44)).to eq("MIGRATE")
       expect(described_class.gcp_on_host_maintenance("z3-highmem-highlssd", 88)).to eq("TERMINATE")
       expect(described_class.gcp_on_host_maintenance("z3-highmem-standardlssd", 176)).to eq("TERMINATE")
+      expect(described_class.gcp_on_host_maintenance("z4d-highmem-standardlssd", 192)).to eq("MIGRATE")
+      expect(described_class.gcp_on_host_maintenance("z4d-highmem-standardlssd", 384)).to eq("TERMINATE")
+      expect(described_class.gcp_on_host_maintenance("z4d-highmem-highlssd", 96)).to eq("MIGRATE")
+      expect(described_class.gcp_on_host_maintenance("z4d-highmem-highlssd", 192)).to eq("TERMINATE")
       expect(described_class.gcp_on_host_maintenance("c4-standard-lssd", 288)).to eq("MIGRATE")
       expect(described_class.gcp_on_host_maintenance("n2d-highmem", 96)).to eq("MIGRATE")
     end
@@ -170,6 +179,8 @@ RSpec.describe Option do
         "c3d-highmem-lssd" => {8 => [375], 16 => [375], 30 => [750], 60 => [1500], 90 => [3000], 180 => [6000], 360 => [12000]},
         "z3-highmem-standardlssd" => {14 => [3000], 22 => [6000], 44 => [9000], 88 => [18000], 176 => [36000]},
         "z3-highmem-highlssd" => {8 => [3000], 16 => [6000], 22 => [9000], 32 => [12000], 44 => [18000], 88 => [36000]},
+        "z4d-highmem-standardlssd" => {16 => [3500], 32 => [7000], 48 => [10500], 64 => [14000], 96 => [21000], 192 => [42000], 384 => [84000]},
+        "z4d-highmem-highlssd" => {8 => [3500], 16 => [7000], 32 => [14000], 48 => [21000], 64 => [28000], 96 => [42000], 192 => [84000]},
         "n2d-standard" => {2 => [750, 1500], 4 => [1500, 3000], 8 => [3000, 6000], 16 => [6000, 9000], 32 => [9000], 48 => [9000], 64 => [9000], 80 => [9000], 96 => [9000], 128 => [9000], 224 => [9000]},
         "n2d-highmem" => {2 => [750, 1500], 4 => [1500, 3000], 8 => [3000, 6000], 16 => [6000, 9000], 32 => [9000], 48 => [9000], 64 => [9000], 80 => [9000], 96 => [9000]},
         "n4d-standard" => {8 => [0], 16 => [0], 32 => [0]},
