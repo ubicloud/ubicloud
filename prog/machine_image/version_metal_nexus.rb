@@ -147,7 +147,6 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
   end
 
   label def destroy
-    register_deadline(nil, 1800, message: "finish destroying")
     decr_destroy
 
     if machine_image_version_metal.status == "creating"
@@ -156,6 +155,8 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
     end
 
     start_transaction do
+      register_deadline(nil, 1800, message: "finish destroying")
+
       miv = machine_image_version_metal.machine_image_version
       # Serialize with other `VersionMetalNexus#destroy` labels of the same
       # machine image. This is to prevent latest_version_id from being updated
