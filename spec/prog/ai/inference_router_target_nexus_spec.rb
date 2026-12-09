@@ -29,23 +29,12 @@ RSpec.describe Prog::Ai::InferenceRouterTargetNexus do
     )
   end
 
-  let(:config) do
-    {
-      gpuCount: 1,
-      gpuTypeIds: ["NVIDIA RTX 4000 Ada"],
-      dataCenterIds: ["EU-RO-1"],
-      env: {VLLM_PARAMS: "--tensor-parallel-size 1 --gpu-memory-utilization 0.95"},
-    }
-  end
-
   let(:target_strand) do
     described_class.assemble(
       inference_router_id: inference_router.id,
       inference_router_model_id: inference_router_model.id,
       name: "target",
       priority: 1,
-      type: "runpod",
-      config:,
       inflight_limit: 10,
     )
   end
@@ -79,46 +68,8 @@ RSpec.describe Prog::Ai::InferenceRouterTargetNexus do
   end
 
   describe "#start" do
-    it "hops to wait for manual target" do
-      target_strand.subject.update(type: "manual")
+    it "hops to wait" do
       expect { nexus.start }.to hop("wait", nap: 60 * 60 * 24 * 30)
-    end
-
-    it "hops to setup for runpod target" do
-      expect { nexus.start }.to hop("setup")
-    end
-  end
-
-  describe "#setup" do
-    it "creates a pod and updates target state" do
-      stub_request(:get, "https://rest.runpod.io/v1/pods")
-        .with(query: {name: target_strand.subject.ubid})
-        .to_return(status: 200, body: "[]")
-      stub_request(:post, "https://rest.runpod.io/v1/pods")
-        .to_return(status: 201, body: {id: "pod-123"}.to_json)
-
-      expect { nexus.setup }.to hop("wait_setup")
-      expect(Strand[target_strand.id].subject).to have_attributes(state: {"pod_id" => "pod-123"})
-    end
-  end
-
-  describe "#wait_setup" do
-    before do
-      nexus.inference_router_target.update(state: {"pod_id" => "pod-123"})
-    end
-
-    it "naps if pod publicIp is empty" do
-      stub_request(:get, "https://rest.runpod.io/v1/pods/pod-123")
-        .to_return(status: 200, body: {publicIp: ""}.to_json)
-
-      expect { nexus.wait_setup }.to nap(10)
-    end
-
-    it "hops to wait if publicIp is available" do
-      stub_request(:get, "https://rest.runpod.io/v1/pods/pod-123")
-        .to_return(status: 200, body: {publicIp: "1.1.1.1"}.to_json)
-
-      expect { nexus.wait_setup }.to hop("wait", nap: 60 * 60 * 24 * 30)
     end
   end
 
@@ -129,15 +80,7 @@ RSpec.describe Prog::Ai::InferenceRouterTargetNexus do
   end
 
   describe "#destroy" do
-    it "destroys target and deletes pod if pod_id is set" do
-      target_strand.subject.update(state: {"pod_id" => "pod-123"})
-      stub_request(:delete, "https://rest.runpod.io/v1/pods/pod-123")
-        .to_return(status: 200)
-
-      expect { nexus.destroy }.to exit({"msg" => "inference router target is deleted"})
-    end
-
-    it "destroys target without deleting pod if none exists" do
+    it "destroys target" do
       expect { nexus.destroy }.to exit({"msg" => "inference router target is deleted"})
     end
   end

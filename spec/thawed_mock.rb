@@ -134,7 +134,6 @@ module ThawedMock
   allow_mocking(Minio::Crypto, :new)
   allow_mocking(MonitorResourceType, :sleep, :raise)
   allow_mocking(OptionTreeFilter, :filter)
-  allow_mocking(RunpodClient, :new)
   allow_mocking(Scheduling::Allocator, :allocate)
   allow_mocking(Scheduling::Allocator::Allocation, :ranked_allocations, :candidate_hosts, :new, :random_score, :update_vm)
   allow_mocking(Scheduling::Allocator::StorageAllocation, :new)
