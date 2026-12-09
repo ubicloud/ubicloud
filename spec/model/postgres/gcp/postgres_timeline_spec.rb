@@ -71,6 +71,19 @@ PGDATA=/dat/17/data
         expect(config).to include("WALG_DIRECT_IO_BLOCK_COUNT=512")   # 2 local SSDs * 256
       end
 
+      it "treats storage-optimized Z family sizes as dense NVMe" do
+        allow(postgres_timeline).to receive(:leader).and_return(instance_double(PostgresServer,
+          resource: instance_double(PostgresResource, project: instance_double(Project, get_ff_postgres_walg_optimized_config_disabled: false, get_ff_postgres_walg_direct_io_disabled: false))))
+        server = instance_double(PostgresServer, vm: instance_double(Vm, vcpus: 22, memory_gib: 176),
+          storage_device_paths: ["/dev/nvme1n1", "/dev/nvme2n1"],
+          resource: instance_double(PostgresResource, target_vm_size: "z3-highmem-standardlssd-22"))
+
+        config = postgres_timeline.generate_walg_config(17, server)
+        expect(config).to include("WALG_UPLOAD_DISK_CONCURRENCY=11")   # dense NVMe -> 1/2 vCPU under O_DIRECT
+        expect(config).to include("WALG_DOWNLOAD_CONCURRENCY=22")
+        expect(config).to include("WALG_DIRECT_IO_BLOCK_COUNT=512")
+      end
+
       it "leaves stock config (no hardware knobs) when the server has no vm yet" do
         allow(postgres_timeline).to receive(:leader).and_return(instance_double(PostgresServer,
           resource: instance_double(PostgresResource, project: instance_double(Project, get_ff_postgres_walg_optimized_config_disabled: nil))))
