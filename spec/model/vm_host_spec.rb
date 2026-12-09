@@ -917,7 +917,10 @@ RSpec.describe VmHost do
         max_file_retention: 120,
         interval: "15s",
         additional_labels: {ubicloud_resource_id: vm_host.ubid},
-        exclude_metrics: ["[{,]device=\"vetho"],
+        exclude_metrics: [
+          "[{,]device=\"vetho",
+          "^(# (HELP|TYPE) )?(node_cpu_frequency_|node_cpu_scaling_(frequency_(min|max)_hertz|governor)|node_schedstat_|node_cooling_device_|node_scrape_collector_)",
+        ],
         metrics_dir: "/home/rhizome/host/metrics",
         project_id: "d272dc1f-52ba-4e52-9bcc-f90dce42a226",
       })
