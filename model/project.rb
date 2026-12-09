@@ -343,6 +343,8 @@ class Project < Sequel::Model
     :enable_r8id,
     :enable_z3_highmem_highlssd,
     :enable_z3_highmem_standardlssd,
+    :enable_z4d_highmem_highlssd,
+    :enable_z4d_highmem_standardlssd,
     :free_runner_upgrade_until,
     :gcp_alien_runners_ratio,
     :github_billing_by_repository,

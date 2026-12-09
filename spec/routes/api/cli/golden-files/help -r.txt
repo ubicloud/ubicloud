@@ -915,11 +915,18 @@ Allowed Option Values:
           z3-highmem-standardlssd-88 z3-highmem-standardlssd-176
           z3-highmem-highlssd-8 z3-highmem-highlssd-16 z3-highmem-highlssd-22
           z3-highmem-highlssd-32 z3-highmem-highlssd-44 z3-highmem-highlssd-88
-          n2d-standard-2 n2d-standard-4 n2d-standard-8 n2d-standard-16
-          n2d-standard-32 n2d-standard-48 n2d-standard-64 n2d-standard-80
-          n2d-standard-96 n2d-standard-128 n2d-standard-224 n2d-highmem-2
-          n2d-highmem-4 n2d-highmem-8 n2d-highmem-16 n2d-highmem-32
-          n2d-highmem-48 n2d-highmem-64 n2d-highmem-80 n2d-highmem-96
+          z4d-highmem-standardlssd-16 z4d-highmem-standardlssd-32
+          z4d-highmem-standardlssd-48 z4d-highmem-standardlssd-64
+          z4d-highmem-standardlssd-96 z4d-highmem-standardlssd-192
+          z4d-highmem-standardlssd-384 z4d-highmem-highlssd-8
+          z4d-highmem-highlssd-16 z4d-highmem-highlssd-32
+          z4d-highmem-highlssd-48 z4d-highmem-highlssd-64
+          z4d-highmem-highlssd-96 z4d-highmem-highlssd-192 n2d-standard-2
+          n2d-standard-4 n2d-standard-8 n2d-standard-16 n2d-standard-32
+          n2d-standard-48 n2d-standard-64 n2d-standard-80 n2d-standard-96
+          n2d-standard-128 n2d-standard-224 n2d-highmem-2 n2d-highmem-4
+          n2d-highmem-8 n2d-highmem-16 n2d-highmem-32 n2d-highmem-48
+          n2d-highmem-64 n2d-highmem-80 n2d-highmem-96
     Storage Size: 16 32 64 128 256 512 1024 2048 4096
     Version: 19 18 17 16
 
@@ -1072,11 +1079,18 @@ Allowed Option Values:
           z3-highmem-standardlssd-88 z3-highmem-standardlssd-176
           z3-highmem-highlssd-8 z3-highmem-highlssd-16 z3-highmem-highlssd-22
           z3-highmem-highlssd-32 z3-highmem-highlssd-44 z3-highmem-highlssd-88
-          n2d-standard-2 n2d-standard-4 n2d-standard-8 n2d-standard-16
-          n2d-standard-32 n2d-standard-48 n2d-standard-64 n2d-standard-80
-          n2d-standard-96 n2d-standard-128 n2d-standard-224 n2d-highmem-2
-          n2d-highmem-4 n2d-highmem-8 n2d-highmem-16 n2d-highmem-32
-          n2d-highmem-48 n2d-highmem-64 n2d-highmem-80 n2d-highmem-96
+          z4d-highmem-standardlssd-16 z4d-highmem-standardlssd-32
+          z4d-highmem-standardlssd-48 z4d-highmem-standardlssd-64
+          z4d-highmem-standardlssd-96 z4d-highmem-standardlssd-192
+          z4d-highmem-standardlssd-384 z4d-highmem-highlssd-8
+          z4d-highmem-highlssd-16 z4d-highmem-highlssd-32
+          z4d-highmem-highlssd-48 z4d-highmem-highlssd-64
+          z4d-highmem-highlssd-96 z4d-highmem-highlssd-192 n2d-standard-2
+          n2d-standard-4 n2d-standard-8 n2d-standard-16 n2d-standard-32
+          n2d-standard-48 n2d-standard-64 n2d-standard-80 n2d-standard-96
+          n2d-standard-128 n2d-standard-224 n2d-highmem-2 n2d-highmem-4
+          n2d-highmem-8 n2d-highmem-16 n2d-highmem-32 n2d-highmem-48
+          n2d-highmem-64 n2d-highmem-80 n2d-highmem-96
     Storage Size: 16 32 64 128 256 512 1024 2048 4096
 
 
