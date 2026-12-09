@@ -32,11 +32,7 @@ class VictoriaMetricsResource < Sequel::Model
     secondary = vmr.servers_dataset.where(is_representative: false).first
     return client if secondary.nil?
 
-    secondary_client = secondary.client(
-      endpoint: "https://#{secondary.vm.ip4_string}:8427",
-      verify_host: vmr.hostname,
-    )
-    VictoriaMetrics::TeeClient.new(primary: client, secondaries: [secondary_client])
+    VictoriaMetrics::TeeClient.new(primary: client, secondaries: [secondary.client])
   end
 
   def hostname
@@ -45,6 +41,19 @@ class VictoriaMetricsResource < Sequel::Model
 
   def dns_zone
     @dns_zone ||= DnsZone.first(project_id: Config.victoria_metrics_service_project_id, name: Config.victoria_metrics_host_name)
+  end
+
+  # Returns array of any DNS record lookup failures
+  def check_all_dns_records
+    return [].freeze unless dns_zone && (vm = representative_server&.vm)
+
+    record_name = hostname
+    nameservers = dns_zone.dns_servers(eager: :vms).flat_map { it.vms.map(&:ip4_string) }
+
+    DnsChecker.open(nameservers) do |dns|
+      dns.check(:A, record_name, vm.ip4_string)
+      dns.check(:AAAA, record_name, vm.ip6_string)
+    end
   end
 
   def root_certs

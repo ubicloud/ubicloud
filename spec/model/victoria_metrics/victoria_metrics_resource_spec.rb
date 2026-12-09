@@ -58,20 +58,17 @@ RSpec.describe VictoriaMetricsResource do
 
     it "wraps the client in a TeeClient pointed at every non-representative server's IPv4 when there are multiple servers" do
       representative_vm = create_vm
+      add_ipv4_to_vm(representative_vm, "1.1.1.1")
       VictoriaMetricsServer.create(victoria_metrics_resource_id: vmr.id, vm_id: representative_vm.id, is_representative: true)
       secondary_vm = create_vm
+      add_ipv4_to_vm(secondary_vm, "2.2.2.2")
       VictoriaMetricsServer.create(victoria_metrics_resource_id: vmr.id, vm_id: secondary_vm.id, is_representative: false)
 
       primary_client = instance_double(VictoriaMetrics::Client)
       secondary_client = instance_double(VictoriaMetrics::Client)
-      expect(VictoriaMetrics::Client).to receive(:new).with(hash_including(verify_host: nil)).and_return(primary_client)
-      expect(VictoriaMetrics::Client).to receive(:new).with(hash_including(
-        endpoint: a_string_matching(%r{\Ahttps://[^\[\]]*:8427\z}),
-        ssl_ca_data: vmr.root_certs,
-        verify_host: vmr.hostname,
-        username: vmr.admin_user,
-        password: vmr.admin_password,
-      )).and_return(secondary_client)
+      client_args = {ssl_ca_data: vmr.root_certs, socket: nil, verify_host: vmr.hostname, username: vmr.admin_user, password: vmr.admin_password}
+      expect(VictoriaMetrics::Client).to receive(:new).with(endpoint: "https://1.1.1.1:8427", **client_args).and_return(primary_client)
+      expect(VictoriaMetrics::Client).to receive(:new).with(endpoint: "https://2.2.2.2:8427", **client_args).and_return(secondary_client)
 
       tee_client = described_class.client_for_project(project.id)
       expect(tee_client).to be_a(VictoriaMetrics::TeeClient)
@@ -90,6 +87,46 @@ RSpec.describe VictoriaMetricsResource do
     it "returns nil when no matching DnsZone exists" do
       expect(Config).to receive_messages(victoria_metrics_service_project_id: vmr.project_id, victoria_metrics_host_name: "victoria.example.com")
       expect(vmr.dns_zone).to be_nil
+    end
+  end
+
+  describe "#check_all_dns_records" do
+    it "returns no failures when the resource has no DNS zone" do
+      expect(vmr.check_all_dns_records).to eq []
+    end
+
+    context "with a DNS zone" do
+      let(:dns_zone) { DnsZone.create(project_id: project.id, name: "victoria.example.com") }
+
+      before do
+        allow(Config).to receive_messages(victoria_metrics_service_project_id: project.id, victoria_metrics_host_name: "victoria.example.com")
+        dns_zone
+      end
+
+      it "returns no failures when the resource has no representative server" do
+        expect(vmr.check_all_dns_records).to eq []
+      end
+
+      it "checks the representative server's A and AAAA records against the zone's DNS servers" do
+        dns_server = DnsServer.create(name: "ns1.ubicloud.com")
+        dns_zone.add_dns_server(dns_server)
+        dns_server_vm = create_vm(name: "ns1")
+        add_ipv4_to_vm(dns_server_vm, "10.0.0.1")
+        dns_server.add_vm(dns_server_vm)
+
+        vm = create_vm
+        add_ipv4_to_vm(vm, "1.2.3.4")
+        vm.update(ephemeral_net6: "2a01::/64")
+        VictoriaMetricsServer.create(victoria_metrics_resource_id: vmr.id, vm_id: vm.id, is_representative: true)
+
+        checker = DnsChecker::Checker.new(nil)
+        failure = {type: :A, record_name: vmr.hostname, expected_value: "1.2.3.4", actual_value: "9.9.9.9"}
+        expect(DnsChecker).to receive(:open).with(["10.0.0.1"]).and_call_original
+        expect(DnsChecker::Checker).to receive(:new).and_return(checker)
+        expect(checker).to receive(:check).with(:A, vmr.hostname, "1.2.3.4") { checker.failures << failure }
+        expect(checker).to receive(:check).with(:AAAA, vmr.hostname, "2a01::2")
+        expect(vmr.check_all_dns_records).to eq [failure]
+      end
     end
   end
 

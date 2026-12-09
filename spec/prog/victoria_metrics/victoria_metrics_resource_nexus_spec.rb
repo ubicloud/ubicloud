@@ -145,7 +145,51 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
     end
 
     it "naps if no action needed" do
-      expect { nx.wait }.to nap(60 * 60 * 24 * 30)
+      expect { nx.wait }.to nap(6 * 60 * 60)
+    end
+
+    context "with a DNS zone" do
+      let(:checker) { DnsChecker::Checker.new(nil) }
+      let(:hostname) { nx.victoria_metrics_resource.hostname }
+
+      before do
+        DnsZone.create(project_id: project.id, name: Config.victoria_metrics_host_name)
+        vm = nx.victoria_metrics_resource.representative_server.vm
+        add_ipv4_to_vm(vm, "1.2.3.4")
+        vm.update(ephemeral_net6: "2a01::/64")
+        allow(DnsChecker::Checker).to receive(:new).and_return(checker)
+      end
+
+      it "does not check the DNS records within 6 hours of refreshing them" do
+        expect { nx.refresh_dns_record }.to hop("wait")
+        expect(checker).not_to receive(:check)
+        expect { nx.wait }.to nap(6 * 60 * 60)
+      end
+
+      it "checks the DNS records and does not page while they match" do
+        expect(checker).to receive(:check).with(:A, hostname, "1.2.3.4")
+        expect(checker).to receive(:check).with(:AAAA, hostname, "2a01::2")
+        expect { nx.wait }.to nap(6 * 60 * 60)
+        expect(Page.all).to eq []
+      end
+
+      it "pages while the DNS records don't match and resolves the page once they match" do
+        expect(checker).to receive(:check).with(:A, hostname, "1.2.3.4").twice
+        expect(checker).to receive(:check).with(:AAAA, hostname, "2a01::2").twice
+        checker.failures << {type: :A, record_name: hostname, expected_value: "1.2.3.4", actual_value: "9.9.9.9"}
+        expect { nx.wait }.to nap(6 * 60 * 60)
+        page = Page.first
+        expect(page.summary).to eq "VictoriaMetrics DNS record lookup failure"
+        expect(page.details).to eq({
+          "dns_failures" => [{"type" => "A", "record_name" => hostname, "expected_value" => "1.2.3.4", "actual_value" => "9.9.9.9"}],
+          "related_resources" => [nx.victoria_metrics_resource.ubid],
+        })
+
+        checker.failures.clear
+        refresh_frame(nx, new_values: {"dns_checked_at" => (Time.now - 7 * 60 * 60).to_i})
+        expect { nx.wait }.to nap(6 * 60 * 60)
+        expect(page.semaphores_dataset.map(:name)).to eq ["resolve"]
+      end
     end
   end
 
@@ -237,12 +281,14 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       expect { nx.wait_servers_destroyed }.to nap(10)
     end
 
-    it "destroys the resource and pops when all servers are gone" do
+    it "resolves the resource's pages, destroys the resource and pops when all servers are gone" do
       resource = nx.victoria_metrics_resource
+      page = Prog::PageNexus.assemble("VictoriaMetrics DNS record lookup failure", ["VictoriaMetrics-DNS-Record-Failure", resource.ubid], resource.ubid, resource_id: resource.id).subject
       VictoriaMetricsServer.where(victoria_metrics_resource_id: resource.id).destroy
 
       expect { nx.wait_servers_destroyed }.to exit({"msg" => "destroyed"})
       expect(resource).not_to exist
+      expect(page.semaphores_dataset.map(:name)).to eq ["resolve"]
     end
   end
 end
