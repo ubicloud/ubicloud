@@ -189,10 +189,6 @@ module Config
   override :control_plane_metrics_report_enabled, false, bool
   override :api_metrics_store_dir, File.join(Dir.pwd, "var", "api_metrics"), string
 
-  # Object growth reports (memory leak checking) (0 disables)
-  override :object_growth_report_interval, 0, int
-  override :object_growth_report_top, 20, int
-
   # Puma
   override :puma_worker_refresh_deadline, 80, float
 
