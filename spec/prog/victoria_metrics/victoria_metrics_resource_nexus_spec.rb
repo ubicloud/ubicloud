@@ -8,6 +8,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
   }
 
   let(:project) { Project.create(name: "default") }
+  let(:other_server) { VictoriaMetricsResource[described_class.assemble(project.id, "other-vm", Location::HETZNER_FSN1_ID, "admin", "standard-2", 128).id].servers.first }
 
   before do
     allow(Config).to receive(:victoria_metrics_service_project_id).and_return(project.id)
@@ -50,12 +51,26 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       }.to raise_error Validation::ValidationFailed, "Validation failed for following fields: size"
 
       expect {
+        described_class.assemble(victoria_metrics_project.id, "vm-name", Location::HETZNER_FSN1_ID, "admin", "standard-2", 128, retention_days: 0)
+      }.to raise_error Sequel::ValidationFailed, "retention_days is invalid"
+
+      expect {
         described_class.assemble(victoria_metrics_project.id, "vm-name", Location::HETZNER_FSN1_ID, "admin", "standard-2", 128)
       }.not_to raise_error
 
       private_location.update(project_id: victoria_metrics_project.id)
       expect(Config).to receive(:victoria_metrics_service_project_id).and_return(victoria_metrics_project.id).at_least(:once)
       described_class.assemble(victoria_metrics_project.id, "vm-name", private_location.id, "admin", "standard-2", 128)
+    end
+
+    it "stores the retention" do
+      strand = described_class.assemble(victoria_metrics_project.id, "vm-name", Location::HETZNER_FSN1_ID, "admin", "standard-2", 128, retention_days: 14)
+      expect(VictoriaMetricsResource[strand.id].retention_days).to eq(14)
+    end
+
+    it "defaults the retention to 31 days" do
+      strand = described_class.assemble(victoria_metrics_project.id, "vm-name", Location::HETZNER_FSN1_ID, "admin", "standard-2", 128)
+      expect(VictoriaMetricsResource[strand.id].retention_days).to eq(31)
     end
   end
 
@@ -140,6 +155,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       old_root_cert_2 = nx.victoria_metrics_resource.root_cert_2
       old_root_cert_key_2 = nx.victoria_metrics_resource.root_cert_key_2
       nx.victoria_metrics_resource.update(root_cert_1: cert_pem, root_cert_key_1: key_pem)
+      expect(other_server.reconfigure_set?(cached: false)).to be false
 
       expect { nx.refresh_certificates }.to hop("wait")
 
@@ -149,6 +165,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       expect(nx.victoria_metrics_resource.root_cert_2).not_to eq(old_root_cert_2)
       expect(nx.victoria_metrics_resource.certificate_last_checked_at).to be_within(5).of(Time.now)
       expect(nx.victoria_metrics_resource.servers.first.reconfigure_set?(cached: false)).to be true
+      expect(other_server.reconfigure_set?(cached: false)).to be false
     end
 
     it "does not rotate certificates if not close to expiration" do
@@ -167,6 +184,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
   describe "#reconfigure" do
     it "triggers server reconfiguration and restart" do
       nx.incr_reconfigure
+      expect(other_server.restart_set?(cached: false)).to be false
 
       expect { nx.reconfigure }.to hop("wait")
 
@@ -174,6 +192,8 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       server = nx.victoria_metrics_resource.servers.first.reload
       expect(server.reconfigure_set?).to be true
       expect(server.restart_set?).to be true
+      expect(other_server.reconfigure_set?(cached: false)).to be false
+      expect(other_server.restart_set?(cached: false)).to be false
     end
   end
 
@@ -185,6 +205,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       private_subnet = nx.victoria_metrics_resource.private_subnet
       server = nx.victoria_metrics_resource.servers.first
       nx.incr_destroy
+      expect(other_server.destroy_set?(cached: false)).to be false
 
       expect { nx.destroy }.to hop("wait_servers_destroyed")
 
@@ -193,6 +214,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsResourceNexus do
       expect(firewall).not_to exist
       expect(private_subnet.destroy_set?(cached: false)).to be true
       expect(server.destroy_set?(cached: false)).to be true
+      expect(other_server.destroy_set?(cached: false)).to be false
     end
 
     it "skips DNS cleanup when no dns_zone is present" do

@@ -174,6 +174,7 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsServerNexus do
         cert: "cert",
         cert_key: "cert_key",
         ca_bundle: "#{root_cert_pem}\n#{root_cert_pem}",
+        retention_period: "31d",
       }.to_json
       expect(sshable).to receive(:d_check).with("configure_victoria_metrics").and_return("NotStarted")
       expect(sshable).to receive(:d_run).with("configure_victoria_metrics", "/home/ubi/victoria_metrics/bin/configure", stdin: expected_config)

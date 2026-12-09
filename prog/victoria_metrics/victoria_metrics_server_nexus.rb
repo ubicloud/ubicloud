@@ -130,6 +130,7 @@ class Prog::VictoriaMetrics::VictoriaMetricsServerNexus < Prog::Base
         cert: victoria_metrics_server.cert,
         cert_key: victoria_metrics_server.cert_key,
         ca_bundle: resource.root_certs,
+        retention_period: "#{resource.retention_days}d",
       })
 
       vm.sshable.d_run("configure_victoria_metrics", "/home/ubi/victoria_metrics/bin/configure", stdin: config_json)
