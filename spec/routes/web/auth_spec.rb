@@ -45,8 +45,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "John Doe"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(Mail::TestMailer.deliveries.length).to eq 1
@@ -66,8 +64,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "John Doe"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(Mail::TestMailer.deliveries.length).to eq 1
@@ -80,8 +76,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "John Doe"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(Mail::TestMailer.deliveries.length).to eq 1
@@ -93,8 +87,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account?source=foo-bar&source_detail=Baz-quux"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "John Doe"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(Mail::TestMailer.deliveries.length).to eq 1
@@ -107,8 +99,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "John Doe"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(Mail::TestMailer.deliveries.length).to eq 1
@@ -120,8 +110,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "Click here http://example.com"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(page.title).to eq("Ubicloud - Create Account")
@@ -134,8 +122,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: "\u1234@something.com"
     fill_in "Full Name", with: "test"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     expect(EmailRenderer).to receive(:sendmail).and_raise(Net::SMTPSyntaxError, "501 5.1.3 Bad recipient address syntax")
     click_button "Create Account"
 
@@ -149,8 +135,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Full Name", with: "John Doe"
     fill_in "Email Address", with: TEST_USER_EMAIL
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(page).to have_flash_notice("An email has been sent to you with a link to verify your account")
@@ -189,8 +173,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Full Name", with: "John Doe"
     fill_in "Email Address", with: TEST_USER_EMAIL
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     expect(page).to have_no_content "By using Ubicloud console you agree to our"
     click_button "Create Account"
 
@@ -205,9 +187,41 @@ RSpec.describe Clover, "auth" do
     visit verify_link
     expect(page.title).to eq("Ubicloud - Verify Account")
 
+    # Login field is present, readonly, and marked as the username so that
+    # password managers can save the login/password entry at verify time.
+    login_input = page.find_field(name: "login")
+    expect(login_input.value).to eq TEST_USER_EMAIL
+    expect(login_input["readonly"]).not_to be_nil
+    expect(login_input["autocomplete"]).to eq "username"
+    expect(page.find_field(name: "password")["autocomplete"]).to eq "new-password"
+    expect(page.find_field(name: "password-confirm")["autocomplete"]).to eq "new-password"
+
+    fill_in "Password", with: TEST_USER_PASSWORD
+    fill_in "Password Confirmation", with: "#{TEST_USER_PASSWORD}_bad"
+    click_button "Verify Account"
+    expect(page.title).to eq("Ubicloud - Verify Account")
+    expect(page).to have_content("passwords do not match")
+    expect(page).to have_field(name: "login", with: TEST_USER_EMAIL, readonly: true)
+
+    fill_in "Password", with: "short"
+    fill_in "Password Confirmation", with: "short"
+    click_button "Verify Account"
+    expect(page.title).to eq("Ubicloud - Verify Account")
+    expect(page).to have_content("Password must have 8 characters minimum")
+
+    fill_in "Password", with: TEST_USER_PASSWORD
+    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Verify Account"
     expect(page.title).to eq("Ubicloud - Default Dashboard")
-    expect(audit_log_hash).to eq({"create_account" => ip_hash, "verify_account" => ip_hash})
+
+    click_button "Log out"
+    visit "/login"
+    fill_in "Email Address", with: TEST_USER_EMAIL
+    click_button "Sign in"
+    fill_in "Password", with: TEST_USER_PASSWORD
+    click_button "Sign in"
+    expect(page.title).to eq("Ubicloud - Default Dashboard")
+    expect(audit_log_hash).to eq({"create_account" => ip_hash, "verify_account" => ip_hash, "logout" => ip_hash, "login" => ip_hash("via" => "password")})
   end
 
   it "can not create new account if account creation is not allowed" do
@@ -215,8 +229,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "John Doe"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(page.title).to eq("Ubicloud - Login")
@@ -231,8 +243,6 @@ RSpec.describe Clover, "auth" do
     visit "/create-account"
     fill_in "Email Address", with: TEST_USER_EMAIL
     fill_in "Full Name", with: "Joe User"
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Create Account"
 
     expect(page.title).to eq("Ubicloud - Create Account")
@@ -255,8 +265,6 @@ RSpec.describe Clover, "auth" do
     expect(Config).to receive(:cloudflare_turnstile_site_key).and_return(nil).at_least(:once)
     fill_in "Full Name", with: "John Doe"
     fill_in "Email Address", with: TEST_USER_EMAIL
-    fill_in "Password", with: TEST_USER_PASSWORD
-    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     expect(page).to have_content "By using Ubicloud console you agree to our"
     click_button "Create Account"
 
@@ -271,6 +279,8 @@ RSpec.describe Clover, "auth" do
     expect(project.name).to eq "Default"
     expect(UsageAlert.where(project_id: project.id).order(:name).all.map { [it.user_id, it.name, it.cutoff, it.limit] }).to eq [[account.id, "-", true, 1000], [account.id, "New Account Default", false, 250]]
 
+    fill_in "Password", with: TEST_USER_PASSWORD
+    fill_in "Password Confirmation", with: TEST_USER_PASSWORD
     click_button "Verify Account"
     expect(page.title).to eq("Ubicloud - Projects")
     expect(page).to have_content "Project Invitations"
@@ -1096,8 +1106,6 @@ RSpec.describe Clover, "auth" do
       visit "/create-account"
       fill_in "Full Name", with: "John Doe"
       fill_in "Email Address", with: TEST_USER_EMAIL
-      fill_in "Password", with: TEST_USER_PASSWORD
-      fill_in "Password Confirmation", with: TEST_USER_PASSWORD
       expect(page).to have_no_content "By using Ubicloud console you agree to our"
       click_button "Create Account"
 
@@ -1107,6 +1115,8 @@ RSpec.describe Clover, "auth" do
 
       oidc_provider.add_locked_domain(domain: "Example.com")
       visit verify_link
+      fill_in "Password", with: TEST_USER_PASSWORD
+      fill_in "Password Confirmation", with: TEST_USER_PASSWORD
       click_button "Verify Account"
       expect(page).to have_flash_error("Verifying accounts is not supported for the example.com domain. You must authenticate using TestOIDC.")
       expect(page).to have_current_path "/auth/#{oidc_provider.ubid}"
@@ -1124,8 +1134,6 @@ RSpec.describe Clover, "auth" do
       visit "/create-account"
       fill_in "Email Address", with: TEST_USER_EMAIL
       fill_in "Full Name", with: "John Doe"
-      fill_in "Password", with: TEST_USER_PASSWORD
-      fill_in "Password Confirmation", with: TEST_USER_PASSWORD
       click_button "Create Account"
 
       expect(Mail::TestMailer.deliveries.length).to eq 0
