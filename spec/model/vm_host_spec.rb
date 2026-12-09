@@ -464,6 +464,19 @@ RSpec.describe VmHost do
     end
   end
 
+  describe "#page_on_sshable_failure?" do
+    before { Strand.create_with_id(vm_host, prog: "Vm::HostNexus", label: "reboot") }
+
+    it "returns false if the host is in the reboot label" do
+      expect(vm_host.page_on_sshable_failure?).to be false
+    end
+
+    it "returns true if the host is not in the reboot label" do
+      vm_host.strand.update(label: "hardware_reset")
+      expect(vm_host.page_on_sshable_failure?).to be true
+    end
+  end
+
   describe "#init_health_monitor_session" do
     it "initiates a new health monitor session" do
       expect(vm_host.sshable).to receive(:start_fresh_session)
