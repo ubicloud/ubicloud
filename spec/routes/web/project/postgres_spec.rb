@@ -1854,7 +1854,7 @@ RSpec.describe Clover, "postgres" do
         end
         expect(page).to have_flash_notice("PostgreSQL database scheduled for deletion.")
 
-        expect(SemSnap.new(pg.id).set?("destroy")).to be true
+        expect(pg.destroy_set?(cached: false)).to be true
       end
 
       it "can not delete PostgreSQL database when does not have permissions" do

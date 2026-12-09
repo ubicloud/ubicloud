@@ -1538,21 +1538,21 @@ RSpec.describe Clover, "postgres" do
         delete "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}"
 
         expect(last_response.status).to eq(204)
-        expect(SemSnap.new(pg.id).set?("destroy")).to be true
+        expect(pg.destroy_set?(cached: false)).to be true
       end
 
       it "success ubid" do
         delete "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.ubid}"
 
         expect(last_response.status).to eq(204)
-        expect(SemSnap.new(pg.id).set?("destroy")).to be true
+        expect(pg.destroy_set?(cached: false)).to be true
       end
 
       it "not exist" do
         delete "/project/#{project.ubid}/location/#{pg.display_location}/postgres/foo-name"
 
         expect(last_response.status).to eq(204)
-        expect(SemSnap.new(pg.id).set?("destroy")).to be false
+        expect(pg.destroy_set?(cached: false)).to be false
       end
 
       it "firewall-rule" do
