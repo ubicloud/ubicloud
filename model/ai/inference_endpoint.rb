@@ -79,7 +79,6 @@ end
 #  max_project_rps   | integer                  | NOT NULL DEFAULT 100
 #  max_project_tps   | integer                  | NOT NULL DEFAULT 10000
 #  location_id       | uuid                     | NOT NULL
-#  external_config   | jsonb                    | NOT NULL DEFAULT '{}'::jsonb
 # Indexes:
 #  inference_endpoint_pkey | PRIMARY KEY btree (id)
 # Foreign key constraints:
