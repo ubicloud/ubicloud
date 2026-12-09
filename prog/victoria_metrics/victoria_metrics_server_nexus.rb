@@ -15,6 +15,12 @@ class Prog::VictoriaMetrics::VictoriaMetricsServerNexus < Prog::Base
     vr = VictoriaMetricsResource[victoria_metrics_resource_id]
     fail "No existing VictoriaMetricsResource" unless vr
 
+    exclude_host_ids = []
+    if !Config.allow_unspread_servers && vr.location.metal?
+      exclude_host_ids = Vm.where(id: vr.servers_dataset.select(:vm_id)).select_map(:vm_host_id)
+      fail "An existing server of the VictoriaMetricsResource has no host yet" if exclude_host_ids.include?(nil)
+    end
+
     DB.transaction do
       ubid = VictoriaMetricsServer.generate_ubid
       vm_st = Prog::Vm::Nexus.assemble_with_sshable(
@@ -30,6 +36,7 @@ class Prog::VictoriaMetrics::VictoriaMetricsServerNexus < Prog::Base
         boot_image: "ubuntu-noble",
         private_subnet_id: vr.private_subnet_id,
         enable_ip4: true,
+        exclude_host_ids:,
       )
 
       id = ubid.to_uuid
