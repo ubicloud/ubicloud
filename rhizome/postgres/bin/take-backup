@@ -12,4 +12,10 @@ if [ "${2:-0}" -gt 0 ]; then
 else
     set --
 fi
-exec "$@" sudo -u postgres wal-g backup-push "/dat/$v/data" --config /etc/postgresql/wal-g.env --verify
+set -- "$@" sudo -u postgres
+# On GCS, disable HTTP/2 to avoid multiplexing all wal-g streams onto one TCP
+# connection. Same as WalgEnv.args in ../lib/walg_env.rb.
+if grep -qs '^WALG_GS_PREFIX=' /etc/postgresql/wal-g.env; then
+    set -- "$@" env GODEBUG=http2client=0
+fi
+exec "$@" wal-g backup-push "/dat/$v/data" --config /etc/postgresql/wal-g.env --verify
