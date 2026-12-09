@@ -1,19 +1,21 @@
 # frozen_string_literal: true
 
 class SemSnap
-  def initialize(strand_id, deferred: false)
+  EXTANT_DEFAULT = lambda { |h, k| h[k.intern] = [] }
+
+  def initialize(strand, deferred: false)
     @deferred = deferred
-    @strand_id = strand_id
-    @extant = Hash.new { |h, k| h[k.intern] = [] }
+    @strand_id = strand_id = strand.id
+    @extant = Hash.new(&EXTANT_DEFAULT)
     @defer_delete = []
 
-    Semaphore.where(strand_id: @strand_id).each do |sem|
+    Semaphore.where(strand_id:).each do |sem|
       add_semaphore_instance_to_snapshot(sem)
     end
   end
 
-  def self.use(strand_id)
-    new(strand_id, deferred: true).use do |snap|
+  def self.use(strand)
+    new(strand, deferred: true).use do |snap|
       yield snap
     end
   end
