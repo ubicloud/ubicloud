@@ -193,7 +193,7 @@ ECHO
 
     it "formats data disks" do
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer --check format_disks").and_return("Failed")
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer sudo\\ mkfs\\ --type\\ xfs\\ #{data_volume.device_path} format_disks")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer sudo\\ apt-get\\ -y\\ install\\ xfsprogs\\ \\&\\&\\ sudo\\ mkfs\\ --type\\ xfs\\ #{data_volume.device_path} format_disks")
       expect { nx.mount_data_disks }.to nap(5)
     end
 

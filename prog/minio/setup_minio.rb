@@ -76,10 +76,10 @@ ECHO
 
       pop "data disks are mounted"
     when "Failed", "NotStarted"
-      cmd = minio_server.vm.vm_storage_volumes_dataset.order_by(:disk_index).where(Sequel[:vm_storage_volume][:boot] => false).all.map do |volume|
-        device_path = volume.device_path
-        NetSsh.command("sudo mkfs --type xfs :device_path", device_path:)
-      end.join(" && ")
+      mkfs = minio_server.vm.vm_storage_volumes_dataset.order_by(:disk_index).where(Sequel[:vm_storage_volume][:boot] => false).all.map do |volume|
+        NetSsh.command("sudo mkfs --type xfs :device_path", device_path: volume.device_path)
+      end
+      cmd = [NetSsh.command("sudo apt-get -y install xfsprogs"), *mkfs].join(" && ")
       minio_server.vm.sshable.cmd("common/bin/daemonizer :cmd format_disks", cmd:)
     end
 
