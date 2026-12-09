@@ -68,6 +68,11 @@ RSpec.describe Prog::Vnet::Metal::UpdateFirewallRules do
       expect { nx.before_run }.to exit({"msg" => "firewall rule is added"})
     end
 
+    it "pops if vm is to be started after a host reboot" do
+      vm.incr_start_after_host_reboot
+      expect { nx.before_run }.to exit({"msg" => "vm is to be started after host reboot"})
+    end
+
     it "does not pop if vm is not to be destroyed" do
       expect { nx.before_run }.not_to exit
     end

@@ -7,6 +7,9 @@ class Prog::Vnet::Metal::UpdateFirewallRules < Prog::Base
 
   def before_run
     pop "firewall rule is added" if vm.destroy_set?
+    # The network namespace is gone until the VM is started again, which
+    # also applies the firewall rules.
+    pop "vm is to be started after host reboot" if vm.start_after_host_reboot_set?
   end
 
   label def update_firewall_rules
