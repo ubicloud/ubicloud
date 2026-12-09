@@ -257,7 +257,7 @@ RSpec.describe Clover, "github" do
 
       expect(page.status_code).to eq(200)
       expect(page.body).to eq({message: "GithubRunner[#{runner.ubid}] deleted"}.to_json)
-      expect(SemSnap.new(runner.id).set?("destroy")).to be true
+      expect(runner.destroy_set?(cached: false)).to be true
       expect(runner.reload.conclusion).to eq("success")
     end
 
