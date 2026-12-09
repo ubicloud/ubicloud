@@ -3,7 +3,7 @@
 class Prog::Vm::HostNexus < Prog::Base
   subject_is :sshable, :vm_host
   frame_reader :vhost_block_backend_version, :default_boot_images, :install_os, :custom_kernel_version
-  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot
+  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot, :leaked_vm_homes
 
   # Kernels from https://github.com/ubicloud/ubuntu-kernel-build, with the
   # SHA-256 digest of the tarball in the R2 images bucket.
@@ -477,6 +477,10 @@ TIMER
       hop_upgrade_ubiblk
     end
 
+    when_remove_leaked_vm_homes_set? do
+      hop_remove_leaked_vm_homes
+    end
+
     when_patch_set? do
       unless vm_host.allocation_state == "draining"
         vm_host.update(allocation_state: "draining")
@@ -557,6 +561,47 @@ TIMER
 
   label def wait_upgrade_ubiblk
     reap(:wait)
+  end
+
+  label def remove_leaked_vm_homes
+    unless vm_host.location_id == Location::GITHUB_RUNNERS_ID
+      decr_remove_leaked_vm_homes
+      hop_wait
+    end
+
+    self.leaked_vm_homes = sshable.cmd(<<~COMMAND).split("\n")
+      set -ueo pipefail
+      for home in /vm/vm*; do
+        name=$(basename "$home")
+        [[ $name =~ ^vm[0-9a-z]{6}$ ]] || continue
+        if ! id "$name" &>/dev/null && [[ -n $(find "$home" -maxdepth 0 -mmin +60 2>/dev/null) ]]; then
+          echo "$home"
+        fi
+      done
+    COMMAND
+    hop_remove_leaked_vm_home
+  end
+
+  label def remove_leaked_vm_home
+    if (home = leaked_vm_homes.first)
+      if vm_host.vms.none? { it.inhost_name == File.basename(home) }
+        Clog.emit("Removing leaked VM home", removing_leaked_vm_home: {vm_host_ubid: vm_host.ubid, home:})
+        sshable.cmd(<<~COMMAND, home:)
+          set -ueo pipefail
+          home=:home
+          if ! id "$(basename "$home")" &>/dev/null && [[ -n $(find "$home" -maxdepth 0 -mmin +60 2>/dev/null) ]]; then
+            while mountpoint -q "$home/hugepages"; do sudo umount "$home/hugepages"; done
+            sudo rm -rf -- "$home"
+          fi
+        COMMAND
+      end
+      self.leaked_vm_homes = leaked_vm_homes.drop(1)
+      hop_remove_leaked_vm_home
+    end
+
+    delete_from_stack("leaked_vm_homes")
+    decr_remove_leaked_vm_homes
+    hop_wait
   end
 
   label def unavailable
