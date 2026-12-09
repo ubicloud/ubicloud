@@ -72,7 +72,7 @@ RSpec.describe VictoriaMetricsServer do
         endpoint: vms.endpoint,
         ssl_ca_data: vms.resource.root_certs,
         socket: File.join("unix://", socket_path, "health_monitor_socket"),
-        verify_host: nil,
+        verify_host: vms.resource.hostname,
         username: vms.resource.admin_user,
         password: vms.resource.admin_password,
       ).and_return(client)
@@ -160,7 +160,7 @@ RSpec.describe VictoriaMetricsServer do
         endpoint: vms.endpoint,
         ssl_ca_data: vms.resource.root_certs,
         socket: nil,
-        verify_host: nil,
+        verify_host: vms.resource.hostname,
         username: vms.resource.admin_user,
         password: vms.resource.admin_password,
       )
@@ -174,7 +174,7 @@ RSpec.describe VictoriaMetricsServer do
         endpoint: vms.endpoint,
         ssl_ca_data: vms.resource.root_certs,
         socket:,
-        verify_host: nil,
+        verify_host: vms.resource.hostname,
         username: vms.resource.admin_user,
         password: vms.resource.admin_password,
       )
@@ -184,10 +184,11 @@ RSpec.describe VictoriaMetricsServer do
   end
 
   describe "#endpoint" do
-    it "returns the endpoint with hostname in production" do
+    it "returns the endpoint with the server's IPv4 address in production" do
+      add_ipv4_to_vm(vm, "1.2.3.4")
       expect(Config).to receive(:development?).and_return(false)
       expect(Config).to receive(:is_e2e).and_return(false)
-      expect(vms.endpoint).to eq("https://#{vms.resource.hostname}:8427")
+      expect(vms.endpoint).to eq("https://1.2.3.4:8427")
     end
 
     it "returns the endpoint with ip6_url in development" do

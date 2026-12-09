@@ -5,6 +5,8 @@ require_relative "../../lib/util"
 class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
   subject_is :victoria_metrics_resource
 
+  frame_accessor :dns_checked_at
+
   def self.assemble(project_id, name, location_id, admin_user, vm_size, storage_size_gib, retention_days: nil)
     project = Project[project_id]
     fail "No existing project" unless project
@@ -68,6 +70,7 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
       dns_zone.delete_record(record_name:)
       dns_zone.insert_record(record_name:, type: "A", ttl: 10, data: server.vm.ip4_string)
       dns_zone.insert_record(record_name:, type: "AAAA", ttl: 10, data: server.vm.ip6_string)
+      self.dns_checked_at = Time.now.to_i
     end
 
     hop_wait
@@ -86,8 +89,9 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
       hop_refresh_dns_record
     end
 
-    # Nap for 1 month, to check for certs.
-    nap 60 * 60 * 24 * 30
+    check_all_dns_records
+
+    nap 6 * 60 * 60
   end
 
   label def refresh_certificates
@@ -126,8 +130,26 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
 
   label def wait_servers_destroyed
     nap 10 unless victoria_metrics_resource.servers.empty?
+    Page.incr_resolve(Page.active.for_resource(victoria_metrics_resource.id).select(:id))
     victoria_metrics_resource.destroy
 
     pop "destroyed"
+  end
+
+  def check_all_dns_records
+    return unless victoria_metrics_resource.dns_zone
+
+    now = Time.now.to_i
+    return if dns_checked_at&.>(now - 6 * 60 * 60)
+
+    self.dns_checked_at = now
+    dns_failures = victoria_metrics_resource.check_all_dns_records
+    dns_tag = ["VictoriaMetrics-DNS-Record-Failure", victoria_metrics_resource.ubid]
+
+    if dns_failures.empty?
+      Page.from_tag_parts(*dns_tag)&.incr_resolve
+    else
+      Prog::PageNexus.assemble("VictoriaMetrics DNS record lookup failure", dns_tag, victoria_metrics_resource.ubid, resource_id: victoria_metrics_resource.id, extra_data: {dns_failures:})
+    end
   end
 end

@@ -24,7 +24,7 @@ class VictoriaMetricsServer < Sequel::Model
   end
 
   def endpoint
-    (Config.development? || Config.is_e2e) ? ip6_url : "https://#{resource.hostname}:8427"
+    (Config.development? || Config.is_e2e) ? ip6_url : "https://#{vm.ip4_string}:8427"
   end
 
   def init_health_monitor_session
@@ -59,12 +59,12 @@ class VictoriaMetricsServer < Sequel::Model
     true
   end
 
-  def client(socket: nil, endpoint: self.endpoint, verify_host: nil)
+  def client(socket: nil)
     VictoriaMetrics::Client.new(
       endpoint:,
       ssl_ca_data: resource.root_certs,
       socket:,
-      verify_host:,
+      verify_host: resource.hostname,
       username: resource.admin_user,
       password: resource.admin_password,
     )

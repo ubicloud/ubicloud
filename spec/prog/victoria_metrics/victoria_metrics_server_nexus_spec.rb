@@ -455,8 +455,9 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsServerNexus do
       expect(nx.available?).to be true
     end
 
-    it "returns true if health check succeeds" do
-      expect(victoria_metrics_server).to receive(:client).and_return(instance_double(VictoriaMetrics::Client, health: true))
+    it "returns true if the health check on the server's IPv4 address succeeds" do
+      add_ipv4_to_vm(nx.vm, "1.2.3.4")
+      stub_request(:get, "https://1.2.3.4:8427/health").to_return(status: 200)
       expect(nx.available?).to be true
     end
 
