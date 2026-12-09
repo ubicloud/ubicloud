@@ -52,6 +52,37 @@ RSpec.describe Prog::VictoriaMetrics::VictoriaMetricsServerNexus do
       expect(VictoriaMetricsServer.first.is_representative).to be false
     end
 
+    it "keeps the server off the hosts of the resource's other servers" do
+      host = create_vm_host
+      VictoriaMetricsServer[described_class.assemble(victoria_metrics_resource.id).id].vm.update(vm_host_id: host.id)
+      other_resource_id = Prog::VictoriaMetrics::VictoriaMetricsResourceNexus.assemble(project.id, "other-vm", Location::HETZNER_FSN1_ID, "admin", "standard-2", 128).id
+      VictoriaMetricsResource[other_resource_id].representative_server.vm.update(vm_host_id: create_vm_host.id)
+
+      expect(Config).to receive(:allow_unspread_servers).and_return(false)
+      st = described_class.assemble(victoria_metrics_resource.id, is_representative: false)
+      expect(VictoriaMetricsServer[st.id].vm.strand.stack.first["exclude_host_ids"]).to eq([host.id])
+    end
+
+    it "fails if a server of the resource has no host yet" do
+      described_class.assemble(victoria_metrics_resource.id)
+
+      expect(Config).to receive(:allow_unspread_servers).and_return(false)
+      expect {
+        described_class.assemble(victoria_metrics_resource.id, is_representative: false)
+      }.to raise_error RuntimeError, "An existing server of the VictoriaMetricsResource has no host yet"
+    end
+
+    it "excludes no hosts in an AWS location, where VMs have no host" do
+      location = Location.create(name: "us-west-2", display_name: "aws-us-west-2", ui_name: "aws-us-west-2", visible: true, provider: "aws", project_id: project.id)
+      LocationCredentialAws.create(access_key: "access-key-id", secret_key: "secret-access-key") { it.id = location.id }
+      LocationAz.create(location_id: location.id, az: "a", zone_id: "usw2-az1")
+      resource_id = Prog::VictoriaMetrics::VictoriaMetricsResourceNexus.assemble(project.id, "aws-vm", location.id, "admin", "standard-2", 128).id
+
+      expect(Config).to receive(:allow_unspread_servers).and_return(false)
+      st = described_class.assemble(resource_id, is_representative: false)
+      expect(VictoriaMetricsServer[st.id].vm.strand.stack.first["exclude_host_ids"]).to eq([])
+    end
+
     it "fails if resource is not valid" do
       expect {
         described_class.assemble(SecureRandom.uuid)
