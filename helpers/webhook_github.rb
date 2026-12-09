@@ -148,7 +148,6 @@ class Clover
       job_completed_at: job["completed_at"],
       status: job["status"],
       conclusion: job["conclusion"],
-      workflow_job: Sequel.pg_jsonb(job.except("steps")),
     )
   end
 

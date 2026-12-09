@@ -16,7 +16,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     installation_id = GithubInstallation.create(installation_id: 123, project_id: customer_project.id, name: "ubicloud", type: "Organization", created_at: now - 8 * 24 * 60 * 60).id
     vm_id = create_vm(location_id: Location::GITHUB_RUNNERS_ID, project_id: runner_project.id, boot_image: "github-ubuntu-2204").id
     Sshable.create_with_id(vm_id)
-    runner = GithubRunner.create(installation_id:, vm_id:, location_id: Location::GITHUB_RUNNERS_ID, repository_name: "test-repo", label: "ubicloud-standard-4", actual_label: "ubicloud-standard-4", created_at: now, allocated_at: now + 10, ready_at: now + 20, runner_id: 123, workflow_job: {"id" => 123, "started_at" => "2026-02-05T18:00:00Z"})
+    runner = GithubRunner.create(installation_id:, vm_id:, location_id: Location::GITHUB_RUNNERS_ID, repository_name: "test-repo", label: "ubicloud-standard-4", actual_label: "ubicloud-standard-4", created_at: now, allocated_at: now + 10, ready_at: now + 20, runner_id: 123, job_id: 123, job_started_at: Time.utc(2026, 2, 5, 18))
     Strand.create_with_id(runner, prog: "Github::GithubRunnerNexus", label: "start")
     runner
   end
@@ -567,7 +567,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "not updates billing record if the runner does not pick a job" do
-      runner.update(ready_at: now, workflow_job: nil)
+      runner.update(ready_at: now, job_id: nil)
       expect(nx.update_billing_record).to be_nil
       expect(BillingRecord.count).to eq(0)
     end
@@ -584,7 +584,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "bills from the job start when the runner waited for a job" do
-      runner.update(created_at: now - 12 * 60, ready_at: now - 10 * 60, workflow_job: {"id" => 123, "started_at" => "2026-02-05T18:55:00Z"})
+      runner.update(created_at: now - 12 * 60, ready_at: now - 10 * 60, job_id: 123, job_started_at: Time.utc(2026, 2, 5, 18, 55))
       expect { nx.update_billing_record }
         .to change { runner_duration("pickup").fetch("sum") }.by(a_value_within(0.001).of(5 * 60))
         .and change { runner_duration("wait").fetch("sum") }.by(a_value_within(0.001).of(7 * 60))
@@ -594,7 +594,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "records a zero pickup when the job started before the runner was ready" do
-      runner.update(created_at: now - 12 * 60, ready_at: now - 10 * 60, workflow_job: {"id" => 123, "started_at" => "2026-02-05T18:49:00Z"})
+      runner.update(created_at: now - 12 * 60, ready_at: now - 10 * 60, job_id: 123, job_started_at: Time.utc(2026, 2, 5, 18, 49))
       expect { nx.update_billing_record }
         .to change { runner_duration("pickup").fetch("+Inf") }.by(1)
         .and change { runner_duration("pickup").fetch("sum") }.by(0)
@@ -605,7 +605,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "bills from ready_at when the job has no started_at" do
-      runner.update(ready_at: now - 10 * 60, workflow_job: {"id" => 123})
+      runner.update(ready_at: now - 10 * 60, job_started_at: nil)
       nx.update_billing_record
 
       expect(BillingRecord[resource_id: installation.id].amount).to eq(10)
@@ -2031,7 +2031,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
   describe "#wait" do
     it "does not destroy runner if it does not pick a job in five minutes, and busy" do
-      runner.update(ready_at: now - 6 * 60, workflow_job: nil)
+      runner.update(ready_at: now - 6 * 60, job_id: nil)
       expect(client).to receive(:get).and_return({busy: true})
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
       expect(nx).not_to receive(:register_deadline).with(nil, 7200, message: "finish destroying after not picking a job")
@@ -2041,7 +2041,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "destroys runner if it does not pick a job in five minutes and not busy" do
-      runner.update(ready_at: now - 6 * 60, workflow_job: nil)
+      runner.update(ready_at: now - 6 * 60, job_id: nil)
       expect(client).to receive(:get).and_return({busy: false})
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
       expect(nx).to receive(:register_deadline).twice
@@ -2052,7 +2052,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "destroys runner if it does not pick a job in five minutes and already deleted" do
-      runner.update(ready_at: now - 6 * 60, workflow_job: nil)
+      runner.update(ready_at: now - 6 * 60, job_id: nil)
       expect(client).to receive(:get).and_raise(Octokit::NotFound)
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
       expect(nx).to receive(:register_deadline).twice
@@ -2063,7 +2063,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "does not destroy runner if it doesn not pick a job but two minutes not pass yet" do
-      runner.update(ready_at: now - 60, workflow_job: nil)
+      runner.update(ready_at: now - 60, job_id: nil)
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
 
       expect { nx.wait }.to nap(60)
@@ -2092,7 +2092,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "naps for a minute if the runner-script is running but has not picked a job" do
-      runner.update(workflow_job: nil)
+      runner.update(job_id: nil)
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
 
       expect { nx.wait }.to nap(60)
@@ -2105,7 +2105,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "destroys runner on ssh exception if it does not pick a job in five minutes and not busy" do
-      runner.update(ready_at: now - 6 * 60, workflow_job: nil)
+      runner.update(ready_at: now - 6 * 60, job_id: nil)
       expect(client).to receive(:get).and_return({busy: false})
       expect(vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNRESET.new("connection failed"))
       expect(nx).to receive(:register_deadline).twice
@@ -2116,7 +2116,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "raises ssh exception again if it does not pick a job in five minutes but busy" do
-      runner.update(ready_at: now - 6 * 60, workflow_job: nil)
+      runner.update(ready_at: now - 6 * 60, job_id: nil)
       expect(client).to receive(:get).and_return({busy: true})
       expect(vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNRESET.new("connection failed"))
 
@@ -2125,7 +2125,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "raises ssh exception again if it does not pick a job but five minutes not pass yet" do
-      runner.update(ready_at: now - 60, workflow_job: nil)
+      runner.update(ready_at: now - 60, job_id: nil)
       expect(vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNRESET.new("connection failed"))
 
       expect { nx.wait }.to raise_error(Errno::ECONNRESET)
@@ -2172,7 +2172,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "collects vm logs but not serial.log if vm host is nil" do
-      runner.update(workflow_job: nil)
+      runner.update(job_id: nil)
       vm.update(vm_host_id: nil)
       expect(vm.sshable).to receive(:_cmd).with("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false)
@@ -2186,7 +2186,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "Logs journalctl, docker limits, and cache proxy log if workflow_job is not successful" do
-      runner.update(workflow_job: {"conclusion" => "failure"})
+      runner.update(conclusion: "failure")
       expect(vm.vm_host.sshable).to receive(:_cmd).with("sudo ln /vm/#{vm.inhost_name}/serial.log /var/log/ubicloud/serials/#{runner.ubid}\\_serial.log", log: :on_error)
       expect(vm.sshable).to receive(:_cmd).with("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false)
@@ -2200,7 +2200,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "Logs journalctl, docker limits, and cache proxy log if workflow_job is nil" do
-      runner.update(workflow_job: nil)
+      runner.update(job_id: nil)
       expect(vm.vm_host.sshable).to receive(:_cmd).with("sudo ln /vm/#{vm.inhost_name}/serial.log /var/log/ubicloud/serials/#{runner.ubid}\\_serial.log", log: :on_error)
       expect(vm.sshable).to receive(:_cmd).with("journalctl -u runner-script -t 'run-withenv.sh' -t 'systemd' --no-pager | grep -Fv Started")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false)
@@ -2215,7 +2215,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "Logs docker limits and JSON cache proxy log if workflow_job is successful" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false)
         TOKEN=$(curl -m 10 -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
         curl -m 10 -s --head -H "Authorization: Bearer $TOKEN" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest | grep ratelimit
@@ -2239,7 +2239,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "Logs docker limits and empty cache proxy log if workflow_job is successful" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false).and_return("docker-ratelimit-source: 192.168.1.1\nx-ratelimit-limit: 100;w=21600\nratelimit-limit: 100;w=21600\nx-ratelimit-remaining: 98;w=21600\nratelimit-remaining: 98;w=21600\n")
         TOKEN=$(curl -m 10 -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
         curl -m 10 -s --head -H "Authorization: Bearer $TOKEN" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest | grep ratelimit
@@ -2251,7 +2251,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "Logs docker limits and nil cache proxy log if workflow_job is successful" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false).and_return("docker-ratelimit-source: 192.168.1.1\nx-ratelimit-limit: 100;w=21600\nratelimit-limit: 100;w=21600\nx-ratelimit-remaining: 98;w=21600\nratelimit-remaining: 98;w=21600\n")
         TOKEN=$(curl -m 10 -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
         curl -m 10 -s --head -H "Authorization: Bearer $TOKEN" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest | grep ratelimit
@@ -2263,7 +2263,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "Logs docker limits whatever the header order is, and without the source header" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false).and_return("ratelimit-remaining: 98;w=21600\nratelimit-limit: 100;w=21600\n")
         TOKEN=$(curl -m 10 -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
         curl -m 10 -s --head -H "Authorization: Bearer $TOKEN" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest | grep ratelimit
@@ -2275,7 +2275,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "logs a failure when the cache proxy log does not exist" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, log: false)
         TOKEN=$(curl -m 10 -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
         curl -m 10 -s --head -H "Authorization: Bearer $TOKEN" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest | grep ratelimit
@@ -2288,7 +2288,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "doesn't fail if it failed due to Sshable::SshError" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).and_raise Sshable::SshError.new("bogus", "", "", nil, nil)
       expect(Clog).to receive(:emit).with("Failed to collect final telemetry", instance_of(GithubRunner)).and_call_original
 
@@ -2296,7 +2296,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "doesn't fail if it failed due to Net::SSH::ConnectionTimeout" do
-      runner.update(workflow_job: {"conclusion" => "success"})
+      runner.update(conclusion: "success")
       expect(vm.sshable).to receive(:_cmd).and_raise Net::SSH::ConnectionTimeout
       expect(Clog).to receive(:emit).with("Failed to collect final telemetry", instance_of(GithubRunner)).and_call_original
 
@@ -2313,7 +2313,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "naps if runner still running a job" do
-      runner.update(workflow_job: nil)
+      runner.update(job_id: nil)
       expect(client).to receive(:get).and_return(busy: true)
 
       expect { nx.destroy }.to nap(15)
@@ -2373,14 +2373,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "skips deregistration when workflow job status is completed" do
-      runner.update(workflow_job: {"status" => "completed"})
+      runner.update(status: "completed")
       expect(client).not_to receive(:get)
 
       expect { nx.destroy }.to hop("wait_vm_destroy")
     end
 
     it "do not skip deregistration when workflow job status is not completed" do
-      runner.update(workflow_job: {"status" => "in_progress"})
+      runner.update(status: "in_progress")
       expect(client).to receive(:get).and_return(busy: true)
 
       expect { nx.destroy }.to nap(15)
@@ -2521,9 +2521,8 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(completed_jobs.select_map(:vm_family)).to eq(["premium"])
       end
 
-      it "does not insert a completed workflow job if the runner job_id column is not set, even if workflow_job has it" do
+      it "does not insert a completed workflow job if the runner job_id column is not set" do
         runner.update(job_id: nil)
-        expect(runner.workflow_job["id"]).to eq(123)
 
         expect { nx.wait_vm_destroy }.to exit({"msg" => "github runner deleted"})
         expect(completed_jobs.count).to eq(0)

@@ -342,14 +342,12 @@ RSpec.describe Clover, "github" do
         runner_id: 2,
         vm_id: Prog::Vm::Nexus.assemble("dummy-public key", project.id, name: "runner-vm", size: "premium-4", location_id: Location::GITHUB_RUNNERS_ID).subject.update(allocated_at: now).id,
         location_id: Location::GITHUB_RUNNERS_ID,
-        workflow_job: {
-          "id" => 123,
-          "name" => "test-job",
-          "run_id" => 456,
-          "workflow_name" => "test-workflow",
-          "created_at" => (now - 60).iso8601,
-          "started_at" => (now - 40).iso8601,
-        },
+        job_id: 123,
+        job_name: "test-job",
+        run_id: 456,
+        workflow_name: "test-workflow",
+        job_created_at: now - 60,
+        job_started_at: now - 40,
       )
       runner_waiting_job = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: "my-repo").subject.update(ready_at: now - 400, created_at: now)
       runner_not_created = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud-arm", repository_name: "my-repo").subject.update(

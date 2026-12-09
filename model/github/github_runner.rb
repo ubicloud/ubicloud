@@ -130,64 +130,6 @@ class GithubRunner < Sequel::Model
     create_date
   end
 
-  # Methods below are temporary and can be removed after all GitHubRunner
-  # with workflow_job set also have these other columns set
-
-  def job_id
-    super || (self.job_id = workflow_job&.[]("id"))
-  end
-
-  def run_id
-    super || (self.run_id = workflow_job&.[]("run_id"))
-  end
-
-  def head_branch
-    super || (self.head_branch = workflow_job&.[]("head_branch"))
-  end
-
-  def workflow_name
-    super || (self.workflow_name = workflow_job&.[]("workflow_name"))
-  end
-
-  def job_name
-    super || (self.job_name = workflow_job&.[]("name"))
-  end
-
-  def job_created_at
-    if (res = super)
-      return res
-    end
-
-    self.job_created_at = workflow_job&.[]("created_at")
-    super
-  end
-
-  def job_started_at
-    if (res = super)
-      return res
-    end
-
-    self.job_started_at = workflow_job&.[]("started_at")
-    super
-  end
-
-  def job_completed_at
-    if (res = super)
-      return res
-    end
-
-    self.job_completed_at = workflow_job&.[]("completed_at")
-    super
-  end
-
-  def status
-    super || (self.status = workflow_job&.[]("status"))
-  end
-
-  def conclusion
-    super || (self.conclusion = workflow_job&.[]("conclusion"))
-  end
-
   # Allow disabling use of DeletedRecord when destroying GithubRunner.
   # If we insert a GithubCompletedWorkflowJob, then there is no point
   # creating a DeletedRecord.
