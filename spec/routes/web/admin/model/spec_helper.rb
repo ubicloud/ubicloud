@@ -510,6 +510,7 @@ module AdminModelSpecHelper
         admin_password: "test-password",
         target_vm_size: "standard-2",
         target_storage_size_gib: 100,
+        retention_days: 31,
       )
       VictoriaMetricsServer.create(victoria_metrics_resource_id: vmr.id, vm_id: vm.id)
       pg = create_postgres_resource(project:, location_id: Location::HETZNER_FSN1_ID)
@@ -656,6 +657,7 @@ module AdminModelSpecHelper
         admin_password: "test-password",
         target_vm_size: "standard-2",
         target_storage_size_gib: 100,
+        retention_days: 31,
       )
     end
 

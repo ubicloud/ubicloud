@@ -273,6 +273,7 @@ class RegenScreenshots
       admin_password: "password",
       target_vm_size: "standard-2",
       target_storage_size_gib: 100,
+      retention_days: 31,
       project_id: project.id,
       location_id: Location::HETZNER_FSN1_ID,
     )

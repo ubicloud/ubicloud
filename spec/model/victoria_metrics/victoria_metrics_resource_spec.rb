@@ -10,6 +10,7 @@ RSpec.describe VictoriaMetricsResource do
       admin_password: "dummy-password",
       target_vm_size: "standard-2",
       target_storage_size_gib: 128,
+      retention_days: 31,
       root_cert_1: "dummy-root-cert-1",
       root_cert_2: "dummy-root-cert-2",
       project_id: project.id,

@@ -5,7 +5,7 @@ require_relative "../../lib/util"
 class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
   subject_is :victoria_metrics_resource
 
-  def self.assemble(project_id, name, location_id, admin_user, vm_size, storage_size_gib)
+  def self.assemble(project_id, name, location_id, admin_user, vm_size, storage_size_gib, retention_days: 31)
     project = Project[project_id]
     fail "No existing project" unless project
 
@@ -33,6 +33,7 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
         root_cert_key_2:,
         target_vm_size: vm_size,
         target_storage_size_gib: storage_size_gib,
+        retention_days:,
         project_id: project.id,
       )
 
@@ -92,7 +93,7 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
     if OpenSSL::X509::Certificate.new(victoria_metrics_resource.root_cert_1).not_after < Time.now + 60 * 60 * 24 * 30 * 5
       victoria_metrics_resource.root_cert_1, victoria_metrics_resource.root_cert_key_1 = victoria_metrics_resource.root_cert_2, victoria_metrics_resource.root_cert_key_2
       victoria_metrics_resource.root_cert_2, victoria_metrics_resource.root_cert_key_2 = Util.create_root_certificate(common_name: "#{victoria_metrics_resource.ubid} Root Certificate Authority", duration: 60 * 60 * 24 * 365 * 10)
-      victoria_metrics_resource.servers.map(&:incr_reconfigure)
+      VictoriaMetricsServer.incr_reconfigure(victoria_metrics_resource.servers_dataset.select(:id))
     end
 
     victoria_metrics_resource.certificate_last_checked_at = Time.now
@@ -103,8 +104,9 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
 
   label def reconfigure
     decr_reconfigure
-    victoria_metrics_resource.servers.map(&:incr_reconfigure)
-    victoria_metrics_resource.servers.map(&:incr_restart)
+    server_ids = victoria_metrics_resource.servers_dataset.select(:id)
+    VictoriaMetricsServer.incr_reconfigure(server_ids)
+    VictoriaMetricsServer.incr_restart(server_ids)
     hop_wait
   end
 
@@ -117,7 +119,7 @@ class Prog::VictoriaMetrics::VictoriaMetricsResourceNexus < Prog::Base
     victoria_metrics_resource.private_subnet.firewalls.each(&:destroy)
     victoria_metrics_resource.private_subnet.incr_destroy
 
-    victoria_metrics_resource.servers.each(&:incr_destroy)
+    VictoriaMetricsServer.incr_destroy(victoria_metrics_resource.servers_dataset.select(:id))
     hop_wait_servers_destroyed
   end
 

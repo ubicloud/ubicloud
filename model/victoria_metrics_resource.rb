@@ -78,8 +78,11 @@ end
 #  project_id                  | uuid                     | NOT NULL
 #  location_id                 | uuid                     | NOT NULL
 #  private_subnet_id           | uuid                     |
+#  retention_days              | smallint                 | NOT NULL DEFAULT 31
 # Indexes:
 #  victoria_metrics_resource_pkey | PRIMARY KEY btree (id)
+# Check constraints:
+#  victoria_metrics_resource_retention_days_check | (retention_days >= 1)
 # Foreign key constraints:
 #  victoria_metrics_resource_location_id_fkey       | (location_id) REFERENCES location(id)
 #  victoria_metrics_resource_private_subnet_id_fkey | (private_subnet_id) REFERENCES private_subnet(id)
