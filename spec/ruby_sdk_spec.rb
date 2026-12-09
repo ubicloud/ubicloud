@@ -56,6 +56,35 @@ RSpec.describe Ubicloud do
     expect(ubi.vm.new(location: "eu-central-h1", name: "test-vm", firewalls: object).firewalls).to eq object
   end
 
+  it "Model.list retrieves only the first page by default" do
+    adapter = instance_double(Ubicloud::Adapter)
+    expect(adapter).to receive(:get).with("vm").and_return({items: [{id: "a"}], count: 2})
+    expect(Ubicloud::Vm.list(adapter).map(&:id)).to eq(["a"])
+  end
+
+  it "Model.list passes pagination and location to the API for each requested page" do
+    adapter = instance_double(Ubicloud::Adapter)
+    path = "location/eu-central-h1/vm"
+    expect(adapter).to receive(:get).with(path, {page_size: 1}).and_return({items: [{id: "a"}], count: 2})
+    expect(adapter).to receive(:get).with(path, {page_size: 1, start_after: "a"}).and_return({items: [{id: "b"}], count: 2})
+
+    first_page = Ubicloud::Vm.list(adapter, location: "eu-central-h1", page_size: 1)
+    expect(first_page.map(&:id)).to eq(["a"])
+    expect(Ubicloud::Vm.list(adapter, location: "eu-central-h1", page_size: 1, start_after: first_page.last.id).map(&:id)).to eq(["b"])
+  end
+
+  it "BaseList.list passes the pagination cursor and returns an empty array at the end" do
+    adapter = instance_double(Ubicloud::Adapter)
+    expect(adapter).to receive(:get).with("github", {start_after: "b"}).and_return({items: [], count: 2})
+    expect(Ubicloud::GithubInstallation.list(adapter, start_after: "b")).to eq([])
+  end
+
+  it "BaseList.list handles responses without count" do
+    adapter = instance_double(Ubicloud::Adapter)
+    expect(adapter).to receive(:get).with("ssh-public-key").and_return({items: [{id: "a"}, {id: "b"}]})
+    expect(Ubicloud::SshPublicKey.list(adapter).map(&:id)).to eq(%w[a b])
+  end
+
   it "Model.list raises for location including /" do
     expect { ubi.vm.list(location: "foo/bar") }.to raise_error(Ubicloud::Error, "invalid location: \"foo/bar\"")
   end
@@ -540,6 +569,12 @@ RSpec.describe Ubicloud do
 
   describe Ubicloud::Adapter::NetHttp do
     let(:adapter) { described_class.new(token: "foo", project_id: "pj", base_uri: "http://localhost") }
+
+    it "includes the query string in GET requests" do
+      stub_request(:get, "http://localhost/project/pj/vm?start_after=abc")
+        .to_return(status: 200, body: "{}", headers: {"content-type" => "application/json"})
+      expect(adapter.get("vm", {start_after: "abc"})).to eq({})
+    end
 
     it "sends expected headers for GET requests" do
       stub_request(:get, "http://localhost/project/pj/headers")
