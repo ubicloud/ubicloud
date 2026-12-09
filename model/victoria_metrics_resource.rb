@@ -78,7 +78,7 @@ end
 #  project_id                  | uuid                     | NOT NULL
 #  location_id                 | uuid                     | NOT NULL
 #  private_subnet_id           | uuid                     |
-#  retention_days              | smallint                 | NOT NULL DEFAULT 31
+#  retention_days              | smallint                 | NOT NULL
 # Indexes:
 #  victoria_metrics_resource_pkey | PRIMARY KEY btree (id)
 # Check constraints:
