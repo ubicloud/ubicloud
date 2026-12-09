@@ -15,7 +15,7 @@ class Prog::Base
     @snap = if snap == false
       nil
     else
-      snap || SemSnap.new(strand.id)
+      snap || SemSnap.new(strand)
     end
     @strand = strand
     @subject_id = frame.dig("subject_id") || @strand.id
@@ -140,13 +140,13 @@ end
   def run
     if transaction_around_run?
       self.class.transaction do
-        yield SemSnap.use(strand.id) { |snap|
+        yield SemSnap.use(strand) { |snap|
           @snap = snap
           run_prog_return(run_before_run_and_label)
         }
       end
     else
-      @snap = SemSnap.new(strand.id, deferred: true)
+      @snap = SemSnap.new(strand, deferred: true)
 
       prog_return = run_before_run_and_label
 
