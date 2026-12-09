@@ -142,6 +142,7 @@ RSpec.describe MonitorableResource do
       end
 
       it "uses the default threshold for resources that do not override it" do
+        Strand.create_with_id(vm_host, prog: "Vm::HostNexus", label: "wait")
         expect(vm_host).to receive(:init_health_monitor_session).and_raise(IOError).twice
         expect { r_without_event_loop.open_resource_session }.to raise_error(IOError)
         allow(Time).to receive(:now).and_return(now + described_class::OPEN_SESSION_FAILURE_PAGE_THRESHOLD + 1)

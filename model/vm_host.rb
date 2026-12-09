@@ -417,6 +417,11 @@ class VmHost < Sequel::Model
     clock_status
   end
 
+  # The reboot deadline pages if the host does not come back.
+  def page_on_sshable_failure?
+    strand.label != "reboot"
+  end
+
   def init_health_monitor_session
     {
       ssh_session: sshable.start_fresh_session,
