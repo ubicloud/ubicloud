@@ -58,7 +58,7 @@ RSpec.describe Clover, "github" do
     let(:installation) { GithubInstallation.create(installation_id: 123, name: "test-user", type: "User", project: Project.create(name: "test")) }
     let(:runner) {
       vm = create_vm
-      GithubRunner.create(vm_id: vm.id, location_id: vm.location_id, repository_name: "test", label: "ubicloud", repository_id: repository.id, workflow_job: {head_branch: "dev"})
+      GithubRunner.create(vm_id: vm.id, location_id: vm.location_id, repository_name: "test", label: "ubicloud", repository_id: repository.id, head_branch: "dev")
     }
     let(:url_presigner) { instance_double(Aws::S3::Presigner, presigned_request: "aa") }
     let(:blob_storage_client) { instance_double(Aws::S3::Client) }
@@ -101,7 +101,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "fails if the runner doesn't have a scope" do
-        runner.update(workflow_job: nil)
+        runner.update(head_branch: nil)
         post "/runtime/github/caches", {key: "k1", version: "v1", cacheSize: 100}
 
         expect(last_response).to have_runtime_error(400, "No workflow job data available")
@@ -109,7 +109,7 @@ RSpec.describe Clover, "github" do
 
       it "reserves cache if the cache scope is for a run with an unknown pull request" do
         workflow_run.update(cache_scope: "refs/pull/unknown-run-111/merge")
-        runner.update(run_id: 111, run_attempt: 1, workflow_job: nil, installation_id: installation.id)
+        runner.update(run_id: 111, run_attempt: 1, head_branch: nil, installation_id: installation.id)
         expect(Github).not_to receive(:installation_client)
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, hash_including(bucket: repository.bucket_name, upload_id: "upload-id")).and_return("url-1")
@@ -122,7 +122,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "reserves cache if the cache scope is for a run with a known pull request" do
-        runner.update(run_id: 111, run_attempt: 1, workflow_job: nil, installation_id: installation.id)
+        runner.update(run_id: 111, run_attempt: 1, head_branch: nil, installation_id: installation.id)
         workflow_run
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, hash_including(bucket: repository.bucket_name, upload_id: "upload-id")).and_return("url-1")
@@ -175,7 +175,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "gets branch from GitHub API if the runner doesn't have a branch info" do
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         client = instance_double(Octokit::Client)
         expect(Github).to receive(:installation_client).and_return(client).twice
         expect(client).to receive(:workflow_run_jobs).and_return(sawyer_resource({jobs: [{head_branch: "dev", runner_name: runner.ubid}]}))
@@ -191,7 +191,7 @@ RSpec.describe Clover, "github" do
 
       it "uses the cache_scope of the associated workflow run instead of issuing API request to github" do
         workflow_run
-        runner.update(run_id: 111, run_attempt: 1, workflow_job: nil)
+        runner.update(run_id: 111, run_attempt: 1, head_branch: nil)
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, hash_including(bucket: repository.bucket_name, upload_id: "upload-id")).and_return("url-1")
 
@@ -202,7 +202,7 @@ RSpec.describe Clover, "github" do
 
       it "uses the cache_scope of the associated workflow run after getting the run_id from the GitHub API, without fetching the workflow run" do
         workflow_run
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         client = instance_double(Octokit::Client)
         expect(Github).to receive(:installation_client).and_return(client).once
         expect(client).to receive(:workflow_run_jobs).with("test", "111").and_return(sawyer_resource({jobs: [{id: 789, run_id: 111, run_attempt: 1, head_branch: "dev", runner_name: runner.ubid}]}))
@@ -221,7 +221,7 @@ RSpec.describe Clover, "github" do
 
       it "fetches the workflow run after getting the run_id from the GitHub API if there is no associated workflow run for the run attempt" do
         workflow_run
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         client = instance_double(Octokit::Client)
         expect(Github).to receive(:installation_client).and_return(client).twice
         expect(client).to receive(:workflow_run_jobs).with("test", "111").and_return(sawyer_resource({jobs: [{id: 789, run_id: 111, run_attempt: 2, head_branch: "dev", runner_name: runner.ubid}]}))
@@ -239,7 +239,7 @@ RSpec.describe Clover, "github" do
       it "uses a pull-request scope instead of the head branch for a pull_request-triggered run" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "main", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "main", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).with("test", 555).and_return(sawyer_resource({event: "pull_request", repository: {id: 1}, head_repository: {full_name: "other/test"}, pull_requests: [{number: 41, base: {repo: {id: 2}}}, {number: 42, base: {repo: {id: 1}}}]}))
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, anything)
@@ -253,7 +253,7 @@ RSpec.describe Clover, "github" do
       it "uses an unknown-run pull-request scope when the head repository is a fork, even without an explicit pull_request event" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "main", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "main", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).and_return(sawyer_resource({event: "workflow_run", head_repository: {full_name: "other/test"}, pull_requests: []}))
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, anything)
@@ -268,7 +268,7 @@ RSpec.describe Clover, "github" do
       it "uses an unknown-run pull-request scope when the workflow run has no pull request information" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "main", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "main", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).and_return(sawyer_resource({event: "pull_request", repository: {id: 1}, head_repository: {full_name: "other/test"}}))
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, anything)
@@ -283,7 +283,7 @@ RSpec.describe Clover, "github" do
       it "keeps the head branch as scope for a same-repository, non pull_request run" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "dev", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "dev", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).and_return(sawyer_resource({event: "push", head_repository: {full_name: "test"}}))
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, anything)
@@ -297,7 +297,7 @@ RSpec.describe Clover, "github" do
       it "only resolves the cache scope from GitHub once per job" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "main", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "main", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).once.and_return(sawyer_resource({event: "pull_request", repository: {id: 1}, head_repository: {full_name: "other/test"}, pull_requests: [{number: 41, base: {repo: {id: 2}}}, {number: 42, base: {repo: {id: 1}}}]}))
         upload_ids = ["upload-id-1", "upload-id-2"]
         expect(blob_storage_client).to receive(:create_multipart_upload).twice { instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: upload_ids.shift) }
@@ -309,10 +309,10 @@ RSpec.describe Clover, "github" do
         expect(repository.cache_entries.map(&:scope)).to eq(["refs/pull/42/merge", "refs/pull/42/merge"])
       end
 
-      it "uses the runner's run_id and head_branch columns instead of the workflow_job when set" do
+      it "uses the runner's run_id and head_branch columns when set" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: nil, run_id: 777, head_branch: "dev", installation_id: installation.id)
+        runner.update(run_id: 777, head_branch: "dev", installation_id: installation.id)
         expect(client).to receive(:workflow_run).with("test", 777).and_return(sawyer_resource({event: "push"}))
         expect(blob_storage_client).to receive(:create_multipart_upload).and_return(instance_double(Aws::S3::Types::CreateMultipartUploadOutput, upload_id: "upload-id"))
         expect(url_presigner).to receive(:presigned_url).with(:upload_part, anything)
@@ -326,7 +326,7 @@ RSpec.describe Clover, "github" do
       it "fails if the workflow run can not be fetched from GitHub to resolve the cache scope" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "main", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "main", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).and_raise(Octokit::NotFound)
 
         post "/runtime/github/caches", {key: "k1", version: "v1", cacheSize: 100}
@@ -337,7 +337,7 @@ RSpec.describe Clover, "github" do
       it "stores an empty cache scope and fails if the workflow run has no head branch" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {run_id: 555}, installation_id: installation.id)
+        runner.update(run_id: 555, head_branch: nil, installation_id: installation.id)
         expect(client).to receive(:workflow_run).once.and_return(sawyer_resource({event: "push"}))
 
         post "/runtime/github/caches", {key: "k1", version: "v1", cacheSize: 100}
@@ -359,7 +359,7 @@ RSpec.describe Clover, "github" do
 
       it "stores an empty cache scope and fails if the associated workflow run has an empty cache scope" do
         workflow_run.update(cache_scope: "")
-        runner.update(run_id: 111, run_attempt: 1, workflow_job: nil, installation_id: installation.id)
+        runner.update(run_id: 111, run_attempt: 1, head_branch: nil, installation_id: installation.id)
         expect(Github).not_to receive(:installation_client)
 
         post "/runtime/github/caches", {key: "k1", version: "v1", cacheSize: 100}
@@ -550,7 +550,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "fails to get head branch if runner name not matched" do
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         GithubCacheEntry.create(key: "k1", version: "v1", scope: "dev", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
@@ -561,7 +561,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "fails to get head branch if GitHub API raises an exception" do
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         GithubCacheEntry.create(key: "k1", version: "v1", scope: "dev", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
@@ -572,7 +572,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "gets branch from GitHub API if the runner doesn't have a branch info" do
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         entry = GithubCacheEntry.create(key: "k1", version: "v1", scope: "dev", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         client = instance_double(Octokit::Client)
         expect(Github).to receive(:installation_client).and_return(client).twice
@@ -583,12 +583,11 @@ RSpec.describe Clover, "github" do
 
         expect(last_response.status).to eq(200)
         expect(JSON.parse(last_response.body).slice("cacheKey", "cacheVersion", "scope").values).to eq(["k1", "v1", "dev"])
-        expect(runner.reload.workflow_job["head_branch"]).to eq("dev")
-        expect(runner.head_branch).to eq("dev")
+        expect(runner.reload.head_branch).to eq("dev")
       end
 
       it "skips nil jobs returned by the GitHub API when looking for the runner" do
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         entry = GithubCacheEntry.create(key: "k1", version: "v1", scope: "dev", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         client = instance_double(Octokit::Client)
         expect(Github).to receive(:installation_client).and_return(client).twice
@@ -603,7 +602,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "fails to get head branch if all jobs returned by the GitHub API are nil" do
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         GithubCacheEntry.create(key: "k1", version: "v1", scope: "dev", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
@@ -615,7 +614,7 @@ RSpec.describe Clover, "github" do
 
       it "uses the cache_scope of the associated workflow run instead of issuing API request to github" do
         workflow_run
-        runner.update(run_id: 111, run_attempt: 1, workflow_job: nil)
+        runner.update(run_id: 111, run_attempt: 1, head_branch: nil)
         entry = GithubCacheEntry.create(key: "k1", version: "v1", scope: "refs/pull/7/merge", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         expect(url_presigner).to receive(:presigned_url).with(:get_object, hash_including(bucket: repository.bucket_name, key: entry.blob_key)).and_return("http://presigned-url")
 
@@ -626,7 +625,7 @@ RSpec.describe Clover, "github" do
 
       it "uses the cache_scope of the associated workflow run after getting the run_id from the GitHub API, without fetching the workflow run" do
         workflow_run
-        runner.update(workflow_job: nil, installation_id: installation.id)
+        runner.update(head_branch: nil, installation_id: installation.id)
         entry = GithubCacheEntry.create(key: "k1", version: "v1", scope: "refs/pull/7/merge", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         client = instance_double(Octokit::Client)
         expect(Github).to receive(:installation_client).and_return(client).once
@@ -647,7 +646,7 @@ RSpec.describe Clover, "github" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
         vm = create_vm
-        runner = GithubRunner.create(vm_id: vm.id, location_id: vm.location_id, repository_name: "test", label: "ubicloud", repository_id: repository.id, workflow_job: {head_branch: "main", run_id: 999}, installation_id: installation.id)
+        runner = GithubRunner.create(vm_id: vm.id, location_id: vm.location_id, repository_name: "test", label: "ubicloud", repository_id: repository.id, head_branch: "main", run_id: 999, installation_id: installation.id)
         login_runtime(vm)
         expect(client).to receive(:workflow_run).with("test", 999).and_return(sawyer_resource({event: "push"}))
 
@@ -660,7 +659,7 @@ RSpec.describe Clover, "github" do
       it "logs and falls back to the default branch scope if the workflow run can not be fetched from GitHub" do
         client = instance_double(Octokit::Client)
         allow(Github).to receive(:installation_client).and_return(client)
-        runner.update(workflow_job: {head_branch: "dev", run_id: 555}, installation_id: installation.id)
+        runner.update(head_branch: "dev", run_id: 555, installation_id: installation.id)
         expect(client).to receive(:workflow_run).and_raise(Octokit::NotFound)
         expect(Clog).to receive(:emit).with("Could not fetch the workflow run", instance_of(Hash)).and_call_original
         entry = GithubCacheEntry.create(key: "k1", version: "v1", scope: "main", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
@@ -673,7 +672,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "returns a cache from default branch when no branch info" do
-        runner.update(workflow_job: nil)
+        runner.update(head_branch: nil)
         entry = GithubCacheEntry.create(key: "k1", version: "v1", scope: "main", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         expect(url_presigner).to receive(:presigned_url).with(:get_object, bucket: repository.bucket_name, key: entry.blob_key, expires_in: GithubCacheEntry.presigned_url_expires_in).and_return("http://presigned-url")
         get "/runtime/github/cache", {keys: "k1", version: "v1"}
@@ -683,7 +682,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "returns no cache when scope cannot be determined and check is enabled" do
-        runner.update(workflow_job: nil)
+        runner.update(head_branch: nil)
         repository.update(default_branch: nil)
         GithubCacheEntry.create(key: "k1", version: "v1", scope: "dev", repository_id: repository.id, created_by: runner.id, committed_at: Time.now)
         get "/runtime/github/cache", {keys: "k1", version: "v1"}
@@ -788,7 +787,7 @@ RSpec.describe Clover, "github" do
       end
 
       it "returns the list of cache entries for the default branch" do
-        runner.update(workflow_job: nil)
+        runner.update(head_branch: nil)
         [
           ["k1", "v1", "dev"],
           ["k1", "v2", "main"],
