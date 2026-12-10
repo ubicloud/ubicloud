@@ -439,10 +439,10 @@ RSpec.describe Clover, "github" do
       ]
     end
 
-    it "links active runners to their repository and workflow run pages" do
+    it "links active runners to their repository, workflow run and job pages" do
       now = Time.now
       today = now.utc.to_date
-      job_info = {status: "in_progress", job_created_at: now - 60, job_started_at: now - 30}
+      job_info = {status: "in_progress", ready_at: now - 40, job_created_at: now - 60, job_started_at: now - 30}
       runner_with_run = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name).subject
       runner_with_run.update(run_id: 456, run_attempt: 2, job_id: 789, workflow_name: "CI", job_name: "test", **job_info)
       runner_without_run = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name).subject
@@ -454,17 +454,27 @@ RSpec.describe Clover, "github" do
 
       within("#runner-#{runner_with_run.ubid}") do
         expect(page).to have_link repository.name, href: "#{repository_path}/runs"
+        expect(page).to have_link runner_with_run.ubid, href: "#{repository_path}/run/#{today}/456/2/789"
         expect(page).to have_link "CI", href: "#{repository_path}/run/#{today}/456/2"
+        expect(page).to have_link "test", href: "#{repository_path}/run/#{today}/456/2/789"
       end
 
       within("#runner-#{runner_without_run.ubid}") do
         expect(page).to have_link repository.name, href: "#{repository_path}/runs"
+        expect(page).to have_no_link runner_without_run.ubid
+        expect(page).to have_content runner_without_run.ubid
         expect(page).to have_link "Deploy", href: "http://github.com/#{repository.name}/actions/runs/457"
+        expect(page).to have_link "deploy", href: "http://github.com/#{repository.name}/actions/runs/457/job/790"
       end
 
       within("#runner-#{runner_with_run.ubid}") { click_link "CI" }
       expect(page.title).to eq "Ubicloud - Workflow Run"
       expect(page).to have_css "h3", text: "Fix bug"
+
+      visit "#{project.path}/github/#{installation.ubid}/runner"
+      within("#runner-#{runner_with_run.ubid}") { click_link "test" }
+      expect(page.title).to eq "Ubicloud - Workflow Job"
+      expect(page).to have_css "h3", text: "test"
     end
 
     it "can terminate runner" do
