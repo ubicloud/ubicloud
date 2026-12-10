@@ -117,30 +117,10 @@ class SshKey
     }
   end
 
-  def self.public_key(public_key)
-    type, binary = case public_key
-    when OpenSSL::PKey::RSA
-      ["ssh-rsa", public_key.to_blob]
-    else
-      verify_key = case public_key
-      when Ed25519::VerifyKey
-        public_key
-      when Net::SSH::Authentication::ED25519::PubKey
-        public_key.verify_key
-      else
-        fail "BUG: unrecognized key type"
-      end
-
-      ["ssh-ed25519", Net::SSH::Buffer.from(
-        :string, "ssh-ed25519",
-        :string, verify_key.to_bytes,
-      ).content]
-    end
-
-    type + " " + Base64.strict_encode64(binary)
-  end
-
   def public_key
-    @public_key ||= self.class.public_key(@signer.verify_key)
+    @public_key ||= "ssh-ed25519 " + Base64.strict_encode64(Net::SSH::Buffer.from(
+      :string, "ssh-ed25519",
+      :string, @signer.verify_key.to_bytes,
+    ).content)
   end
 end
