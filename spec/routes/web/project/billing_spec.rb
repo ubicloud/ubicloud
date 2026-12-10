@@ -1177,6 +1177,20 @@ RSpec.describe Clover, "billing" do
         expect(page).to have_no_css "#flash-notice"
         expect(project.usage_alerts_dataset.where(cutoff: true).count).to eq 0
       end
+
+      it "updates the spending cutoff set by another member and takes ownership" do
+        other_user = create_account("other@example.com", with_project: false)
+        cutoff_alert = UsageAlert.create(project_id: project.id, user_id: other_user.id, name: "-", limit: 100, cutoff: true)
+
+        visit "#{project.path}/billing"
+        expect(find_by_id("cutoff_limit").value).to eq "100"
+
+        fill_in "Cutoff Limit", with: 400
+        click_button "Update Cutoff"
+
+        expect(page).to have_flash_notice "Updated spending cutoff"
+        expect(project.usage_alerts_dataset.where(cutoff: true).select_map([:id, :user_id, :limit])).to eq [[cutoff_alert.id, user.id, 400]]
+      end
     end
   end
 end

@@ -25,7 +25,7 @@ class Clover
 
         notice_action = action = nil
         DB.transaction do
-          ua = UsageAlert.find_or_new(project_id: @project.id, user_id: current_account_id, name: "-", cutoff: true)
+          ua = UsageAlert.find_or_new({project_id: @project.id, cutoff: true}, user_id: current_account_id, name: "-")
           old_limit = ua.limit
           ua.limit = limit
           is_new = ua.new?

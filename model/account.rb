@@ -42,7 +42,7 @@ class Account < Sequel::Model(:accounts)
 
   def default_spending_cutoff_limit
     if (project = default_project)
-      UsageAlert.where(project_id: project.id, user_id: id, name: "-", cutoff: true).get(:limit)
+      UsageAlert.where(project_id: project.id, name: "-", cutoff: true).get(:limit)
     end
   end
 

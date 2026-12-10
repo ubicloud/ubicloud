@@ -18,17 +18,21 @@ class UsageAlert < Sequel::Model
   def send_email(current_cost)
     if cutoff
       type = "Spending cutoff"
+      receivers = Authorization.allowed_accounts_dataset(project.id, "Project:billing", project).select_map(:email)
+      greeting = "Hello,"
       body1 = "The spending cutoff"
       body2 = "New resource creation will no longer be allowed this month unless you increase or remove the spending cutoff. You can do so on the project's billing page, using the button below."
     else
       type = "Usage alert is triggered"
-      body1 = "The usage alert, #{name},"
+      receivers = user.email
+      greeting = "Hello #{user.name},"
+      body1 = "The usage alert, #{name}, you set"
       body2 = "Please note that this alert is only for informational purposes and no action is taken automatically."
     end
 
-    Util.send_email(user.email, "#{type} for project #{project.name}",
-      greeting: "Hello #{user.name},",
-      body: ["#{body1} you set for project #{project.name} (id: #{project.ubid}) has been triggered.",
+    Util.send_email(receivers, "#{type} for project #{project.name}",
+      greeting:,
+      body: ["#{body1} for project #{project.name} (id: #{project.ubid}) has been triggered.",
         "Current cost: $#{current_cost.to_f.round(2)}",
         body2],
       button_title: "See usage",
@@ -47,6 +51,7 @@ end
 #  cutoff            | boolean                  | NOT NULL DEFAULT false
 # Indexes:
 #  usage_alert_pkey                         | PRIMARY KEY btree (id)
+#  usage_alert_project_id_cutoff_uidx       | UNIQUE btree (project_id) WHERE cutoff IS TRUE
 #  usage_alert_project_id_user_id_name_uidx | UNIQUE btree (project_id, user_id, name)
 #  usage_alert_last_triggered_at_index      | btree (last_triggered_at)
 #  usage_alert_user_id_index                | btree (user_id)
