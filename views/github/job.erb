@@ -7,6 +7,7 @@
    run_path = "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
    job_path = "#{run_path}/#{job.job_id}"
    job_url = "https://github.com/#{repository_name}/actions/runs/#{job.run_id}/job/#{job.job_id}"
+   status_text, status_color = github_workflow_run_status_label(job)
    # Metrics are kept for 7 days, and jobs are kept for longer.
    show_metrics = @project.get_ff_github_runner_metrics && job.job_started_at > Time.now - 7 * 24 * 60 * 60 + 60 %>
 
@@ -41,6 +42,10 @@
           </h3>
 
           <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
+            <span class="inline-flex items-baseline rounded-md px-2 text-xs font-medium leading-5 <%= status_color %>">
+              <%= status_text %>
+            </span>
+
             <span class="font-medium text-gray-700"><%= repository_name %></span>
 
             <span>

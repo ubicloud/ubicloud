@@ -1,30 +1,46 @@
 <%# locals: (run_path:) %>
 
 <% job = @job
-   badge_class = "inline-flex items-baseline rounded-md px-2 text-xs font-medium leading-5"
-   status_text, status_color = github_workflow_run_status_label(job)
    time_format = "%Y-%m-%d %H:%M:%S UTC"
 
-   data = [
-     ["Status", "<span class='#{badge_class} #{status_color}'>#{h(status_text)}</span>", {escape: false}],
-     ["Workflow Run", @run.display_title, {link: run_path}],
-     ["Job ID", job.job_id],
-     ["Job", job.job_name],
-     ["Workflow Name", job.workflow_name],
-     ["Label", job.label],
-     ["Actual Label", job.actual_label],
-     ["Billed VM Size", job.billed_vm_size],
-     ["Created At", job.job_created_at.getutc.strftime(time_format)],
-     ["Started At", job.job_started_at.getutc.strftime(time_format)],
-     ["Completed At", (job.job_completed_at || job.completed_at).getutc.strftime(time_format)],
-     ["Queued For", format_time_diff(job.job_created_at, job.job_started_at)],
+   summary = [
+     ["Started In", format_time_diff(job.job_created_at, job.job_started_at)],
      ["Duration", format_time_diff(0, job.duration)],
+     ["Cost", Serializers::InvoiceV2.humanized_cost(job.cost), "(#{job.billed_minutes} min)"]
    ]
 
-   if (github_duration = job.github_duration)
-     data << ["GitHub Workflow Job Duration", format_time_diff(0, github_duration)]
-   end %>
+   data = [
+     ["Workflow Run", @run.run_id, {link: run_path}],
+     ["Workflow Name", job.workflow_name],
+     ["Label", job.label],
+     [
+       "Runner",
+       part("github/runner_badges", label_data: Github.runner_labels[job.label], family: job.vm_family),
+       {escape: false}
+     ],
+     ["Runner ID", UBID.to_ubid(job.runner_id)],
+     ["Job ID", job.job_id],
+     ["Created At", job.job_created_at.getutc.strftime(time_format)],
+     ["Started At", job.job_started_at.getutc.strftime(time_format)],
+     ["Completed At", (job.job_completed_at || job.completed_at).getutc.strftime(time_format)]
+   ] %>
 
-<div class="pt-6">
+<div class="pt-6 grid grid-cols-1 gap-6">
+  <dl id="job-summary" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <% summary.each do |label, value, note| %>
+      <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white px-4 py-5 sm:p-6">
+        <dt class="truncate text-sm font-medium text-gray-500"><%= label %></dt>
+
+        <dd class="mt-1 flex flex-wrap items-baseline gap-x-2">
+          <span class="text-2xl sm:text-3xl font-semibold tracking-tight text-gray-900"><%= value %></span>
+
+          <% if note %>
+            <span class="text-sm text-gray-500"><%= note %></span>
+          <% end %>
+        </dd>
+      </div>
+    <% end %>
+  </dl>
+
   <%== part("components/kv_data_card", data:) %>
 </div>

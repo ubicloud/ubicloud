@@ -1,0 +1,18 @@
+<%# locals: (label_data:, family:) %>
+
+<% badge_class = "rounded-md px-2 text-xs font-medium leading-5"
+   default_color = "bg-slate-100 text-slate-800" %>
+
+<div class="flex gap-1">
+  <div class="<%= badge_class %> <%= default_color %>"><%= label_data["vcpus"] %> vCPU</div>
+
+  <div class="<%= badge_class %> <%= (family == "premium") ? "bg-orange-100 text-orange-600" : default_color %>">
+    <%= family %>
+  </div>
+
+  <div class="<%= badge_class %> <%= default_color %>"><%= label_data["arch"] %></div>
+
+  <div class="<%= badge_class %> <%= default_color %>">
+    <%= label_data["boot_image"].match(/(ubuntu-\d{2})\d{2}/)[1] %>
+  </div>
+</div>
