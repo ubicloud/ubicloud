@@ -81,12 +81,16 @@ module MetricsTargetMethods
     scrape_files.filter_map do |file|
       time_str = file.split(".").first
       time = Time.strptime("#{time_str} UTC", "#{FILENAME_FORMAT} %Z")
-      status = {}
+      samples = read_scrape_file(session, file)
 
-      samples = session[:ssh_session].exec!("cat :metrics_dir/done/:file", metrics_dir:, file:, status:)
-
-      VictoriaMetrics::Client::Scrape.new(time:, samples:) if status[:exit_code] == 0
+      VictoriaMetrics::Client::Scrape.new(time:, samples:) if samples
     end
+  end
+
+  def read_scrape_file(session, file)
+    status = {}
+    samples = session[:ssh_session].exec!("cat :metrics_dir/done/:file", metrics_dir:, file:, status:)
+    samples if status[:exit_code] == 0
   end
 
   def mark_pending_scrapes_as_done(session, time)
