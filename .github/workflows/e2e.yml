@@ -127,6 +127,20 @@ jobs:
         echo "Unset the variable to resume: gh variable delete E2E_PAUSE_METAL" >> "$GITHUB_STEP_SUMMARY"
         exit 1
 
+    - name: Empty leftovers in e2e machine-image bucket
+      if: matrix.provider == 'metal'
+      timeout-minutes: 20
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.E2E_MACHINE_IMAGES_ACCESS_KEY }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.E2E_MACHINE_IMAGES_SECRET_KEY }}
+        AWS_DEFAULT_REGION: auto
+        E2E_MACHINE_IMAGES_ENDPOINT: ${{ secrets.E2E_MACHINE_IMAGES_ENDPOINT }}
+        E2E_MACHINE_IMAGES_BUCKET: ${{ secrets.E2E_MACHINE_IMAGES_BUCKET }}
+      run: |
+        [ -n "$E2E_MACHINE_IMAGES_BUCKET" ] || exit 0
+        aws --endpoint-url "$E2E_MACHINE_IMAGES_ENDPOINT" \
+            s3 rm "s3://$E2E_MACHINE_IMAGES_BUCKET/" --recursive
+
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -368,6 +382,20 @@ jobs:
         name: e2e-${{ matrix.provider }}-${{ github.run_id }}-db-dump
         path: clover_test_dump.sql
 
+    - name: Empty e2e machine-image bucket
+      if: always() && matrix.provider == 'metal' && env.METAL_PAUSED != 'true'
+      timeout-minutes: 20
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.E2E_MACHINE_IMAGES_ACCESS_KEY }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.E2E_MACHINE_IMAGES_SECRET_KEY }}
+        AWS_DEFAULT_REGION: auto
+        E2E_MACHINE_IMAGES_ENDPOINT: ${{ secrets.E2E_MACHINE_IMAGES_ENDPOINT }}
+        E2E_MACHINE_IMAGES_BUCKET: ${{ secrets.E2E_MACHINE_IMAGES_BUCKET }}
+      run: |
+        [ -n "$E2E_MACHINE_IMAGES_BUCKET" ] || exit 0
+        aws --endpoint-url "$E2E_MACHINE_IMAGES_ENDPOINT" \
+            s3 rm "s3://$E2E_MACHINE_IMAGES_BUCKET/" --recursive
+
     - name: Send notification if failed
       if: ${{ failure() && github.ref_name == 'main' && env.METAL_PAUSED != 'true' }}
       uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
@@ -490,24 +518,3 @@ jobs:
         access-key-id: ${{ secrets.GH_CACHE_BLOB_STORAGE_ACCESS_KEY }}
         secret-access-key: ${{ secrets.GH_CACHE_BLOB_STORAGE_SECRET_KEY }}
         api-key: ${{ secrets.GH_CACHE_BLOB_STORAGE_API_KEY }}
-
-  cleanup-machine-images:
-    needs: [setup, e2e]
-    if: always() && contains(needs.setup.outputs.providers, 'metal') && vars.E2E_PAUSE_METAL != 'true'
-    runs-on: ubicloud-standard-2
-    environment:
-      name: E2E-metal
-      deployment: false
-    timeout-minutes: 20
-    steps:
-    - name: Empty e2e machine-image bucket
-      if: env.E2E_MACHINE_IMAGES_BUCKET != ''
-      env:
-        AWS_ACCESS_KEY_ID: ${{ secrets.E2E_MACHINE_IMAGES_ACCESS_KEY }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.E2E_MACHINE_IMAGES_SECRET_KEY }}
-        AWS_DEFAULT_REGION: auto
-        E2E_MACHINE_IMAGES_ENDPOINT: ${{ secrets.E2E_MACHINE_IMAGES_ENDPOINT }}
-        E2E_MACHINE_IMAGES_BUCKET: ${{ secrets.E2E_MACHINE_IMAGES_BUCKET }}
-      run: |
-        aws --endpoint-url "$E2E_MACHINE_IMAGES_ENDPOINT" \
-            s3 rm "s3://$E2E_MACHINE_IMAGES_BUCKET/" --recursive
