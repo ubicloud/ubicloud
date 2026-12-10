@@ -78,7 +78,7 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
       expect(client).to receive(:delete_object) do
         expect(in_transaction).to be false
       end
-      expect(DeletedRecord).to receive(:create).and_wrap_original do |m, **kwargs|
+      expect(DeletedRecord).to receive(:new).and_wrap_original do |m, **kwargs|
         expect(in_transaction).to be false
         m.call(**kwargs)
       end

@@ -162,7 +162,9 @@ module ResourceMethods
         model_values.delete(key)
       end
 
-      DeletedRecord.create(model_name:, record_id: values[:id], model_values:)
+      deleted_record = DeletedRecord.new(model_name:, record_id: values[:id], model_values:)
+      deleted_record.use_transactions = use_transactions
+      deleted_record.save_changes
     end
   end
 

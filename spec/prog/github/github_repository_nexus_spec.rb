@@ -613,7 +613,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
         expect(in_transaction).to be false
       end
       destroyed = []
-      expect(DeletedRecord).to receive(:create).twice.and_wrap_original do |m, **kwargs|
+      expect(DeletedRecord).to receive(:new).twice.and_wrap_original do |m, **kwargs|
         destroyed << [kwargs[:model_name], in_transaction]
         m.call(**kwargs)
       end
