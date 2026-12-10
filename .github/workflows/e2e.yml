@@ -109,7 +109,7 @@ jobs:
       matrix:
         provider: ${{ fromJson(needs.setup.outputs.providers) }}
     name: E2E - ${{ matrix.provider }}
-    runs-on: ubicloud-standard-4
+    runs-on: ubicloud-standard-4-ubuntu-2604
     environment: E2E-${{ matrix.provider }}
     timeout-minutes: ${{ matrix.provider == 'gcp' && 110 || 85 }}
     concurrency: ${{ (matrix.provider == 'metal' && 'E2E-metal') || (needs.setup.outputs.has_github_runner == 'true' && format('E2E-{0}', matrix.provider)) || format('E2E-{0}-{1}', matrix.provider, github.run_id) }}
