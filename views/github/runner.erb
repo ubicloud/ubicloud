@@ -67,10 +67,9 @@
       @runners.map do |runner|
         family = runner.vm&.family || runner.label_data["family"]
         repository_path = "#{repository_path_prefix}/#{UBID.to_ubid(runner.repository_id)}" if runner.repository_id
-        run_link = if (run = runner.active_workflow_run)
-          "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
-        else
-          runner.run_url
+        if (run = runner.active_workflow_run)
+          run_link = "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
+          job_link = "#{run_link}/#{runner.job_id}"
         end
         [
           [
@@ -79,13 +78,13 @@
               runner.head_branch,
             ], {}],
             [[
-              [runner.ubid, {link: runner.runner_url}],
+              [runner.ubid, {link: job_link}],
               [part("github/runner_badges", label_data: runner.label_data, family:), {escape: false}],
             ], {}],
             if runner.has_workflow_job_info?
               [[
-                [runner.workflow_name, {link: run_link}],
-                [runner.job_name, {link: runner.job_url}],
+                [runner.workflow_name, {link: run_link || runner.run_url}],
+                [runner.job_name, {link: job_link || runner.job_url}],
               ], {}]
             elsif runner.ready_at
               [

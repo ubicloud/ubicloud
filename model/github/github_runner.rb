@@ -82,10 +82,6 @@ class GithubRunner < Sequel::Model
     "#{run_url}/job/#{job_id}"
   end
 
-  def runner_url
-    "#{repository_url}/settings/actions/runners/#{runner_id}" if runner_id
-  end
-
   def observe_duration(stage, duration, concurrency_limited:)
     ControlPlaneMetrics.observe_github_runner(stage:, vm_size: label_data.fetch("vm_size"), arch: label_data.fetch("arch"), concurrency_limited:, duration:)
   end
