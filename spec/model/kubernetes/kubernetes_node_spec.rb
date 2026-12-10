@@ -209,7 +209,7 @@ RSpec.describe KubernetesNode do
     }
 
     it "returns up when file is empty (CSI not installed yet)" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(""))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(""))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("up")
     end
 
@@ -222,7 +222,7 @@ RSpec.describe KubernetesNode do
         },
         "external_endpoints" => {},
       })
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(status_json))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("up")
     end
 
@@ -234,13 +234,13 @@ RSpec.describe KubernetesNode do
           "ubicsi-nodeplugin-xyz" => {"ip" => "10.0.0.3", "reachable" => false, "last_check" => Time.now.utc.iso8601},
         },
       })
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(status_json))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
     end
 
     it "returns up when pods hash is empty" do
       status_json = JSON.generate({"node_id" => "node-1", "pods" => {}, "external_endpoints" => {}})
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(status_json))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("up")
     end
 
@@ -250,23 +250,23 @@ RSpec.describe KubernetesNode do
         "pods" => {"ubicsi-nodeplugin-abc" => {"ip" => "10.0.0.2", "reachable" => true, "last_check" => Time.now.utc.iso8601}},
         "external_endpoints" => {},
       })
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json, age: 16 * 60))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(status_json, age: 16 * 60))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
     end
 
     it "returns down on JSON parse error" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status("not valid json {"))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status("not valid json {"))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
     end
 
     it "returns down on other SSH errors" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_raise Sshable::SshError
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_raise Sshable::SshError
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
     end
 
     [IOError.new("closed stream"), Errno::ECONNRESET.new("recvfrom(2)")].each do |ex|
       it "reraises the exception for exception class: #{ex.class}" do
-        expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_raise(ex)
+        expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_raise(ex)
         expect { kn.check_pulse(session:, previous_pulse: pulse) }.to raise_error(ex)
       end
     end
@@ -282,7 +282,7 @@ RSpec.describe KubernetesNode do
           "api.example.com:8080" => {"reachable" => false, "last_check" => Time.now.utc.iso8601},
         },
       })
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(status_json))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
     end
 
@@ -297,12 +297,12 @@ RSpec.describe KubernetesNode do
           "api.example.com:8080" => {"reachable" => true, "last_check" => Time.now.utc.iso8601},
         },
       })
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(status_json))
       expect(kn.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("up")
     end
 
     it "increments checkup semaphore after sustained down readings" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(unreachable_pod_status))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(unreachable_pod_status))
 
       previous_pulse = {reading: "down", reading_rpt: 6, reading_chg: Time.now - 31}
 
@@ -311,7 +311,7 @@ RSpec.describe KubernetesNode do
     end
 
     it "keeps a single checkup semaphore when one was set after the node was loaded" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(unreachable_pod_status))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(unreachable_pod_status))
       expect(kn.checkup_set?).to be false
       described_class[kn.id].incr_checkup
 
@@ -320,7 +320,7 @@ RSpec.describe KubernetesNode do
     end
 
     it "does not increment checkup when reading_rpt is too low" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(unreachable_pod_status))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(unreachable_pod_status))
 
       previous_pulse = {reading: "down", reading_rpt: 4, reading_chg: Time.now - 31}
 
@@ -329,7 +329,7 @@ RSpec.describe KubernetesNode do
     end
 
     it "does not increment checkup when reading_chg is too recent" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(unreachable_pod_status))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(unreachable_pod_status))
 
       previous_pulse = {reading: "down", reading_rpt: 6, reading_chg: Time.now - 10}
 
@@ -338,7 +338,7 @@ RSpec.describe KubernetesNode do
     end
 
     it "does not increment checkup when checkup is already set" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(unreachable_pod_status))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(unreachable_pod_status))
 
       previous_pulse = {reading: "down", reading_rpt: 6, reading_chg: Time.now - 31}
       kn.incr_checkup
@@ -351,25 +351,25 @@ RSpec.describe KubernetesNode do
   describe "#available?" do
     it "returns true when mesh is available" do
       status_json = JSON.generate({"pods" => {"pod-1" => {"reachable" => true}}, "external_endpoints" => {}})
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect(kn.available?).to be true
     end
 
     it "returns false when mesh is not available" do
       status_json = JSON.generate({"pods" => {"pod-1" => {"reachable" => false}}, "external_endpoints" => {}})
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect(kn.available?).to be false
     end
 
     it "returns false on any error" do
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_raise(Sshable::SshError)
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_raise(Sshable::SshError)
       expect(kn.available?).to be false
     end
   end
 
   describe "#check_mesh_availability" do
     it "returns available when file is empty" do
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(""))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(""))
       expect(kn.check_mesh_availability).to eq({available: true})
     end
 
@@ -378,7 +378,7 @@ RSpec.describe KubernetesNode do
         "pods" => {"pod-1" => {"reachable" => true}},
         "external_endpoints" => {},
       })
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect(kn.check_mesh_availability).to eq({available: true})
     end
 
@@ -387,7 +387,7 @@ RSpec.describe KubernetesNode do
         "pods" => {"pod-1" => {"reachable" => true}},
         "external_endpoints" => {},
       })
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json, age: 16 * 60))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json, age: 16 * 60))
       expect(kn.check_mesh_availability).to eq({available: false, stale_for: 16 * 60})
     end
 
@@ -396,7 +396,7 @@ RSpec.describe KubernetesNode do
         "pods" => {"pod-1" => {"reachable" => true}},
         "external_endpoints" => {},
       })
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json, age: 14 * 60))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json, age: 14 * 60))
       expect(kn.check_mesh_availability).to eq({available: true})
     end
 
@@ -406,7 +406,7 @@ RSpec.describe KubernetesNode do
         "external_endpoints" => {},
         "mtr_results" => {"pod-1" => {"ip" => "10.0.0.2", "output" => "HOST: ...", "exit_status" => 0, "last_check" => "2026-01-01T00:00:00Z"}},
       })
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
 
       expect(kn.check_mesh_availability).to eq({
         available: false,
@@ -425,7 +425,7 @@ RSpec.describe KubernetesNode do
         "mtr_results" => {},
         "api_error" => "connection refused",
       })
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
 
       expect(kn.check_mesh_availability).to eq({available: false, api_error: "connection refused", mtr_results: []})
     end
@@ -435,7 +435,7 @@ RSpec.describe KubernetesNode do
         "pods" => {},
         "external_endpoints" => {"10.0.0.1:443" => {"reachable" => false, "error" => "connection refused"}},
       })
-      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
 
       expect(kn.check_mesh_availability).to eq({
         available: false,
@@ -448,7 +448,7 @@ RSpec.describe KubernetesNode do
     end
 
     it "uses ssh_session when provided" do
-      expect(ssh_session).to receive(:_exec!).with(read_mesh_status).and_return(kubernetes_mesh_status(""))
+      expect(kn.sshable).to receive(:_cmd).with(read_mesh_status, session: ssh_session, max_output: 1048576, log: false).and_return(kubernetes_mesh_status(""))
       expect(kn.check_mesh_availability(ssh_session)).to eq({available: true})
     end
   end
