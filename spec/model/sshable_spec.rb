@@ -31,6 +31,12 @@ RSpec.describe Sshable do
     expect(sa.raw_private_key_1).to eq(key)
   end
 
+  it "loads a P-384 key stored through the encrypted column" do
+    p384 = SshKey.new(OpenSSL::PKey::EC.generate("secp384r1"))
+    sa.update(raw_private_key_1: p384.keypair)
+    expect(described_class[sa.id].keys.map(&:public_key)).to eq [p384.public_key]
+  end
+
   it "opens SSH connections with Nagle's algorithm off" do
     socket = instance_double(Socket)
     expect(Socket).to receive(:tcp).with("test.localhost", 22, "192.0.2.1", nil, connect_timeout: 10).and_return(socket)
