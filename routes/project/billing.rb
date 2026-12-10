@@ -4,15 +4,117 @@ require "countries"
 
 class Clover
   hash_branch(:project_prefix, "billing") do |r|
-    r.web do
-      unless Config.stripe_secret_key
-        response.status = 501
-        response.content_type = :text
-        next "Billing is not enabled. Set STRIPE_SECRET_KEY to enable billing."
+    unless Config.stripe_secret_key
+      message = "Billing is not enabled. Set STRIPE_SECRET_KEY to enable billing."
+      if api?
+        no_authorization_needed
+        raise CloverError.new(501, "BillingNotEnabled", message)
+      end
+      response.status = 501
+      response.content_type = :text
+      next message
+    end
+
+    authorize("Project:billing", @project)
+
+    r.on "invoice" do
+      r.get api? do
+        {items: Serializers::InvoiceApi.serialize(@project.invoices)}
       end
 
-      authorize("Project:billing", @project)
+      r.on ["current", :ubid_uuid] do |id|
+        if id == "current"
+          billing_info = @project.billing_info
+          invoice = @project.current_invoice(billing_info:)
+        else
+          next unless (invoice = @project.invoices_dataset.with_pk(id))
+        end
 
+        r.get true do
+          if invoice.status == "current"
+            projected = @project.projected_invoice(now: invoice.end_time, billing_info:)
+            @projected_invoice = projected if projected.begin_time == invoice.begin_time && projected.cost > invoice.cost
+            if api?
+              Serializers::InvoiceApi.serialize(invoice, detailed: true).merge!(projected_total: @projected_invoice&.cost)
+            else
+              @invoice_data = invoice.serialized
+              view "project/invoice"
+            end
+          elsif api?
+            Serializers::InvoiceApi.serialize(invoice, detailed: true)
+          else
+            response.attachment invoice.filename, "inline"
+            begin
+              Invoice.blob_storage_client.get_object(bucket: Config.invoices_bucket_name, key: invoice.blob_key).body.read
+            rescue Aws::S3::Errors::NoSuchKey
+              Clog.emit("Could not find the invoice", {not_found_invoice: {invoice_ubid: invoice.ubid}})
+              invoice.generate_pdf
+            end
+          end
+        end
+
+        r.post web?, "pay" do
+          no_audit_log
+          handle_validation_failure("project/billing")
+          raise_web_error("Invoice is not payable") unless invoice.payable?
+          bi = invoice.project.billing_info
+          checkout = StripeClient.checkout.sessions.create(
+            payment_method_types: ["card"],
+            mode: "payment",
+            line_items: [{
+              price_data: {
+                currency: invoice.charge_currency,
+                product_data: {
+                  name: "Invoice Payment",
+                  description: invoice.invoice_number,
+                },
+                unit_amount: invoice.charge_amount_cents,
+              },
+              quantity: 1,
+            }],
+            payment_intent_data: {
+              capture_method: "automatic",
+            },
+            customer: bi.stripe_id,
+            metadata: {
+              invoice: invoice.ubid,
+            },
+            billing_address_collection: "auto",
+            success_url: "#{Config.base_url}#{path(invoice)}/success?session_id={CHECKOUT_SESSION_ID}",
+            cancel_url: "#{Config.base_url}#{billing_path}",
+          )
+
+          r.redirect checkout.url, 303
+        end
+
+        r.get web?, "success" do
+          handle_validation_failure("project/billing")
+          session_id = typecast_params.str!("session_id")
+          begin
+            checkout_session = StripeClient.checkout.sessions.retrieve(session_id, {expand: ["payment_intent"]})
+          rescue Stripe::InvalidRequestError => e
+            Clog.emit("invalid invoice payment", {unsuccessful_invoice_payment: {invoice_ubid: invoice.ubid, session_id:, message: e.message}})
+            raise_web_error("We couldn't validate your payment. If you think this is a mistake, please reach out to our support team at support@ubicloud")
+          end
+          unless checkout_session["customer"] == @project.billing_info.stripe_id && checkout_session["metadata"]["invoice"] == invoice.ubid && checkout_session["payment_status"] == "paid"
+            Clog.emit("unsuccessful invoice payment", {unsuccessful_invoice_payment: {invoice_ubid: invoice.ubid, session_id:}})
+            raise_web_error("Invoice payment was not successful")
+          end
+          payment_intent = checkout_session["payment_intent"]
+          invoice.update(status: "paid", content: invoice.content.merge(
+            "payment_intent" => payment_intent["id"],
+            "paid_at" => Time.at(payment_intent["created"]).utc,
+          ))
+          @project.verify_by_payment(invoice.cost.to_f)
+          invoice.send_success_email
+          flash["notice"] = "Invoice #{invoice.invoice_number} paid successfully"
+
+          r.redirect billing_path
+        end
+      end
+    end
+
+    r.web do
       r.get true do
         view "project/billing"
       end
@@ -152,91 +254,6 @@ class Clover
 
           flash["notice"] = "Payment method deleted"
           r.redirect @project, "/billing"
-        end
-      end
-
-      r.on "invoice", ["current", :ubid_uuid] do |id|
-        if id == "current"
-          billing_info = @project.billing_info
-          invoice = @project.current_invoice(billing_info:)
-        else
-          next unless (invoice = @project.invoices_dataset.with_pk(id))
-        end
-
-        r.get true do
-          if invoice.status == "current"
-            projected = @project.projected_invoice(now: invoice.end_time, billing_info:)
-            @projected_invoice = projected if projected.begin_time == invoice.begin_time && projected.cost > invoice.cost
-            @invoice_data = invoice.serialized
-            view "project/invoice"
-          else
-            response.attachment invoice.filename, "inline"
-            begin
-              Invoice.blob_storage_client.get_object(bucket: Config.invoices_bucket_name, key: invoice.blob_key).body.read
-            rescue Aws::S3::Errors::NoSuchKey
-              Clog.emit("Could not find the invoice", {not_found_invoice: {invoice_ubid: invoice.ubid}})
-              invoice.generate_pdf
-            end
-          end
-        end
-
-        r.post "pay" do
-          no_audit_log
-          handle_validation_failure("project/billing")
-          raise_web_error("Invoice is not payable") unless invoice.payable?
-          bi = invoice.project.billing_info
-          checkout = StripeClient.checkout.sessions.create(
-            payment_method_types: ["card"],
-            mode: "payment",
-            line_items: [{
-              price_data: {
-                currency: invoice.charge_currency,
-                product_data: {
-                  name: "Invoice Payment",
-                  description: invoice.invoice_number,
-                },
-                unit_amount: invoice.charge_amount_cents,
-              },
-              quantity: 1,
-            }],
-            payment_intent_data: {
-              capture_method: "automatic",
-            },
-            customer: bi.stripe_id,
-            metadata: {
-              invoice: invoice.ubid,
-            },
-            billing_address_collection: "auto",
-            success_url: "#{Config.base_url}#{path(invoice)}/success?session_id={CHECKOUT_SESSION_ID}",
-            cancel_url: "#{Config.base_url}#{billing_path}",
-          )
-
-          r.redirect checkout.url, 303
-        end
-
-        r.get "success" do
-          handle_validation_failure("project/billing")
-          session_id = typecast_params.str!("session_id")
-          begin
-            checkout_session = StripeClient.checkout.sessions.retrieve(session_id, {expand: ["payment_intent"]})
-          rescue Stripe::InvalidRequestError => e
-            Clog.emit("invalid invoice payment", {unsuccessful_invoice_payment: {invoice_ubid: invoice.ubid, session_id:, message: e.message}})
-            raise_web_error("We couldn't validate your payment. If you think this is a mistake, please reach out to our support team at support@ubicloud")
-          end
-          unless checkout_session["customer"] == @project.billing_info.stripe_id && checkout_session["metadata"]["invoice"] == invoice.ubid && checkout_session["payment_status"] == "paid"
-            Clog.emit("unsuccessful invoice payment", {unsuccessful_invoice_payment: {invoice_ubid: invoice.ubid, session_id:}})
-            raise_web_error("Invoice payment was not successful")
-          end
-          payment_intent = checkout_session["payment_intent"]
-          invoice.update(status: "paid", content: invoice.content.merge(
-            "payment_intent" => payment_intent["id"],
-            "paid_at" => Time.at(payment_intent["created"]).utc,
-          ))
-          @project.verify_by_payment(invoice.cost.to_f)
-          invoice.send_success_email
-          flash["notice"] = "Invoice #{invoice.invoice_number} paid successfully"
-
-          r.redirect billing_path
         end
       end
     end
