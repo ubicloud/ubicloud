@@ -396,6 +396,12 @@ RSpec.configure do |config|
       volume
     end
 
+    def create_ember_host(vm_host: create_vm_host, **args)
+      defaults = {accepts_embers: true, total_mem_gib: 64, total_hugepages_1g: 0, used_hugepages_1g: 0}
+      defaults[:net6] = "fd00:#{SecureRandom.hex(2)}::/64" unless vm_host.net6
+      vm_host.update(defaults.merge(args))
+    end
+
     def create_vm_host_slice(**args)
       args = {name: "testslice", family: "standard", cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 8, used_memory_gib: 0}.merge!(args)
       args[:vm_host_id] ||= create_vm_host.id

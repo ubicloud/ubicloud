@@ -11,14 +11,14 @@ class Prog::Vm::HostNexus < Prog::Base
     ["ubuntu-24.04", "x64", "6.8.0-151.151+ubi1"] => "829c338f147934268716946a81e256d2910aff6e017f589c063fed54170ce534",
   }.freeze
 
-  def self.assemble(sshable_hostname, location_id: Location::HETZNER_FSN1_ID, family: "standard", net6: nil, ndp_needed: false, ipv6_disabled: false, provider_name: nil, server_identifier: nil, vhost_block_backend_version: Config.vhost_block_backend_version, default_boot_images: [], install_os: false, id: VmHost.generate_uuid, set_server_name: true, ipv4_subnets: [], custom_kernel_version: nil)
+  def self.assemble(sshable_hostname, location_id: Location::HETZNER_FSN1_ID, family: "standard", net6: nil, ndp_needed: false, ipv6_disabled: false, provider_name: nil, server_identifier: nil, vhost_block_backend_version: Config.vhost_block_backend_version, default_boot_images: [], install_os: false, id: VmHost.generate_uuid, set_server_name: true, ipv4_subnets: [], custom_kernel_version: nil, accepts_embers: false)
     DB.transaction do
       unless Location[location_id]
         raise "No existing Location"
       end
 
       Sshable.create_with_id(id, host: sshable_hostname)
-      vmh = VmHost.create_with_id(id, location_id:, family:, net6:, ndp_needed:, ipv6_disabled:)
+      vmh = VmHost.create_with_id(id, location_id:, family:, net6:, ndp_needed:, ipv6_disabled:, accepts_embers:)
 
       if provider_name
         HostProvider.create do |hp|
@@ -162,11 +162,17 @@ class Prog::Vm::HostNexus < Prog::Base
       end
     end
 
-    reap(:setup_veth_gro, reaper:)
+    reap(vm_host.accepts_embers ? :check_ember_host : :setup_veth_gro, reaper:)
   end
 
   label def setup_veth_gro
     hop_push :setup_hugepages, Prog::SetupVethGro, new_frame: {"enable" => true}
+  end
+
+  label def check_ember_host
+    fail "#{vm_host.ubid} has no IPv6 /64 or larger for embers" unless vm_host.ember.ip6_block
+    fail "#{vm_host.ubid} has too little memory for embers" unless vm_host.ember.max_slots.positive?
+    hop_setup_storage_backend
   end
 
   label def setup_hugepages
@@ -235,6 +241,7 @@ class Prog::Vm::HostNexus < Prog::Base
     vm_host.update(last_boot_id: new_boot_id)
     delete_from_stack("hardware_reset_after_reboot")
     hop_verify_spdk unless vm_host.spdk_installations_dataset.empty?
+    hop_prep_embers if vm_host.accepts_embers
     hop_verify_hugepages
   end
 
@@ -275,6 +282,7 @@ class Prog::Vm::HostNexus < Prog::Base
       sshable.cmd("sudo host/bin/setup-spdk verify :version", version:)
     }
 
+    hop_prep_embers if vm_host.accepts_embers
     hop_verify_hugepages
   end
 
@@ -559,6 +567,26 @@ TIMER
     reap(:wait)
   end
 
+  label def prep_embers
+    case sshable.d_check("ember_setup")
+    when "Succeeded"
+      sshable.d_clean("ember_setup")
+      hop_start_slices
+    when "Failed"
+      Clog.emit("Retrying ember setup", ember_setup_failed: {vm_host_ubid: vm_host.ubid, logs: sshable.d_logs("ember_setup", lines: 20)})
+      start_ember_setup
+      nap 60
+    when "NotStarted"
+      start_ember_setup
+    end
+
+    nap 5
+  end
+
+  def start_ember_setup
+    sshable.d_run("ember_setup", "sudo", "timeout", "10m", "host/bin/ember", "setup", stdin: {"host" => vm_host.ember.host_config}.to_json)
+  end
+
   label def unavailable
     hardware_reset_and_reboot_checks
 
@@ -625,6 +653,7 @@ TIMER
 
     Prog::PageNexus.assemble("Recorded last_boot_id of #{vm_host.ubid} differs from the actual boot_id; treating as an out-of-band reboot and restarting its VMs", ["LastBootIDDiscrepancy", vm_host.ubid], vm_host.ubid, resource_id: vm_host.id, severity: "info")
     vm_host.update(last_boot_id: boot_id)
+    hop_prep_embers if vm_host.accepts_embers
     hop_start_slices
   end
 
