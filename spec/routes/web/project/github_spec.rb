@@ -826,6 +826,10 @@ RSpec.describe Clover, "github" do
       page.all("#workflow-runs tbody tr").map { it[:id] }
     end
 
+    def breadcrumbs
+      page.all("nav[aria-label=Breadcrumb] a").drop(2).map { [it.text, it[:href]] }
+    end
+
     it "shows empty state with the searched date range if there are no matching runs" do
       today = Time.now.utc.to_date
       create_completed_run(300, create_date: today - 20)
@@ -1105,10 +1109,20 @@ RSpec.describe Clover, "github" do
         create_completed_job(21, create_date: today - 2)
 
         visit "#{runs_path}?date=#{today}"
+        expect(breadcrumbs).to eq [
+          ["GitHub Runners", "#{project.path}/github"],
+          ["Workflow Runs", "#"],
+        ]
+
         click_link "Completed 1005-2"
         expect(page).to have_current_path("#{run_path_prefix}/#{today - 2}/1005/2")
 
         expect(page.status_code).to eq(200)
+        expect(breadcrumbs).to eq [
+          ["GitHub Runners", "#{project.path}/github"],
+          ["Workflow Runs", runs_path],
+          ["Workflow Run", "#"],
+        ]
         expect(page).to have_no_css ".auto-refresh"
         expect(page).to have_content "Took 1m 30s"
         expect(job_ids).to eq %w[job-20 job-21]
@@ -1118,6 +1132,15 @@ RSpec.describe Clover, "github" do
         click_link "Completed job 21"
         expect(page).to have_current_path("#{run_path_prefix}/#{today - 2}/1005/2/21")
         expect(page.title).to eq "Ubicloud - Workflow Job"
+        expect(breadcrumbs).to eq [
+          ["GitHub Runners", "#{project.path}/github"],
+          ["Workflow Runs", runs_path],
+          ["Workflow Run", "#{run_path_prefix}/#{today - 2}/1005/2"],
+          ["Workflow Job", "#"],
+        ]
+
+        within("nav[aria-label=Breadcrumb]") { click_link "Workflow Runs" }
+        expect(page).to have_current_path(runs_path)
       end
 
       it "shows empty state for a workflow run without jobs" do
