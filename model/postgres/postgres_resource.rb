@@ -620,22 +620,10 @@ class PostgresResource < Sequel::Model
     return if disk_usage_percent < 90 && storage_auto_scale_action_performed_85_set?
     return if storage_auto_scale_action_performed_90_set?
 
-    # data_volume_size_gib being bigger than representative server's storage
-    # size means storage auto-scale is in progress, so we should not trigger
-    # another auto-scale or send warning emails.
-    return if representative_server.storage_size_gib < data_volume_size_gib
+    return if storage_auto_scale_in_progress?
 
     next_option = next_storage_auto_scale_option
-
-    extra_email_content = if storage_auto_scale_canceled_set?
-      :canceled_previously
-    elsif next_option.nil?
-      Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. No further auto-scaling possible.", ["PGStorageAutoScaleMaxSize", id], ubid, resource_id: id, severity: "info")
-      :at_max_size
-    elsif !project.quota_available?("PostgresVCpu", vcpu_delta(next_option))
-      Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. Quota insufficient for auto-scale.", ["PGStorageAutoScaleQuotaInsufficient", id], ubid, resource_id: id, severity: "info")
-      :quota_insufficient
-    end
+    extra_email_content = storage_auto_scale_extra_email_content(next_option, disk_usage_percent)
 
     [90, 85, 80].each {
       send("incr_storage_auto_scale_action_performed_#{it}") if disk_usage_percent >= it && !send("storage_auto_scale_action_performed_#{it}_set?")
@@ -644,17 +632,32 @@ class PostgresResource < Sequel::Model
     if disk_usage_percent < 90
       send_storage_auto_scale_warning_notification(disk_usage_percent, next_option, extra_email_content)
     else
-      if next_option
-        target_vm_size = next_option["size"]
-        target_storage_size_gib = next_option["storage_size"]
-
-        unless storage_auto_scale_canceled_set?
-          update_target_sizes_with_replicas(target_vm_size:, target_storage_size_gib:)
-        end
-      end
-
+      apply_storage_auto_scale(next_option) if next_option && !storage_auto_scale_canceled_set?
       send_storage_auto_scale_started_notification(disk_usage_percent, next_option, extra_email_content)
     end
+  end
+
+  # data_volume_size_gib being bigger than representative server's storage
+  # size means storage auto-scale is in progress, so we should not trigger
+  # another auto-scale or send warning emails.
+  def storage_auto_scale_in_progress?
+    representative_server.storage_size_gib < data_volume_size_gib
+  end
+
+  def storage_auto_scale_extra_email_content(next_option, disk_usage_percent)
+    if storage_auto_scale_canceled_set?
+      :canceled_previously
+    elsif next_option.nil?
+      Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. No further auto-scaling possible.", ["PGStorageAutoScaleMaxSize", id], ubid, resource_id: id, severity: "info")
+      :at_max_size
+    elsif !project.quota_available?("PostgresVCpu", vcpu_delta(next_option))
+      Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. Quota insufficient for auto-scale.", ["PGStorageAutoScaleQuotaInsufficient", id], ubid, resource_id: id, severity: "info")
+      :quota_insufficient
+    end
+  end
+
+  def apply_storage_auto_scale(next_option)
+    update_target_sizes_with_replicas(target_vm_size: next_option["size"], target_storage_size_gib: next_option["storage_size"])
   end
 
   def next_storage_auto_scale_option
