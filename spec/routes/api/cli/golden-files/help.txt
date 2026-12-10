@@ -10,6 +10,7 @@ Examples:
 Commands:
     ai         Manage AI features
     al         View project audit log
+    bi         Manage billing
     fw         Manage firewalls
     gh         Manage GitHub integration
     help       Get command help

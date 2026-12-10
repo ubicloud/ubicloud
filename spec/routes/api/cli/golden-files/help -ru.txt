@@ -10,6 +10,9 @@ ubi ai endpoint [command] ...
 ubi ai endpoint list [options]
 ubi al command [...]
 ubi al search [options]
+ubi bi command [...]
+ubi bi list-invoices [options]
+ubi bi show-invoice (invoice-id | current)
 ubi fw command [...]
 ubi fw (location/fw-name | fw-id) post-command [...]
 ubi fw list [options]

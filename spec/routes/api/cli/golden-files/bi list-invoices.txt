@@ -1,0 +1,2 @@
+id                          invoice-number        status  begin-time            end-time              total
+1vwf9c9djtfe0kjpjwftabdp7v  2510-4ddfa430e8-0001  unpaid  2025-10-01T00:00:00Z  2025-11-01T00:00:00Z  8.5  
