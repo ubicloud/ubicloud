@@ -1,3 +1,5 @@
+<% tab = request.path.delete_prefix("#{@project.path}/github/").split("/", 3)[1] %>
+
 <div id="installation-switcher" class="group dropdown relative inline-block max-w-full">
   <h2>
     <button
@@ -30,7 +32,7 @@
     <div>
       <% @project.github_installations.each do |ins| %>
         <div class="hover:bg-gray-50" role="none">
-          <a href="<%= path(ins) %>/runner" class="flex items-center px-4 py-3 text-sm leading-6 text-gray-700">
+          <a href="<%= path(ins) %>/<%= tab %>" class="flex items-center px-4 py-3 text-sm leading-6 text-gray-700">
             <img
               src="https://github.com/<%= ins.name %>.png?size=64"
               alt=""

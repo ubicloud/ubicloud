@@ -203,6 +203,22 @@ RSpec.describe Clover, "github" do
       expect(page.title).to eq("Ubicloud - Active Runners")
     end
 
+    it "keeps the current tab when switching between installations" do
+      ins1 = GithubInstallation.create(installation_id: 111, name: "test-user", type: "User", project_id: project.id)
+      ins2 = GithubInstallation.create(installation_id: 222, name: "test-org", type: "Organization", project_id: project.id)
+      repository = GithubRepository.create(name: "test-user/test-repo", installation_id: ins1.id)
+
+      visit "#{project.path}/github/#{ins1.ubid}/cache"
+      click_link "test-org"
+      expect(page).to have_current_path("#{project.path}/github/#{ins2.ubid}/cache")
+      expect(page.title).to eq("Ubicloud - Caches")
+
+      visit "#{project.path}/github/test-user/repository/#{repository.ubid}/job-metrics"
+      click_link "test-org"
+      expect(page).to have_current_path("#{project.path}/github/#{ins2.ubid}/repository")
+      expect(page.title).to eq("Ubicloud - Repositories")
+    end
+
     it "toggles premium runners for installation" do
       installation.update(allocator_preferences: {}, created_at: Time.utc(2026, 5, 1))
 
