@@ -358,13 +358,13 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     # rotate the root_cert_1 with root_cert_2 if the remaining time is less
     # than 5 months.
 
-    if !use_publicly_signed_certificates? && OpenSSL::X509::Certificate.new(postgres_resource.root_cert_1).not_after < Time.now + 60 * 60 * 24 * 30 * 5
+    if !use_publicly_signed_certificates? && OpenSSL::X509::Certificate.new(postgres_resource.root_cert_1).not_after < Time.now + PostgresResource::ROOT_RETIREMENT_LEAD
       postgres_resource.root_cert_1, postgres_resource.root_cert_key_1 = postgres_resource.root_cert_2, postgres_resource.root_cert_key_2
       postgres_resource.root_cert_2, postgres_resource.root_cert_key_2 = Util.create_root_certificate(common_name: "#{postgres_resource.ubid} Root Certificate Authority", duration: 60 * 60 * 24 * 365 * 10)
       PostgresServer.incr_refresh_certificates(server_ids_dataset)
     end
 
-    if OpenSSL::X509::Certificate.new(postgres_resource.client_root_cert_1).not_after < Time.now + 60 * 60 * 24 * 30 * 5
+    if OpenSSL::X509::Certificate.new(postgres_resource.client_root_cert_1).not_after < Time.now + PostgresResource::ROOT_RETIREMENT_LEAD
       postgres_resource.client_root_cert_1, postgres_resource.client_root_cert_key_1 = postgres_resource.client_root_cert_2, postgres_resource.client_root_cert_key_2
       postgres_resource.client_root_cert_2, postgres_resource.client_root_cert_key_2 = Util.create_root_certificate(common_name: "#{postgres_resource.ubid} Client Certificate Authority", duration: 60 * 60 * 24 * 365 * 10)
       PostgresServer.incr_refresh_certificates(server_ids_dataset)
