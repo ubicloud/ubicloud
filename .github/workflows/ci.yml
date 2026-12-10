@@ -17,7 +17,7 @@ jobs:
       matrix:
         runs-on: [ubicloud-standard-8, ubicloud-standard-8-arm]
     name: Ruby checks - ${{matrix.runs-on}}
-    runs-on: ${{matrix.runs-on}}
+    runs-on: ${{matrix.runs-on}}-ubuntu-2604
     timeout-minutes: 25
 
     steps:
@@ -35,7 +35,7 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: /home/runner/.cache/rubocop_cache
-        key: ${{ matrix.runs-on }}-rubocop-cache-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}
+        key: ${{ matrix.runs-on }}-ubuntu-2604-rubocop-cache-${{ hashFiles('Gemfile.lock', '.rubocop.yml') }}
 
     - parallel:
       - name: Run erb-formatter
@@ -93,7 +93,7 @@ jobs:
         runs-on: [ubicloud-standard-8, ubicloud-standard-8-arm]
         task: [default, frozen_spec]
     name: Ruby specs - ${{matrix.task}} - ${{matrix.runs-on}}
-    runs-on: ${{matrix.runs-on}}
+    runs-on: ${{matrix.runs-on}}-ubuntu-2604
     timeout-minutes: 25
 
     steps:

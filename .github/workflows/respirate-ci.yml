@@ -35,9 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs-on: [ubicloud, ubicloud-arm]
+        runs-on: [ubicloud-standard-2, ubicloud-standard-2-arm]
     name: respirate CI - ${{matrix.runs-on}}
-    runs-on: ${{matrix.runs-on}}
+    runs-on: ${{matrix.runs-on}}-ubuntu-2604
 
     steps:
     - name: Check out code
