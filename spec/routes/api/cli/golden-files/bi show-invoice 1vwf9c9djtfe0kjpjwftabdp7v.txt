@@ -1,0 +1,15 @@
+id: 1vwf9c9djtfe0kjpjwftabdp7v
+invoice-number: 2510-4ddfa430e8-0001
+status: unpaid
+begin-time: 2025-10-01T00:00:00Z
+end-time: 2025-11-01T00:00:00Z
+subtotal: 10.0
+discount: 1.0
+credit: 0.5
+tax: 0
+total: 8.5
+charge-currency: usd
+charge-amount-cents: 850
+projected-total: 
+items:
+  1: vmdzyppz6j166jh5e9t2dwrfas  test-vm  eu-central-h1  VmVCpu  standard  standard-2 Virtual Machine  2.0  44640  10.0

@@ -1,0 +1,14 @@
+id: 
+invoice-number: 
+status: current
+begin-time: 2025-11-01T00:00:00Z
+end-time: 2025-11-21T15:22:32Z
+subtotal: 0.0
+discount: 0.0
+credit: 0.0
+tax: 0
+total: 0.0
+charge-currency: usd
+charge-amount-cents: 0
+projected-total: 
+items:

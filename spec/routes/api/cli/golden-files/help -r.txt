@@ -10,6 +10,7 @@ Examples:
 Commands:
     ai         Manage AI features
     al         View project audit log
+    bi         Manage billing
     fw         Manage firewalls
     gh         Manage GitHub integration
     help       Get command help
@@ -123,6 +124,34 @@ Options:
     -s, --subject=account            only show entries with the given account name/email/ID
         --limit=limit                limit number of records returned
         --pagination-key=key         continue a previous search
+
+
+Manage billing
+
+Usage:
+    ubi bi command [...]
+
+Commands:
+    list-invoices    List invoices
+    show-invoice     Show details for an invoice
+
+
+List invoices
+
+Usage:
+    ubi bi list-invoices [options]
+
+Options:
+    -N, --no-headers                 do not show headers
+
+
+Show details for an invoice
+
+Usage:
+    ubi bi show-invoice (invoice-id | current)
+
+Examples:
+    ubi bi show-invoice current    # This month's usage so far
 
 
 Manage firewalls

@@ -14,6 +14,10 @@ ai endpoint list -N
 ai endpoint list -f name,hf-model,url
 ai api-key ak2c0j48r8kj4nharh6yagf3eb show
 ai api-key ak2c0j48r8kj4nharh6yagf3eb destroy -f
+bi list-invoices
+bi list-invoices -N
+bi show-invoice 1vwf9c9djtfe0kjpjwftabdp7v
+bi show-invoice current
 fw eu-central-h1/default-eu-central-h1-default delete-rule fr7cv7h5bz324maazy93ykn8s4
 fw eu-central-h1/default-eu-central-h1-default detach-subnet psfzm9e26xky5m9ggetw4dpqe2
 fw show eu-central-h1/default-eu-central-h1-default

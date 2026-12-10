@@ -1,3 +1,4 @@
+bi show-invoice 1vyk1xb9vbhj0hpz3yjjvdhyrw
 kc eu-central-h1/test-kc resize-nodepool something 5
 kc eu-central-h1/test-kc upgrade-nodepool something
 ps eu-central-h1/test-ps disconnect foo2

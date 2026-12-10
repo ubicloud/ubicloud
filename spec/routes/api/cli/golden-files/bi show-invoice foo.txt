@@ -1,0 +1,9 @@
+! Invalid invoice id format
+
+Show details for an invoice
+
+Usage:
+    ubi bi show-invoice (invoice-id | current)
+
+Examples:
+    ubi bi show-invoice current    # This month's usage so far

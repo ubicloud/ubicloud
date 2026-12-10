@@ -13,6 +13,7 @@ module Ubicloud
   # +github_installation+ :: Ubicloud::GithubInstallation
   # +github_repository+ :: Ubicloud::GithubRepository
   # +inference_api_key+ :: Ubicloud::InferenceApiKey
+  # +invoice+ :: Ubicloud::Invoice
   # +kubernetes_cluster+ :: Ubicloud::KubernetesCluster
   # +load_balancer+ :: Ubicloud::LoadBalancer
   # +machine_image+ :: Ubicloud::MachineImage
@@ -38,6 +39,7 @@ module Ubicloud
       github_repository: GithubRepository,
       inference_api_key: InferenceApiKey,
       inference_endpoint: InferenceEndpoint,
+      invoice: Invoice,
       kubernetes_cluster: KubernetesCluster,
       machine_image: MachineImage,
       ssh_public_key: SshPublicKey,

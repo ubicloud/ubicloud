@@ -31,6 +31,25 @@ RSpec.describe Clover, "cli" do
     @vm.update(display_state: "running")
     add_ipv4_to_vm(@vm, "128.0.0.1")
     @vm.user_nic.update(private_ipv4: "10.67.141.133/32", private_ipv6: "fda0:d79a:93e7:d4fd:1c2::0/80")
+    Invoice.create_with_id("e3d2c4b6-5a7b-803b-9cad-2e3f4a5b6c7d", project_id: @project.id, invoice_number: "2510-4ddfa430e8-0001", status: "unpaid", begin_time: Time.utc(2025, 10), end_time: Time.utc(2025, 11), created_at: Time.utc(2025, 11), content: {
+      "subtotal" => 10.0,
+      "discount" => 1.0,
+      "credit" => 0.5,
+      "cost" => 8.5,
+      "resources" => [{
+        "resource_id" => @vm.id,
+        "resource_name" => "test-vm",
+        "line_items" => [{
+          "location" => "eu-central-h1",
+          "resource_type" => "VmVCpu",
+          "resource_family" => "standard",
+          "description" => "standard-2 Virtual Machine",
+          "amount" => 2.0,
+          "duration" => 44640,
+          "cost" => 10.0,
+        }],
+      }],
+    })
     @ps = PrivateSubnet.first
     @ps.update(net4: "172.27.99.128/26", net6: "fdd9:1ea7:125d:5fa4::/64")
     Prog::Vm::Nexus.assemble("some_ssh key", postgres_project.id, private_subnet_id: @ps.id, allow_private_subnet_in_other_project: true)
@@ -170,6 +189,7 @@ RSpec.describe Clover, "cli" do
       cli_commands_hash[lowercase_cmd] = cmd
       body = DB.transaction(savepoint: true, rollback: :always) do
         args = cmd.shellsplit
+        allow(Config).to receive(:stripe_secret_key).and_return((args.first == "bi") ? "secret_key" : nil)
         cli(args, ubi_version: args.include?("help") ? "1.1.0" : "1.0.0", **kws)
       end
       File.write(File.join(output_dir, "#{cmd.tr("/", "_")}.txt"), body)
