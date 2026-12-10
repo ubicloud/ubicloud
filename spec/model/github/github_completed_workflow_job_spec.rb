@@ -3,16 +3,23 @@
 require_relative "../spec_helper"
 
 RSpec.describe GithubCompletedWorkflowJob do
-  let(:job) { described_class.new(job_started_at: Time.utc(2026, 9, 1, 10, 0, 0)) }
+  let(:job) { described_class.new(duration: 130, completed_at: Time.utc(2026, 9, 1, 10, 2, 30), billed_vm_size: "standard-4") }
 
-  describe "#github_duration" do
-    it "returns seconds between when GitHub reports the job started and completed" do
-      job.job_completed_at = Time.utc(2026, 9, 1, 10, 2, 30)
-      expect(job.github_duration).to eq 150
+  describe "#billed_minutes" do
+    it "rounds the duration up to whole minutes" do
+      expect(job.billed_minutes).to eq 3
+
+      job.duration = 120
+      expect(job.billed_minutes).to eq 2
     end
+  end
 
-    it "returns nil if GitHub did not report a completion time" do
-      expect(job.github_duration).to be_nil
+  describe "#cost" do
+    it "uses the billing rate that was active when the job completed" do
+      expect(job.cost).to eq 3 * 0.0025
+
+      job.completed_at = Time.utc(2026, 8, 1, 10, 2, 30)
+      expect(job.cost).to eq 3 * 0.002
     end
   end
 end

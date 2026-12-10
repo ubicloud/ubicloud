@@ -1208,13 +1208,14 @@ RSpec.describe Clover, "github" do
           today = Time.now.utc.to_date
           create_active_run(1005, run_attempt: 2, status: "in_progress", run_started_at: now - 125, head_branch: "feature", commit_hash: "a" * 40, commit_message: "Fix bug\n\nLonger explanation", event: "pull_request", actor_login: "alice")
           runner_id = GithubRunner.generate_uuid
-          create_completed_job(20, runner_id:, head_branch: "feature", job_created_at: now - 125, job_started_at: now - 50, job_completed_at: now - 5, actual_label: "custom-label", billed_vm_size: "standard-4-arm", duration: 52)
+          create_completed_job(20, runner_id:, head_branch: "feature", job_created_at: now - 125, job_started_at: now - 50, job_completed_at: now - 5, label: "ubicloud-standard-4-arm", actual_label: "custom-label", billed_vm_size: "standard-4-arm", duration: 50)
 
           visit "#{run_path_prefix}/#{today}/1005/2/20"
           expect(page.status_code).to eq(200)
           expect(page.title).to eq "Ubicloud - Workflow Job"
           expect(page).to have_no_css ".auto-refresh"
           expect(page).to have_css "h3", text: "Completed job 20"
+          expect(page).to have_content "Failure"
           expect(page).to have_content "pull_request by alice"
           expect(page).to have_link "alice", href: "https://github.com/alice"
           expect(page).to have_content(/feature\s+\|\s+aaaaaaa Fix bug/)
@@ -1222,43 +1223,51 @@ RSpec.describe Clover, "github" do
           expect(page).to have_no_content "Longer explanation"
           expect(page).to have_link "View on GitHub", href: "https://github.com/#{repository.name}/actions/runs/1005/job/20"
 
-          rows = page.all("dl div").to_h { [it.find("dt").text, it.find("dd").text] }
+          rows = page.all("dl > div").to_h { [it.find("dt").text, it.find("dd").text] }
           time_format = "%Y-%m-%d %H:%M:%S UTC"
-          expect(rows).to include(
-            "Job ID" => "20",
-            "Job" => "Completed job 20",
+          expect(rows).to eq(
+            "Started In" => "1m 15s",
+            "Duration" => "50s",
+            "Cost" => "$0.002 (1 min)",
+            "Workflow Run" => "1005",
             "Workflow Name" => "CI",
-            "Workflow Run" => "Active 1005-2",
-            "Label" => "ubicloud-standard-4",
-            "Actual Label" => "custom-label",
-            "Billed VM Size" => "standard-4-arm",
-            "Status" => "Failure",
+            "Label" => "ubicloud-standard-4-arm",
+            "Runner" => "4 vCPU\nstandard\narm64\nubuntu-24",
+            "Runner ID" => UBID.to_ubid(runner_id),
+            "Job ID" => "20",
             "Created At" => (now - 125).getutc.strftime(time_format),
             "Started At" => (now - 50).getutc.strftime(time_format),
             "Completed At" => (now - 5).getutc.strftime(time_format),
-            "Queued For" => "1m 15s",
-            "Duration" => "52s",
-            "GitHub Workflow Job Duration" => "45s",
           )
 
-          click_link "Active 1005-2"
+          click_link "1005"
           expect(page).to have_current_path("#{run_path_prefix}/#{today}/1005/2")
         end
 
         it "shows details of a completed job for a completed workflow run" do
           today = Time.now.utc.to_date
           create_completed_run(1005, create_date: today - 2)
-          completed_at = Time.now - 3
-          create_completed_job(20, create_date: today - 2, run_attempt: 1, workflow_name: nil, conclusion: "success", job_completed_at: nil, completed_at:)
+          now = Time.now
+          completed_at = now - 3
+          create_completed_job(20, create_date: today - 2, run_attempt: 1, workflow_name: nil, conclusion: "success", job_completed_at: nil, completed_at:, duration: 147, job_created_at: now - 210, job_started_at: now - 200, label: "ubicloud-premium-8", billed_vm_size: "premium-8", vm_family: "premium")
 
           visit "#{run_path_prefix}/#{today - 2}/1005/1/20"
           expect(page.status_code).to eq(200)
+          expect(page).to have_content "Success"
           expect(page).to have_content "push by octocat"
           expect(page).to have_no_css "a.font-mono"
 
-          rows = page.all("dl div").to_h { [it.find("dt").text, it.find("dd").text] }
-          expect(rows).to include("Workflow Name" => "-", "Workflow Run" => "Completed 1005-1", "Status" => "Success", "Completed At" => completed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC"), "Duration" => "45s")
-          expect(rows).not_to have_key "GitHub Workflow Job Duration"
+          rows = page.all("dl > div").to_h { [it.find("dt").text, it.find("dd").text] }
+          expect(rows).to include(
+            "Started In" => "10s",
+            "Duration" => "2m 27s",
+            "Cost" => "$0.024 (3 min)",
+            "Workflow Name" => "-",
+            "Workflow Run" => "1005",
+            "Runner" => "8 vCPU\npremium\nx64\nubuntu-24",
+            "Completed At" => completed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC"),
+          )
+          expect(page).to have_css ".bg-orange-100", text: "premium"
         end
 
         it "shows metrics of a completed job for its run window when the project enables runner metrics" do

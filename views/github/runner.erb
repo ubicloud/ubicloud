@@ -65,7 +65,6 @@
     headers: ["Repository", "Runner", "Workflow Job", "", *("" if @project.get_ff_github_runner_metrics), ""],
     rows:
       @runners.map do |runner|
-        os = runner.label_data["boot_image"].match(/(ubuntu-\d{2})\d{2}/)[1]
         family = runner.vm&.family || runner.label_data["family"]
         repository_path = "#{repository_path_prefix}/#{UBID.to_ubid(runner.repository_id)}" if runner.repository_id
         run_link = if (run = runner.active_workflow_run)
@@ -81,14 +80,7 @@
             ], {}],
             [[
               [runner.ubid, {link: runner.runner_url}],
-              [<<~CONTENT, {escape: false}],
-                <div class="flex gap-1">
-                  <div class="rounded-md px-2 text-xs font-medium leading-5 bg-slate-100 text-slate-800">#{runner.label_data["vcpus"]} vCPU</div>
-                  <div class="rounded-md px-2 text-xs font-medium leading-5 #{(family == "premium") ? "bg-orange-100 text-orange-600" : "bg-slate-100 text-slate-800"}">#{family}</div>
-                  <div class="rounded-md px-2 text-xs font-medium leading-5 bg-slate-100 text-slate-800">#{runner.label_data["arch"]}</div>
-                  <div class="rounded-md px-2 text-xs font-medium leading-5 bg-slate-100 text-slate-800">#{os}</div>
-                </div>
-              CONTENT
+              [part("github/runner_badges", label_data: runner.label_data, family:), {escape: false}],
             ], {}],
             if runner.has_workflow_job_info?
               [[
