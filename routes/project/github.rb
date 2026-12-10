@@ -115,8 +115,8 @@ class Clover
           today_begin = date.to_time
           today_end = (date + 1).to_time
           last_30_day = (date - 29).to_time
-          @today_usage = @project.total_github_amount(today_begin, today_end)
-          @last_30_usage = @project.total_github_amount(last_30_day, today_end)
+          @today_usage = @installation.total_runner_amount(today_begin, today_end)
+          @last_30_usage = @installation.total_runner_amount(last_30_day, today_end)
 
           view "github/runner"
         end

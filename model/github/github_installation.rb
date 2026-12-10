@@ -27,6 +27,14 @@ class GithubInstallation < Sequel::Model
     runners_dataset.total_active_runner_vcpus
   end
 
+  def total_runner_amount(begin_time, end_time)
+    BillingRecord
+      .where(project_id:)
+      .where(Sequel.|({resource_id: id}, {resource_id: repositories_dataset.select(:id)}))
+      .total_amount_by_rate(billing_rate_id: Github::MINUTE_BILLING_RATE_IDS, begin_time:, end_time:)
+      .sum { |billing_rate_id, total_amount| total_amount * BillingRate.from_id(billing_rate_id)["unit_price"] }
+  end
+
   def free_runner_upgrade?(at = Time.now)
     free_runner_upgrade_expires_at&.>(at)
   end
