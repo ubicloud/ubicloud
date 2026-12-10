@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "base64"
+require "openssl"
 require "stringio"
 
 require "ed25519"
@@ -11,8 +12,14 @@ class SshKey
     new Ed25519::SigningKey.generate
   end
 
+  # An Ed25519 keypair is 64 raw bytes. An EC key is stored as DER with
+  # its public key, which is longer.
   def self.from_binary(keypair)
-    new Ed25519::SigningKey.from_keypair keypair
+    if keypair.bytesize == 64
+      new Ed25519::SigningKey.from_keypair keypair
+    else
+      new OpenSSL::PKey::EC.new(keypair)
+    end
   end
 
   def initialize(signer)
@@ -20,11 +27,13 @@ class SshKey
   end
 
   def keypair
-    @signer.keypair
+    @signer.is_a?(OpenSSL::PKey::EC) ? @signer.to_der : @signer.keypair
   end
 
   def private_key
     return @private_key if @private_key
+    # net-ssh and OpenSSH read EC keys in PEM format.
+    return @private_key = @signer.to_pem if @signer.is_a?(OpenSSL::PKey::EC)
 
     # N.B. net-ssh only supports one private key in a key_data at one
     # time, in ed25519.rb in 7.1.0:
@@ -118,9 +127,13 @@ class SshKey
   end
 
   def public_key
-    @public_key ||= "ssh-ed25519 " + Base64.strict_encode64(Net::SSH::Buffer.from(
-      :string, "ssh-ed25519",
-      :string, @signer.verify_key.to_bytes,
-    ).content)
+    @public_key ||= if @signer.is_a?(OpenSSL::PKey::EC)
+      "#{@signer.ssh_type} #{Base64.strict_encode64(@signer.to_blob)}"
+    else
+      "ssh-ed25519 " + Base64.strict_encode64(Net::SSH::Buffer.from(
+        :string, "ssh-ed25519",
+        :string, @signer.verify_key.to_bytes,
+      ).content)
+    end
   end
 end
