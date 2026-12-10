@@ -4,16 +4,17 @@
   <div class="auto-refresh hidden" data-interval="10"></div>
 <% end %>
 
-<%== render("github/tabbar") %>
-
 <% now = Time.now
    run = @run
    repository_name = @repository.name
+   repository_path = "#{path(@installation)}/repository/#{@repository.ubid}"
    run_url = "https://github.com/#{repository_name}/actions/runs/#{run.run_id}/attempts/#{run.run_attempt}"
-   run_path = "#{path(@installation)}/repository/#{@repository.ubid}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
+   run_path = "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
    workflow_name = @jobs.find(&:workflow_name)&.workflow_name
    badge_class = "inline-flex items-baseline rounded-md px-2 text-xs font-medium leading-5"
    run_status_text, run_status_color = github_workflow_run_status_label(run) %>
+
+<%== part("github/tabbar", parent_breadcrumbs: [["Workflow Runs", "#{repository_path}/runs"]]) %>
 
 <div class="grid grid-cols-1 gap-6">
   <div class="md:flex md:items-start md:justify-between md:gap-4">

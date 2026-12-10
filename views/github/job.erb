@@ -1,15 +1,22 @@
 <% @page_title = "Workflow Job" %>
 
-<%== render("github/tabbar") %>
-
 <% run = @run
    job = @job
    repository_name = @repository.name
-   run_path = "#{path(@installation)}/repository/#{@repository.ubid}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
+   repository_path = "#{path(@installation)}/repository/#{@repository.ubid}"
+   run_path = "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
    job_path = "#{run_path}/#{job.job_id}"
    job_url = "https://github.com/#{repository_name}/actions/runs/#{job.run_id}/job/#{job.job_id}"
    # Metrics are kept for 7 days, and jobs are kept for longer.
    show_metrics = @project.get_ff_github_runner_metrics && job.job_started_at > Time.now - 7 * 24 * 60 * 60 + 60 %>
+
+<%== part(
+  "github/tabbar",
+  parent_breadcrumbs: [
+    ["Workflow Runs", "#{repository_path}/runs"],
+    ["Workflow Run", run_path]
+  ]
+) %>
 
 <div class="flex flex-col lg:flex-row rounded-lg bg-white shadow lg:divide-x p-6 lg:p-8">
   <% if show_metrics %>
