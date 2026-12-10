@@ -63,10 +63,19 @@ end %>
         To find the cause, see the
         <a href="<%= path(@pg) %>/logs?<%= to_query_string(@pg.upgrade_failure_logs_params(failure:)) %>" class="text-orange-600 hover:underline">upgrade logs</a>.
       </p>
-      <% if @edit_perm && @pg.upgrade_retryable?(failure:) %>
-        <p class="mt-4 text-sm text-gray-600">After resolving the reported problem, retry the upgrade.</p>
-        <% form(action: "#{path(@pg)}/upgrade", method: :post, class: "mt-4") do %>
-          <%== part("components/form/submit_button", text: "Retry Upgrade") %>
+      <% if @edit_perm %>
+        <% if failure["upgrade_retryable"] %>
+          <p class="mt-4 text-sm text-gray-600">After resolving the reported problem, retry the upgrade. To stay on Postgres <%= @pg.version %> or to choose another version, cancel it.</p>
+          <% if @pg.upgrade_retryable?(failure:) %>
+            <% form(action: "#{path(@pg)}/upgrade", method: :post, class: "mt-4") do %>
+              <%== part("components/form/submit_button", text: "Retry Upgrade") %>
+            <% end %>
+          <% end %>
+        <% else %>
+          <p class="mt-4 text-sm text-gray-600">To stay on Postgres <%= @pg.version %>, or to start again after you fix the cause, cancel the upgrade. This removes the server of the failed upgrade.</p>
+        <% end %>
+        <% form(action: "#{path(@pg)}/upgrade/cancel", method: :post, class: "mt-4") do %>
+          <%== part("components/form/submit_button", text: "Cancel Upgrade") %>
         <% end %>
       <% end %>
     <% else %>

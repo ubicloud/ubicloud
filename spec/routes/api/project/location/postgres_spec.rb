@@ -1864,6 +1864,46 @@ RSpec.describe Clover, "postgres" do
         )
       end
 
+      it "cancels a failed upgrade" do
+        pg.update(target_version: "17")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade/cancel"
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to include("upgrade_status" => "failed", "target_version" => "17")
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(1)
+      end
+
+      it "does not cancel a failed upgrade while a retry is pending" do
+        pg.update(target_version: "17")
+        pg.representative_server.strand.update(label: "wait")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+        Semaphore.incr(st.id, :retry_upgrade)
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade/cancel"
+
+        expect(last_response).to have_api_error(400, "Only a failed upgrade can be canceled")
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(0)
+      end
+
+      it "asks to cancel a failed upgrade that cannot be retried before starting a new one" do
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "18"}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: upgrade", {"upgrade" => "Cancel the failed upgrade before you start a new one"})
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "does not cancel an upgrade that has not failed" do
+        pg.update(target_version: "17")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_standby")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade/cancel"
+
+        expect(last_response).to have_api_error(400, "Only a failed upgrade can be canceled")
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(0)
+      end
+
       it "no ongoing upgrade" do
         get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
 
@@ -1916,7 +1956,7 @@ RSpec.describe Clover, "postgres" do
 
         post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "18"}.to_json
 
-        expect(last_response).to have_api_error(400, "Validation failed for following fields: target_version", {"target_version" => "The failed upgrade can only be retried at version 17"})
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: target_version", {"target_version" => "The failed upgrade can only be retried at version 17. Cancel it first to choose another version."})
         expect(workflow.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
         expect(pg.reload.target_version).to eq("17")
       end

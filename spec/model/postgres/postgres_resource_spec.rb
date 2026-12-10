@@ -1826,6 +1826,19 @@ RSpec.describe PostgresResource do
       expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
     end
 
+    it "rejects a retry while a cancel is pending" do
+      Semaphore.incr(failed_workflow.id, :cancel_upgrade)
+      expect(postgres_resource.upgrade_failure).to eq({})
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+      expect(failed_workflow.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
+    end
+
+    it "does not request a cancel while a retry is pending" do
+      postgres_resource.retry_upgrade
+      postgres_resource.request_upgrade_cancel
+      expect(failed_workflow.semaphores_dataset.where(name: "cancel_upgrade")).to be_empty
+    end
+
     it "does not queue duplicate retries" do
       postgres_resource.retry_upgrade
       expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)

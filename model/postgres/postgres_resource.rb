@@ -518,6 +518,10 @@ class PostgresResource < Sequel::Model
     workflow.label
   end
 
+  def request_upgrade_cancel
+    Semaphore.incr(failed_upgrade_strands_dataset.select(:id), :cancel_upgrade)
+  end
+
   def upgrade_failed_at(failure: upgrade_failure)
     if (failed_at = failure["upgrade_failed_at"])
       Time.strptime(failed_at, "%F %T.%N %z")
@@ -546,9 +550,14 @@ class PostgresResource < Sequel::Model
   end
 
   def upgrade_failure
+    failed_upgrade_strands_dataset.get(:stack)&.first || {}
+  end
+
+  # Failed upgrade workflows with no retry or cancel pending, so a retry and a
+  # cancel cannot both be requested for one failure.
+  def failed_upgrade_strands_dataset
     strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
-      .exclude(id: Semaphore.where(name: "retry_upgrade").select(:strand_id))
-      .get(:stack)&.first || {}
+      .exclude(id: Semaphore.where(name: %w[retry_upgrade cancel_upgrade]).select(:strand_id))
   end
 
   def upgrade_retryable?(failure: upgrade_failure)
