@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
     name: Daily CI
-    runs-on: ubicloud-standard-8
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 45
 
     steps:
