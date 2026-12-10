@@ -5,7 +5,7 @@ require_relative "../spec_helper"
 RSpec.describe Util do
   describe "#rootish_ssh" do
     it "can execute a command" do
-      expected_options = Sshable::COMMON_SSH_ARGS.merge(key_data: ["key1", "key2"])
+      expected_options = Sshable::COMMON_SSH_ARGS.merge(key_data: ["key1", "key2"], passphrase: nil)
       expect(Net::SSH).to receive(:start).with("hostname", "user", expected_options) do |&blk|
         sess = Net::SSH::Connection::Session.allocate
         expect(sess).to receive(:_exec!).with("test command").and_return(
@@ -15,6 +15,19 @@ RSpec.describe Util do
       end
 
       described_class.rootish_ssh("hostname", "user", ["key1", "key2"], "test command")
+    end
+
+    it "passes the passphrase of the keys" do
+      expected_options = Sshable::COMMON_SSH_ARGS.merge(key_data: ["key1"], passphrase: "secret")
+      expect(Net::SSH).to receive(:start).with("hostname", "user", expected_options) do |&blk|
+        sess = Net::SSH::Connection::Session.allocate
+        expect(sess).to receive(:_exec!).with("test command").and_return(
+          Net::SSH::Connection::Session::StringWithExitstatus.new("it worked", 0),
+        )
+        blk.call sess
+      end
+
+      described_class.rootish_ssh("hostname", "user", ["key1"], "test command", passphrase: "secret")
     end
 
     it "fails if a command fails" do
