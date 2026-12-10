@@ -126,7 +126,8 @@ RSpec.describe Prog::Hetzner::InstallOs do
     end
 
     it "runs the command on the host as root and returns the output" do
-      expect(Net::SSH).to receive(:start).with("192.168.0.1", "root", anything) { |*, **, &blk| blk.call(session) }
+      expect(Config).to receive(:hetzner_ssh_private_key_passphrase).and_return("secret")
+      expect(Net::SSH).to receive(:start).with("192.168.0.1", "root", hash_including(key_data: [Config.hetzner_ssh_private_key], passphrase: "secret")) { |*, **, &blk| blk.call(session) }
       expect(session).to receive(:_exec!).with("echo 1").and_return(ssh_result("1\n"))
       expect(prog.setup_root_cmd("echo :value", value: 1)).to eq("1\n")
     end
