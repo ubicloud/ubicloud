@@ -292,7 +292,8 @@ LOCK
 
   KnownHosts = Data.define(:host_keys, :new_host_keys) do
     def search_for(host, options = {})
-      keys = host_keys.map do |str|
+      # net-ssh offers the known host key types first, in this order.
+      keys = host_keys.partition { it.start_with?("ecdsa-sha2-nistp384 ") }.flatten.map do |str|
         _, blob = str.split(" ", 3)
         Net::SSH::HostKeyEntries::PubKey.new(Net::SSH::Buffer.new(blob.unpack1("m")).read_key)
       end

@@ -247,6 +247,16 @@ LOCK
     end
   end
 
+  describe Sshable::KnownHosts do
+    it "returns a known P-384 host key first and keeps the order of the others" do
+      ed25519_pub = -> { "ssh-ed25519 #{[Net::SSH::Buffer.from(:string, "ssh-ed25519", :string, Ed25519::SigningKey.generate.verify_key.to_bytes).to_s].pack("m0")}" }
+      p384 = OpenSSL::PKey::EC.generate("secp384r1")
+      pubs = [ed25519_pub.call, "#{p384.ssh_type} #{[p384.to_blob].pack("m0")}", ed25519_pub.call]
+      keys = described_class.new(pubs, []).search_for("test.localhost")
+      expect(keys.map { "#{it.ssh_type} #{[it.to_blob].pack("m0")}" }).to eq pubs.values_at(1, 0, 2)
+    end
+  end
+
   describe "#start_fresh_session" do
     def host_key
       pub = SshKey.generate.public_key
