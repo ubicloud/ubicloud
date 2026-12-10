@@ -86,6 +86,46 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - Audit Log
+  /project/{project_id}/billing/invoice:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+    get:
+      operationId: listInvoices
+      summary: List all invoices
+      responses:
+        '200':
+          $ref: '#/components/responses/Invoices'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+  /project/{project_id}/billing/invoice/current:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+    get:
+      operationId: getCurrentInvoice
+      summary: Get the current invoice
+      responses:
+        '200':
+          $ref: '#/components/responses/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+  /project/{project_id}/billing/invoice/{invoice_id}:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+      - $ref: '#/components/parameters/invoice_id'
+    get:
+      operationId: getInvoice
+      summary: Get invoice details
+      responses:
+        '200':
+          $ref: '#/components/responses/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
   /project/{project_id}/firewall:
     parameters:
       - $ref: '#/components/parameters/project_id'
@@ -3206,6 +3246,15 @@ components:
         type: string
         example: akkkmx0f2vke4h36nk9cm8v8q0
         pattern: ^ak[0-9a-hj-km-np-tv-z]{24}$
+    invoice_id:
+      description: ID of the invoice
+      in: path
+      name: invoice_id
+      required: true
+      schema:
+        type: string
+        example: 1vaz0q3vbrpa7pkg7zbmah9csn
+        pattern: ^1v[0-9a-hj-km-np-tv-z]{24}$
     kubernetes_cluster_reference:
       description: Kubernetes cluster ID or name
       examples:
@@ -5065,6 +5114,111 @@ components:
       required:
         - option_tree
         - metadata
+    Invoice:
+      type: object
+      properties:
+        id:
+          description: ID of the invoice
+          type: string
+          example: 1vaz0q3vbrpa7pkg7zbmah9csn
+          pattern: ^1v[0-9a-hj-km-np-tv-z]{24}$
+        invoice_number:
+          description: Invoice number
+          type: string
+        status:
+          description: Status of the invoice
+          type: string
+        begin_time:
+          description: Start of the billing period (inclusive)
+          type: string
+          format: date-time
+        end_time:
+          description: End of the billing period (exclusive)
+          type: string
+          format: date-time
+        subtotal:
+          description: Subtotal of the invoice in USD
+          type: number
+        discount:
+          description: Discount applied to the invoice in USD
+          type: number
+        credit:
+          description: Credit applied to the invoice in USD
+          type: number
+        tax:
+          description: Tax charged on the invoice in USD; currently only VAT
+          type: number
+        total:
+          description: Total of the invoice in USD
+          type: number
+        charge_currency:
+          description: Currency the invoice is charged in
+          type: string
+        charge_amount_cents:
+          description: Amount charged in cents of charge_currency
+          type: integer
+        projected_total:
+          description: Projected total for the current month in USD
+          type: number
+          nullable: true
+        items:
+          description: Line items of the invoice
+          type: array
+          items:
+            type: object
+            properties:
+              resource_id:
+                description: ID of the resource
+                type: string
+              resource_name:
+                description: Name of the resource
+                type: string
+              location:
+                description: Location of the resource
+                type: string
+              resource_type:
+                description: Type of the resource
+                type: string
+              resource_family:
+                description: Family of the resource
+                type: string
+                nullable: true
+              description:
+                description: Description of the line item
+                type: string
+                nullable: true
+              amount:
+                description: Billed usage amount
+                type: number
+              duration:
+                description: Billed usage duration in minutes
+                type: integer
+              cost:
+                description: Cost of the line item in USD
+                type: number
+            additionalProperties: false
+            required:
+              - resource_id
+              - resource_name
+              - location
+              - resource_type
+              - resource_family
+              - description
+              - amount
+              - duration
+              - cost
+      additionalProperties: false
+      required:
+        - status
+        - begin_time
+        - end_time
+        - subtotal
+        - discount
+        - credit
+        - tax
+        - total
+        - charge_currency
+        - charge_amount_cents
   responses:
     AuditLogs:
       description: A list of audit log entries
@@ -5257,6 +5411,26 @@ components:
                 type: array
                 items:
                   $ref: '#/components/schemas/SshPublicKey'
+            additionalProperties: false
+            required:
+              - items
+    Invoice:
+      description: An Invoice
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Invoice'
+    Invoices:
+      description: A list of Invoices
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              items:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invoice'
             additionalProperties: false
             required:
               - items
@@ -5878,5 +6052,7 @@ tags:
     name: GitHub
   - description: Audit Log Operations
     name: Audit Log
+  - description: Billing Operations
+    name: Billing
 security:
   - BearerAuth: []
