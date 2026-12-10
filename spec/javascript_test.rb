@@ -439,7 +439,7 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
       expect(page).to have_no_link("other-org")
       click_button "test-org"
       click_link "other-org"
-      expect(page).to have_current_path("#{project.path}/github/#{other.ubid}/runner")
+      expect(page).to have_current_path("#{project.path}/github/#{other.ubid}/setting")
 
       visit "#{project.path}/github/#{installation.ubid}/setting"
       expect(installation.reload.cache_enabled).to be true
