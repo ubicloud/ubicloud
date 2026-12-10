@@ -400,13 +400,16 @@ RSpec.describe Clover, "github" do
       runner_custom_label_quota = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud-standard-4", repository_name: "my-repo").update(label: "apply_custom_label_quota").subject.update(created_at: now - 120)
       runner_allocation_slot = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud-standard-2", repository_name: "my-repo").update(label: "wait_allocation_slot").subject.update(created_at: now - 60)
 
+      other_installation = GithubInstallation.create(installation_id: 456, name: "other-user", type: "User", project_id: project.id)
       [
-        [now, "standard-2", 15],
-        [now - 3 * 24 * 60 * 60, "standard-16-arm", 200_000],
-      ].each do |time, family, amount|
+        [now, "standard-2", 15, installation.id],
+        [now, "standard-2", 800, repository.id],
+        [now, "standard-2", 80_000, other_installation.id],
+        [now - 3 * 24 * 60 * 60, "standard-16-arm", 200_000, installation.id],
+      ].each do |time, family, amount, resource_id|
         BillingRecord.create(
           project_id: project.id,
-          resource_id: project.id,
+          resource_id:,
           resource_name: "Daily Usage #{time.strftime("%Y-%m-%d")}",
           span: Sequel::Postgres::PGRange.new(time, time),
           billing_rate_id: BillingRate.from_resource_properties("GitHubRunnerMinutes", family, "global", false, BILLING_RATE_ACTIVE_AT)["id"],
@@ -431,8 +434,8 @@ RSpec.describe Clover, "github" do
       expect(page.all("#current-usages div").map { it.text.split("\n") }).to eq [
         ["Allocated vCPU", "4 vCPU"],
         ["Requested vCPU", "16 vCPU"],
-        ["Today", "$0.02"],
-        ["Last 30 Days", "$1600.02"],
+        ["Today", "$0.82"],
+        ["Last 30 Days", "$1600.82"],
       ]
     end
 
