@@ -41,7 +41,7 @@ RSpec.describe ResourceMethods do
     scrubbed_values_hash = sa.values.merge(model_name: "Sshable")
     scrubbed_values_hash.delete(:raw_private_key_1)
     scrubbed_values_hash.delete(:raw_private_key_2)
-    expect(DeletedRecord).to receive(:create).with(hash_including(record_id: sa.id, model_values: scrubbed_values_hash))
+    expect(DeletedRecord).to receive(:new).with(hash_including(record_id: sa.id, model_values: scrubbed_values_hash)).and_call_original
     sa.destroy
   end
 

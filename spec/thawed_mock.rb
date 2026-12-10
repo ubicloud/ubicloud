@@ -58,7 +58,7 @@ module ThawedMock
   allow_mocking(AwsInstance, :create_with_id)
   allow_mocking(BillingRecord, :create)
   allow_mocking(BootImage, :where)
-  allow_mocking(DeletedRecord, :create, :ensure_partitions)
+  allow_mocking(DeletedRecord, :ensure_partitions, :new)
   allow_mocking(DnsRecord, :[], :create)
   allow_mocking(DnsZone, :[], :where)
   allow_mocking(Firewall, :generate_uuid)
