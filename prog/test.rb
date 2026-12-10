@@ -259,6 +259,14 @@ class Prog::Test < Prog::Base
     start_transaction {}
   end
 
+  label def deferred_transaction_invalid_transaction
+    DB.transaction { nap 1 }
+  end
+
+  label def deferred_transaction_nested_label
+    deferred_transaction_napper
+  end
+
   label def deferred_transaction_decrement_semaphore
     decr_test_semaphore
     nap 1
