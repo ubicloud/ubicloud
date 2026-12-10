@@ -680,7 +680,7 @@ class Clover
           common_name = typecast_params.nonempty_str!("common_name")
           duration = typecast_params.pos_int!("duration")
 
-          if duration > 60 * 60 * 24 * 366 # cap duration to ~1 year
+          if duration > Validation::MAX_POSTGRES_CLIENT_CERT_DURATION
             raise CloverError.new(400, "InvalidRequest", "Certificate expiry should be less than 367 days.")
           elsif !common_name.match?(/\A[a-zA-Z0-9_-]{1,64}\z/)
             raise CloverError.new(400, "InvalidRequest", "Common Name must only contain alphanumeric characters, underscores, and hyphens. It must not exceed 64 characters.")
