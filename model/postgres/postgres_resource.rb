@@ -735,13 +735,7 @@ class PostgresResource < Sequel::Model
       end
       body << "Please free up disk space or contact support for assistance."
     else
-      body << "When disk usage reaches 90%, storage will be automatically increased to #{next_option["storage_size"]} GB."
-      if next_option["size"] != vm_size
-        body << "Since your current instance size does not support the new storage size, the instance will also be upgraded from #{vm_size} to #{next_option["size"]}."
-      end
-      body << "Disk scaling requires a cutover to a new server, which will result in a short downtime, typically less than a minute. The scaling operation will be triggered automatically once disk usage reaches 90%."
-      body << "If you wish to scale sooner or have any questions, please contact support."
-      body << "Your database also has read replica(s), which will be scaled alongside the primary instance." if read_replicas.any?
+      body.concat(storage_auto_scale_warning_plan(next_option))
     end
 
     Util.send_email(
@@ -772,16 +766,7 @@ class PostgresResource < Sequel::Model
       end
       body << "Immediate action required. Please free up disk space or contact support."
     else
-      body << "Auto-scaling has been initiated. Storage is being increased from #{storage_size_gib} GB to #{next_option["storage_size"]} GB."
-      if next_option["size"] != vm_size
-        body << "Also, the instance is being upgraded from #{vm_size} to #{next_option["size"]}."
-      end
-
-      body << "We are currently preparing a new server with increased storage. The preparation time depends on the size of your database, and you may continue using the database as usual during this process."
-      body << "Once the new server is ready, we will automatically cut over to it. If you have a maintenance window configured, the cutover will be scheduled accordingly. The expected downtime is typically less than one minute."
-      body << "If this is not a good time for the cutover, you can cancel the auto-scaling before the new server is ready. Please go to the database's settings page to cancel if needed."
-
-      body << "Your database also has read replica(s), which will be scaled alongside the primary instance." if read_replicas.any?
+      body.concat(storage_auto_scale_started_plan(next_option))
     end
 
     Util.send_email(
@@ -793,6 +778,33 @@ class PostgresResource < Sequel::Model
       button_title: "View Database",
       button_link: "#{Config.base_url}#{project.path}#{path}",
     )
+  end
+
+  # What the warning email says will happen at 90%.
+  def storage_auto_scale_warning_plan(next_option)
+    plan = ["When disk usage reaches 90%, storage will be automatically increased to #{next_option["storage_size"]} GB."]
+    if next_option["size"] != vm_size
+      plan << "Since your current instance size does not support the new storage size, the instance will also be upgraded from #{vm_size} to #{next_option["size"]}."
+    end
+    plan << "Disk scaling requires a cutover to a new server, which will result in a short downtime, typically less than a minute. The scaling operation will be triggered automatically once disk usage reaches 90%."
+    plan << "If you wish to scale sooner or have any questions, please contact support."
+    plan << "Your database also has read replica(s), which will be scaled alongside the primary instance." if read_replicas.any?
+    plan
+  end
+
+  # What the started email says is happening.
+  def storage_auto_scale_started_plan(next_option)
+    plan = ["Auto-scaling has been initiated. Storage is being increased from #{storage_size_gib} GB to #{next_option["storage_size"]} GB."]
+    if next_option["size"] != vm_size
+      plan << "Also, the instance is being upgraded from #{vm_size} to #{next_option["size"]}."
+    end
+
+    plan << "We are currently preparing a new server with increased storage. The preparation time depends on the size of your database, and you may continue using the database as usual during this process."
+    plan << "Once the new server is ready, we will automatically cut over to it. If you have a maintenance window configured, the cutover will be scheduled accordingly. The expected downtime is typically less than one minute."
+    plan << "If this is not a good time for the cutover, you can cancel the auto-scaling before the new server is ready. Please go to the database's settings page to cancel if needed."
+
+    plan << "Your database also has read replica(s), which will be scaled alongside the primary instance." if read_replicas.any?
+    plan
   end
 
   def send_storage_auto_scale_canceled_notification
