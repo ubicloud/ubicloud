@@ -1041,6 +1041,13 @@ RSpec.describe Clover, "billing" do
         expect(page).to have_flash_error "Value must be an integer greater than 0 for parameter limit"
       end
 
+      it "shows error for missing usage alert name" do
+        visit "#{project.path}/billing"
+        fill_in "limit", with: 200, id: "limit"
+        click_button "Add"
+        expect(page).to have_flash_error "empty string provided for parameter alert_name"
+      end
+
       it "can delete usage alert" do
         visit "#{project.path}/billing"
         expect(page).to have_content "alert-1"
@@ -1064,6 +1071,20 @@ RSpec.describe Clover, "billing" do
         end
 
         expect(page.status_code).to eq(404)
+      end
+
+      it "does not delete a cutoff row through the usage alert route" do
+        visit "#{project.path}/billing"
+        expect(page).to have_content "alert-1"
+
+        cutoff = @alert1.update(cutoff: true)
+
+        within("#alert-#{cutoff.ubid}") do
+          click_button "Remove"
+        end
+
+        expect(page.status_code).to eq(404)
+        expect(cutoff).to exist
       end
 
       it "can create, update, and remove spending cutoff" do

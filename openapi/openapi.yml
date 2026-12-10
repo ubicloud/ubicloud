@@ -3162,6 +3162,108 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - SSH Public Key
+  /project/{project_id}/usage-alert:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+    get:
+      operationId: listUsageAlerts
+      summary: List all usage alerts
+      responses:
+        '200':
+          $ref: '#/components/responses/UsageAlerts'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+    post:
+      operationId: createUsageAlert
+      summary: Create a usage alert
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Usage alert to create
+              type: object
+              properties:
+                name:
+                  description: Name of the usage alert
+                  type: string
+                limit:
+                  description: Spending limit of the usage alert in USD
+                  type: integer
+              additionalProperties: false
+              required:
+                - name
+                - limit
+      responses:
+        '200':
+          $ref: '#/components/responses/UsageAlert'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+  /project/{project_id}/usage-alert/cutoff:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+    get:
+      operationId: getSpendingCutoff
+      summary: Get the spending cutoff
+      responses:
+        '200':
+          $ref: '#/components/responses/SpendingCutoff'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+    post:
+      operationId: setSpendingCutoff
+      summary: Set the spending cutoff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Spending cutoff to set
+              type: object
+              properties:
+                limit:
+                  description: Spending cutoff for the project in USD
+                  type: integer
+              additionalProperties: false
+              required:
+                - limit
+      responses:
+        '200':
+          $ref: '#/components/responses/SpendingCutoff'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+    delete:
+      operationId: deleteSpendingCutoff
+      summary: Delete the spending cutoff
+      responses:
+        '204':
+          $ref: '#/components/responses/Delete'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
+  /project/{project_id}/usage-alert/{usage_alert_id}:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+      - $ref: '#/components/parameters/usage_alert_id'
+    delete:
+      operationId: deleteUsageAlert
+      summary: Delete a usage alert
+      responses:
+        '204':
+          $ref: '#/components/responses/Delete'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Billing
   /project/{project_id}/vm:
     get:
       operationId: listProjectVMs
@@ -3468,6 +3570,15 @@ components:
       schema:
         type: string
         example: environment:production,team:backend
+    usage_alert_id:
+      description: ID of the usage alert
+      in: path
+      name: usage_alert_id
+      required: true
+      schema:
+        type: string
+        example: vaaz0q3vbrpa7pkg7zbmah9csn
+        pattern: ^(et|va)[0-9a-hj-km-np-tv-z]{24}$
     vm_reference:
       description: Virtual machine ID or name
       examples:
@@ -5219,6 +5330,29 @@ components:
         - total
         - charge_currency
         - charge_amount_cents
+    UsageAlert:
+      type: object
+      properties:
+        id:
+          description: ID of the usage alert
+          type: string
+          example: vaaz0q3vbrpa7pkg7zbmah9csn
+          pattern: ^(et|va)[0-9a-hj-km-np-tv-z]{24}$
+        name:
+          description: Name of the usage alert
+          type: string
+        limit:
+          description: Spending limit of the usage alert in USD
+          type: integer
+        email:
+          description: Email address the alert is sent to
+          type: string
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - limit
+        - email
   responses:
     AuditLogs:
       description: A list of audit log entries
@@ -5434,6 +5568,46 @@ components:
             additionalProperties: false
             required:
               - items
+    UsageAlert:
+      description: A Usage Alert
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UsageAlert'
+    UsageAlerts:
+      description: A list of Usage Alerts
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              items:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UsageAlert'
+            additionalProperties: false
+            required:
+              - items
+    SpendingCutoff:
+      description: The spending cutoff of a project
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              limit:
+                description: Spending cutoff for the project in USD
+                type: integer
+                nullable: true
+              cutoff_at:
+                description: When the project was cut off this month, or null
+                type: string
+                format: date-time
+                nullable: true
+            additionalProperties: false
+            required:
+              - limit
+              - cutoff_at
     InferenceApiKey:
       description: An Inference API Key
       content:
