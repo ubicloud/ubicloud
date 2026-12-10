@@ -3,7 +3,8 @@
 <div class="auto-refresh hidden" data-interval="10"></div>
 
 <%== render("github/tabbar") %>
-<% now = Time.now %>
+<% now = Time.now
+   repository_path_prefix = "#{path(@installation)}/repository" %>
 
 <% if @project.cutoff? %>
   <div id="spending-cutoff-warning" class="mb-5 rounded-md border-l-4 border-red-400 bg-red-50 p-4 flex items-center gap-3">
@@ -66,10 +67,16 @@
       @runners.map do |runner|
         os = runner.label_data["boot_image"].match(/(ubuntu-\d{2})\d{2}/)[1]
         family = runner.vm&.family || runner.label_data["family"]
+        repository_path = "#{repository_path_prefix}/#{UBID.to_ubid(runner.repository_id)}" if runner.repository_id
+        run_link = if (run = runner.active_workflow_run)
+          "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
+        else
+          runner.run_url
+        end
         [
           [
             [[
-              [runner.repository_name, {link: runner.repository_url}],
+              [runner.repository_name, {link: repository_path && "#{repository_path}/runs"}],
               runner.head_branch,
             ], {}],
             [[
@@ -85,7 +92,7 @@
             ], {}],
             if runner.has_workflow_job_info?
               [[
-                [runner.workflow_name, {link: runner.run_url}],
+                [runner.workflow_name, {link: run_link}],
                 [runner.job_name, {link: runner.job_url}],
               ], {}]
             elsif runner.ready_at
