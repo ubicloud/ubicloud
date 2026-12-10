@@ -9,12 +9,8 @@ class Prog::LearnHypervisor < Prog::Base
     Strand.create(prog: "LearnHypervisor", label: "start", stack: [{"subject_id" => vm_id}])
   end
 
-  label def start
-    register_deadline("start", 30 * 60, message: "finish learning hypervisor")
-
-    pop "exiting as Vm destroyed" unless vm
-    inhost_name = vm.inhost_name
-    unit = vm.vm_host.sshable.cmd("sudo cat /etc/systemd/system/:inhost_name.service", inhost_name:)
+  def self.learn(vm, sshable)
+    unit = sshable.cmd("sudo cat /etc/systemd/system/:inhost_name.service", inhost_name: vm.inhost_name)
 
     hypervisor = if (version = unit[%r{/opt/cloud-hypervisor/v([^/]+)/cloud-hypervisor}, 1])
       Hypervisor.first(name: "ch", version:)
@@ -22,9 +18,18 @@ class Prog::LearnHypervisor < Prog::Base
       Hypervisor.first(name: "qemu")
     end
 
+    vm.update(hypervisor_id: hypervisor.id) if hypervisor
+    hypervisor
+  end
+
+  label def start
+    register_deadline("start", 30 * 60, message: "finish learning hypervisor")
+
+    pop "exiting as Vm destroyed" unless vm
+
+    hypervisor = self.class.learn(vm, vm.vm_host.sshable)
     fail "Could not determine hypervisor in use for #{vm}" unless hypervisor
 
-    vm.update(hypervisor_id: hypervisor.id)
-    pop "learned #{[hypervisor.name, hypervisor.version].compact.join(" ")} for #{vm}"
+    pop "learned #{hypervisor.admin_label} for #{vm}"
   end
 end
