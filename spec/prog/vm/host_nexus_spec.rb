@@ -367,10 +367,11 @@ RSpec.describe Prog::Vm::HostNexus do
       sshable.update(raw_private_key_1: vmhost_key.keypair)
       test_public_keys = vmhost_key.public_key.to_s
 
-      expect(Config).to receive(:hetzner_ssh_private_key).exactly(2).and_return(root_key.private_key)
+      expect(Config).to receive(:hetzner_ssh_private_key).and_return(root_key.private_key)
+      expect(Config).to receive(:hetzner_ssh_private_key_passphrase).and_return("secret")
       expect(Config).to receive(:operator_ssh_public_keys).and_return(nil)
       session = Net::SSH::Connection::Session.allocate
-      expect(Net::SSH).to receive(:start).and_yield(session)
+      expect(Net::SSH).to receive(:start).with(sshable.host, "root", hash_including(key_data: [root_key.private_key], passphrase: "secret")).and_yield(session)
       expect(session).to receive(:_exec!).with("echo #{test_public_keys.gsub(" ", "\\ ")} > ~/.ssh/authorized_keys").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
 
       expect { nx.setup_ssh_keys }.to hop("bootstrap_rhizome")
@@ -384,7 +385,7 @@ RSpec.describe Prog::Vm::HostNexus do
       sshable.update(raw_private_key_1: vmhost_key.keypair)
       test_public_keys = "#{vmhost_key.public_key}\n#{operational_key_1.public_key}\n#{operational_key_2.public_key}"
 
-      expect(Config).to receive(:hetzner_ssh_private_key).exactly(2).and_return(root_key.private_key)
+      expect(Config).to receive(:hetzner_ssh_private_key).and_return(root_key.private_key)
       expect(Config).to receive(:operator_ssh_public_keys).exactly(2).and_return("#{operational_key_1.public_key}\n#{operational_key_2.public_key}")
       session = Net::SSH::Connection::Session.allocate
       expect(Net::SSH).to receive(:start).and_yield(session)
