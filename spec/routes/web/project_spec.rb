@@ -281,7 +281,8 @@ RSpec.describe Clover, "project" do
       it "copies spending cutoff of default project to new project" do
         default_project = user.projects_dataset.first(name: "Default")
         user.default_project = default_project
-        UsageAlert.create(project_id: default_project.id, user_id: user.id, name: "-", cutoff: true, limit: 500)
+        other_user = create_account("other@example.com", with_project: false)
+        UsageAlert.create(project_id: default_project.id, user_id: other_user.id, name: "-", cutoff: true, limit: 500)
 
         visit "/project/create"
         fill_in "Name", with: "new-project"
