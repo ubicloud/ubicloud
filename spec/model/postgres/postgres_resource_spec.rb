@@ -461,6 +461,30 @@ RSpec.describe PostgresResource do
     expect(postgres_resource.client_ca_certificates).to be_nil
   end
 
+  describe "#signing_key and #client_signing_key" do
+    def set_roots(root_1_days)
+      (r1, k1), (r2, k2) = [root_1_days, 365 * 10].map { Util.create_root_certificate(common_name: "test CA", duration: 60 * 60 * 24 * it) }
+      postgres_resource.update(root_cert_1: r1, root_cert_key_1: k1, root_cert_2: r2, root_cert_key_2: k2,
+        client_root_cert_1: r1, client_root_cert_key_1: k1, client_root_cert_2: r2, client_root_cert_key_2: k2)
+      [r1, r2]
+    end
+
+    it "signs server certificates with root_cert_1 until it has a year left" do
+      r1, _ = set_roots(366)
+      expect(postgres_resource.signing_key.first.to_pem).to eq r1
+      _, r2 = set_roots(364)
+      expect(postgres_resource.signing_key.first.to_pem).to eq r2
+    end
+
+    it "signs client certificates with client_root_cert_1 until it has 366 days plus 5 months left" do
+      r1, _ = set_roots(517)
+      expect(postgres_resource.client_signing_key.first.to_pem).to eq r1
+      r1, r2 = set_roots(515)
+      expect(postgres_resource.client_signing_key.first.to_pem).to eq r2
+      expect(postgres_resource.signing_key.first.to_pem).to eq r1
+    end
+  end
+
   describe "#update_target_sizes_with_replicas" do
     let(:replica) {
       described_class.create(

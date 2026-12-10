@@ -84,6 +84,8 @@ module Validation
     fail ValidationFailed.new({name: msg}) unless name&.match?(ALLOWED_NAME_PATTERN)
   end
 
+  MAX_POSTGRES_CLIENT_CERT_DURATION = 60 * 60 * 24 * 366
+
   def self.validate_postgres_cert_auth_user_name(name)
     unless name&.match?(/\A[a-zA-Z0-9_-]{1,64}\z/)
       fail ValidationFailed.new({name: "Name must only contain alphanumeric characters, underscores, and hyphens. It must not exceed 64 characters."})
