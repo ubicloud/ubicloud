@@ -241,14 +241,14 @@ RSpec.describe Prog::Kubernetes::KubernetesNodeNexus do
     it "hops to wait when node becomes available" do
       nx.incr_checkup
       status_json = JSON.generate({"pods" => {"pod-1" => {"reachable" => true}}, "external_endpoints" => {}})
-      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect { nx.unavailable }.to hop("wait")
       expect(kd.checkup_set?(cached: false)).to be false
     end
 
     it "logs, registers deadline and naps when still unavailable" do
       status_json = JSON.generate({"pods" => {"pod-1" => {"reachable" => false}}, "external_endpoints" => {}})
-      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect { nx.unavailable }.to nap(15)
       frame = nx.strand.stack.first
       expect(frame["deadline_target"]).to eq("wait")
@@ -259,13 +259,13 @@ RSpec.describe Prog::Kubernetes::KubernetesNodeNexus do
   describe "#available?" do
     it "returns true when all pods are reachable" do
       status_json = JSON.generate({"pods" => {"pod-1" => {"reachable" => true}}, "external_endpoints" => {}})
-      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect(nx.available?).to be true
     end
 
     it "returns false when a pod is unreachable" do
       status_json = JSON.generate({"pods" => {"pod-1" => {"reachable" => false}}, "external_endpoints" => {}})
-      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status).and_return(kubernetes_mesh_status(status_json))
+      expect(nx.kubernetes_node.sshable).to receive(:_cmd).with(read_mesh_status, max_output: 1048576).and_return(kubernetes_mesh_status(status_json))
       expect(nx.available?).to be false
     end
   end
