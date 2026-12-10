@@ -13,6 +13,24 @@ class Location < Sequel::Model
       ami.aws_ami_id
     end
 
+    def send_byoc_keys_problem_email
+      Util.send_email(
+        Authorization.allowed_accounts_dataset(project_id, "Location:edit", project).select_map(:email),
+        "Action Required: AWS key problem in your Ubicloud region '#{ui_name}'",
+        bcc: Config.postgres_notification_email,
+        greeting: "Hello,",
+        body: [
+          "Ubicloud checks the AWS keys of your AWS region '#{ui_name}' (#{name}) in project '#{project.name}' once a day. The latest check found a problem:",
+          state_message,
+          "Your running databases keep working, but creating, resizing, failing over or restoring databases in this region can fail until this is fixed.",
+          "Please fix this in your AWS account. The IAM policy Ubicloud needs is documented at https://www.ubicloud.com/docs/managed-postgresql/byoc. New features sometimes need new permissions, so that policy can be newer than the one attached to your IAM user.",
+          "Ubicloud checks again within a day, and the warning on the region's page clears once the check passes. If the access key itself was deleted or replaced, or if you have any questions, contact us at support@ubicloud.com.",
+        ],
+        button_title: "View AWS Region",
+        button_link: "#{Config.base_url}#{project.path}#{path}",
+      )
+    end
+
     private
 
     def aws_azs
