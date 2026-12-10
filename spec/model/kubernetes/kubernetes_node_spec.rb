@@ -103,6 +103,13 @@ RSpec.describe KubernetesNode do
     end
   end
 
+  describe "#read_scrape_file" do
+    it "reads the file with a size limit" do
+      expect(kn.sshable).to receive(:_cmd).with("cat /home/ubi/kubernetes/metrics/done/2023-01-01T12-00-00-000000.txt", session: ssh_session, timeout: 10, max_output: 2097152, log: false).and_return("metric{} 1")
+      expect(kn.read_scrape_file(session, "2023-01-01T12-00-00-000000.txt")).to eq("metric{} 1")
+    end
+  end
+
   describe "#observe_metrics_backlog" do
     let(:find_command) { "echo $(date +%s) $(stat -c %Y /home/ubi/kubernetes/metrics/config.json) $(test -d /home/ubi/kubernetes/metrics/done && stat -c %Y /home/ubi/kubernetes/metrics/done || echo 0) $(test -d /home/ubi/kubernetes/metrics/done && ls /home/ubi/kubernetes/metrics/done | wc -l || echo 0)" }
     let(:now) { Time.now.utc.to_i }

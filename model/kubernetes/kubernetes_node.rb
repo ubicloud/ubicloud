@@ -78,6 +78,12 @@ class KubernetesNode < Sequel::Model
     super
   end
 
+  MAX_SCRAPE_FILE_SIZE = 2 * 1024 * 1024
+
+  def read_scrape_file(session, file)
+    sshable.cmd("cat :metrics_dir/done/:file", metrics_dir:, file:, session: session[:ssh_session], timeout: 10, max_output: MAX_SCRAPE_FILE_SIZE, log: false)
+  end
+
   def check_pulse(session:, previous_pulse:)
     reading = begin
       available_result = check_mesh_availability(session[:ssh_session])
