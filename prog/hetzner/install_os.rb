@@ -68,8 +68,7 @@ class Prog::Hetzner::InstallOs < Prog::Base
   def setup_root_cmd(cmd, **kwargs)
     fail "BUG: hetzner_ssh_private_key is not set" unless Config.hetzner_ssh_private_key
 
-    root_key = Net::SSH::Authentication::ED25519::PrivKey.read(Config.hetzner_ssh_private_key, Config.hetzner_ssh_private_key_passphrase).sign_key
-    Util.rootish_ssh(sshable.host, "root", [SshKey.from_binary(root_key.keypair).private_key], cmd, **kwargs)
+    Util.rootish_ssh(sshable.host, "root", [Config.hetzner_ssh_private_key], cmd, passphrase: Config.hetzner_ssh_private_key_passphrase, **kwargs)
   rescue *Sshable::SSH_CONNECTION_ERRORS
     nap 30
   end
