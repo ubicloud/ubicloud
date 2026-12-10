@@ -11,7 +11,13 @@ ubi ai endpoint list [options]
 ubi al command [...]
 ubi al search [options]
 ubi bi command [...]
+ubi bi add-usage-alert name limit
+ubi bi delete-usage-alert usage-alert-id
 ubi bi list-invoices [options]
+ubi bi list-usage-alerts [options]
+ubi bi remove-cutoff
+ubi bi set-cutoff limit
+ubi bi show-cutoff
 ubi bi show-invoice (invoice-id | current)
 ubi fw command [...]
 ubi fw (location/fw-name | fw-id) post-command [...]

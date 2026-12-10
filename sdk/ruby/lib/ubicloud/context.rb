@@ -20,6 +20,7 @@ module Ubicloud
   # +postgres+ :: Ubicloud::Postgres
   # +private_subnet+ :: Ubicloud::PrivateSubnet
   # +ssh_public_key+ :: Ubicloud::SshPublicKey
+  # +usage_alert+ :: Ubicloud::UsageAlert
   # +vm+ :: Ubicloud::Vm
   class Context
     def initialize(adapter)
@@ -43,6 +44,7 @@ module Ubicloud
       kubernetes_cluster: KubernetesCluster,
       machine_image: MachineImage,
       ssh_public_key: SshPublicKey,
+      usage_alert: UsageAlert,
     }.each do |meth, model|
       define_method(meth) { @models[meth] ||= ModelAdapter.new(model, @adapter) }
     end

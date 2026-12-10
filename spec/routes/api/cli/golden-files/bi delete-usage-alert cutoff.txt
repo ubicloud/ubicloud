@@ -1,0 +1,6 @@
+! Invalid usage alert id format
+
+Delete a usage alert
+
+Usage:
+    ubi bi delete-usage-alert usage-alert-id
