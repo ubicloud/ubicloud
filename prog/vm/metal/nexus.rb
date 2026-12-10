@@ -195,12 +195,6 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
       incr_clean_prep
 
-      # The Vm's systemd unit is already written and started by this point, so
-      # this is the earliest point we can learn which hypervisor it ended up
-      # running. It's a fire-and-forget independent Strand rather than a bud,
-      # since nothing here depends on its outcome.
-      Prog::LearnHypervisor.assemble(vm.id)
-
       Semaphore.incr(vm.id, :update_firewall_rules, wake: false)
       nap_hop(3, :wait_sshable)
     when "NotStarted", "Failed"
@@ -347,6 +341,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
     when_clean_prep_set? do
       host.sshable.d_clean(prep_unit_name)
+      Prog::LearnHypervisor.assemble(vm.id) unless Prog::LearnHypervisor.learn(vm, host.sshable)
       decr_clean_prep
     end
 

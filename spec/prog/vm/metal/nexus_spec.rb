@@ -484,7 +484,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.prep }.to hop("wait_sshable", nap: 3)
         .and change { vm.clean_prep_set?(cached: false) }.from(false).to(true)
         .and change { vm.update_firewall_rules_set?(cached: false) }.from(false).to(true)
-      expect(Strand.where(prog: "LearnHypervisor").count).to eq(1)
+      expect(Strand.where(prog: "LearnHypervisor").count).to eq(0)
     end
 
     [
@@ -1363,11 +1363,30 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.wait }.to nap(6 * 60 * 60)
     end
 
-    it "cleans the prep daemonizer state when requested" do
+    it "cleans the prep daemonizer state and learns the hypervisor when requested" do
       vm.incr_clean_prep
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean prep_#{nx.vm_name}")
+      expect(sshable).to receive(:_cmd).with("sudo cat /etc/systemd/system/#{vm.inhost_name}.service").and_return(<<~UNIT)
+        [Service]
+        ExecStart=/opt/cloud-hypervisor/v53.0/cloud-hypervisor -v --api-socket path=/vm/#{vm.inhost_name}/ch.sock
+      UNIT
       expect { nx.wait }.to nap(6 * 60 * 60)
         .and change { vm.clean_prep_set?(cached: false) }.from(true).to(false)
+      expect(vm.reload.hypervisor).to eq Hypervisor.first(name: "ch", version: "53.0")
+      expect(Strand.where(prog: "LearnHypervisor").count).to eq(0)
+    end
+
+    it "leaves the hypervisor to a LearnHypervisor strand if it cannot be determined while cleaning the prep daemonizer state" do
+      vm.incr_clean_prep
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean prep_#{nx.vm_name}")
+      expect(sshable).to receive(:_cmd).with("sudo cat /etc/systemd/system/#{vm.inhost_name}.service").and_return(<<~UNIT)
+        [Service]
+        ExecStart=/bin/true
+      UNIT
+      expect { nx.wait }.to nap(6 * 60 * 60)
+        .and change { vm.clean_prep_set?(cached: false) }.from(true).to(false)
+      expect(vm.reload.hypervisor).to be_nil
+      expect(Strand.where(prog: "LearnHypervisor").select_map(:stack).map { it.first["subject_id"] }).to eq [vm.id]
     end
 
     it "hops to start_after_host_reboot when needed" do
