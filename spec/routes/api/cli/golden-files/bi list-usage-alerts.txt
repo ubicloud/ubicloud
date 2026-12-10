@@ -1,0 +1,2 @@
+id                          name        limit  email           
+var7ra5d1xbt1k9xgr79e7x55p  test-alert  100    user@example.com

@@ -50,6 +50,8 @@ RSpec.describe Clover, "cli" do
         }],
       }],
     })
+    UsageAlert.create_with_id("c1f0a2b4-3d5e-836a-9a7b-0c1d2e3f4a5b", project_id: @project.id, user_id: @account.id, name: "test-alert", limit: 100)
+    UsageAlert.create_with_id("d2e1b3c5-4f6a-836a-8b9c-1d2e3f4a5b6c", project_id: @project.id, user_id: @account.id, name: "-", limit: 1000, cutoff: true)
     @ps = PrivateSubnet.first
     @ps.update(net4: "172.27.99.128/26", net6: "fdd9:1ea7:125d:5fa4::/64")
     Prog::Vm::Nexus.assemble("some_ssh key", postgres_project.id, private_subnet_id: @ps.id, allow_private_subnet_in_other_project: true)

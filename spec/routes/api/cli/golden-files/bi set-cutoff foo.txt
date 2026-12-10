@@ -1,0 +1,9 @@
+! Invalid limit argument: "foo"
+
+Set the spending cutoff
+
+Usage:
+    ubi bi set-cutoff limit
+
+Examples:
+    ubi bi set-cutoff 500    # No new resources once this month's usage exceeds $500

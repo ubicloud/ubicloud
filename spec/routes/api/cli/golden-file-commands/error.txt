@@ -13,6 +13,11 @@ ai api-key badc0j48r8kj4nharh6yagf3eb show
 ai endpoint list -f invalid
 bi show-invoice foo
 bi show-invoice
+bi add-usage-alert test-alert foo
+bi add-usage-alert test-alert 100
+bi delete-usage-alert cutoff
+bi set-cutoff foo
+bi set-cutoff 0
 fw eu-central-h1/default-eu-central-h1-default add-rule foo
 fw eu-central-h1/default-eu-central-h1-default add-rule -s a 10.10.10.0
 fw eu-central-h1/default-eu-central-h1-default add-rule -e a 10.10.10.0

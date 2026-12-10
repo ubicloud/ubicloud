@@ -132,8 +132,29 @@ Usage:
     ubi bi command [...]
 
 Commands:
-    list-invoices    List invoices
-    show-invoice     Show details for an invoice
+    add-usage-alert       Add a usage alert
+    delete-usage-alert    Delete a usage alert
+    list-invoices         List invoices
+    list-usage-alerts     List usage alerts
+    remove-cutoff         Remove the spending cutoff
+    set-cutoff            Set the spending cutoff
+    show-cutoff           Show the spending cutoff
+    show-invoice          Show details for an invoice
+
+
+Add a usage alert
+
+Usage:
+    ubi bi add-usage-alert name limit
+
+Examples:
+    ubi bi add-usage-alert my-alert 100    # Email when this month's usage exceeds $100
+
+
+Delete a usage alert
+
+Usage:
+    ubi bi delete-usage-alert usage-alert-id
 
 
 List invoices
@@ -143,6 +164,36 @@ Usage:
 
 Options:
     -N, --no-headers                 do not show headers
+
+
+List usage alerts
+
+Usage:
+    ubi bi list-usage-alerts [options]
+
+Options:
+    -N, --no-headers                 do not show headers
+
+
+Remove the spending cutoff
+
+Usage:
+    ubi bi remove-cutoff
+
+
+Set the spending cutoff
+
+Usage:
+    ubi bi set-cutoff limit
+
+Examples:
+    ubi bi set-cutoff 500    # No new resources once this month's usage exceeds $500
+
+
+Show the spending cutoff
+
+Usage:
+    ubi bi show-cutoff
 
 
 Show details for an invoice

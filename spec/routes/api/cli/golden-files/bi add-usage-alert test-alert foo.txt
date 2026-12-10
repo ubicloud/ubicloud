@@ -1,0 +1,9 @@
+! Invalid limit argument: "foo"
+
+Add a usage alert
+
+Usage:
+    ubi bi add-usage-alert name limit
+
+Examples:
+    ubi bi add-usage-alert my-alert 100    # Email when this month's usage exceeds $100
