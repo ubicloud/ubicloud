@@ -365,6 +365,20 @@ RSpec.describe Prog::Base do
       expect(events).to eq [:transaction_start, "before destroy called", "exited"]
     end
 
+    if defined?(Prog::Base::InvalidTransactionUse)
+      it "raises if a transaction is used before start_transaction" do
+        st = Strand.create(prog: "Test", label: "deferred_transaction_invalid_transaction")
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "Transactions not allowed between label start and start_transaction call in this prog label (Prog::Test#deferred_transaction_invalid_transaction)") }
+        expect(DB.disallow_transactions?).to be false
+      end
+
+      it "raises if a label is called directly from another label before start_transaction" do
+        st = Strand.create(prog: "Test", label: "deferred_transaction_nested_label")
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "transactions already disallowed (possible nested call to label deferred_transaction_napper)") }
+        expect(DB.disallow_transactions?).to be false
+      end
+    end
+
     it "applies semaphore decrements without a transaction when napping" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_decrement_semaphore")
       Semaphore.incr(st.id, :test_semaphore)

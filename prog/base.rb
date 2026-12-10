@@ -174,8 +174,69 @@ end
     true
   end
 
-  def start_transaction(&block)
-    throw :prog_return, block
+  if Config.unfrozen_test? && ENV["FORCE_AUTOLOAD"] == "1"
+    class InvalidTransactionUse < StandardError
+    end
+
+    DB.instance_variable_set(:@disallow_transactions, false)
+    DB.extend(Module.new do
+      def disallow_transactions?
+        @disallow_transactions
+      end
+
+      def allow_transactions!
+        @disallow_transactions = false
+      end
+
+      def disallow_transactions!(label)
+        @disallow_transactions = label
+      end
+
+      def transaction(opts = Sequel::OPTS)
+        if (label = disallow_transactions?) && !opts[:skip_transaction]
+          raise InvalidTransactionUse, "Transactions not allowed between label start and start_transaction call in this prog label (#{label})"
+        end
+        super
+      end
+    end)
+
+    singleton_class.prepend(Module.new do
+      def label(label)
+        unless @label_override_methods
+          @label_override_methods = Module.new
+          prepend @label_override_methods
+        end
+
+        @label_override_methods.define_method label do
+          @strand.set(label:)
+          unless (tar = transaction_around_run?)
+            if DB.disallow_transactions?
+              raise InvalidTransactionUse, "transactions already disallowed (possible nested call to label #{label})"
+            end
+
+            DB.disallow_transactions!("#{self.class.name}##{label}")
+          end
+          super()
+        ensure
+          unless tar
+            DB.allow_transactions!
+          end
+        end
+
+        super
+      end
+    end)
+
+    def start_transaction(&block)
+      DB.allow_transactions!
+      throw :prog_return, block
+    end
+    # simplecov:disable
+  else
+    def start_transaction(&block)
+      throw :prog_return, block
+    end
+    # simplecov:enable
   end
 
   def start_transaction_if_needed(&block)
