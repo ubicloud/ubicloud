@@ -16,6 +16,11 @@ class Prog::LocationNexus < Prog::Base
   end
 
   label def wait
+    when_check_aws_keys_set? do
+      hop_check_aws_keys if location.byoc
+      decr_check_aws_keys
+    end
+
     now = Time.now
     location.scheduled_maintenance_events.each do |vm_id, not_before|
       next if not_before - now > LEAD_SECONDS
@@ -44,6 +49,20 @@ class Prog::LocationNexus < Prog::Base
   rescue Aws::EC2::Errors::AuthFailure => e
     page_scan_failure(e, "AuthFailure", "aws_auth_failure")
     nap 24 * 60 * 60
+  end
+
+  label def check_aws_keys
+    decr_check_aws_keys
+    register_deadline("wait", 60 * 60, message: "finish checking the AWS keys", page: "warning")
+    message = begin
+      location.location_credential_aws.check_byoc_keys
+    rescue Aws::Errors::ServiceError, Seahorse::Client::NetworkingError => e
+      Clog.emit("could not check BYOC AWS keys", Util.exception_to_hash(e, into: {location_id: location.id}))
+      nap 60
+    end
+
+    location.update(state: message ? "failed" : "ready", state_message: message)
+    hop_wait
   end
 
   def page_scan_failure(e, code, summary)

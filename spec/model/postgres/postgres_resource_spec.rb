@@ -2310,6 +2310,13 @@ RSpec.describe PostgresResource do
       byoc = Location.create(name: "p-byoc", display_name: "p-byoc", ui_name: "p-byoc", visible: false, provider: "aws", project_id: project.id)
       expect(described_class.postgres_locations(project)).to include(byoc)
     end
+
+    it "excludes project's own BYOC locations that are not ready" do
+      checking = Location.create(name: "p-byoc-checking", display_name: "p-byoc-checking", ui_name: "p-byoc-checking", visible: false, provider: "aws", project_id: project.id, state: "checking")
+      failed = Location.create(name: "p-byoc-failed", display_name: "p-byoc-failed", ui_name: "p-byoc-failed", visible: false, provider: "aws", project_id: project.id, state: "failed", state_message: "bad")
+      names = described_class.postgres_locations(project).map(&:name)
+      expect(names).not_to include(checking.name, failed.name)
+    end
   end
 
   describe ".generate_postgres_options" do

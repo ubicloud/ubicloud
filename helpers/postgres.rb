@@ -5,6 +5,10 @@ class Clover
     authorize("Postgres:create", @project)
     fail Validation::ValidationFailed.new({billing_info: "Project doesn't have valid billing information"}) unless @project.has_valid_payment_method?
     check_cutoff
+    if @location && !@location.ready?
+      reason = @location.state_message || "Ubicloud is still checking its AWS keys."
+      fail CloverError.new(400, "InvalidRequest", "Location \"#{@location.display_name}\" is not ready. #{reason}")
+    end
 
     size = typecast_params.nonempty_str!("size").gsub("burstable", "hobby")
     storage_size = typecast_params.pos_int("storage_size")

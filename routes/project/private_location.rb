@@ -23,6 +23,7 @@ class Clover
 
         Validation.validate_name(name)
         Validation.validate_provider_location_name("aws", provider_location_name)
+        Validation.validate_aws_access_key(access_key)
 
         loc = nil
         DB.transaction do
@@ -34,8 +35,10 @@ class Clover
             provider: "aws",
             project_id: @project.id,
             byoc: true,
+            state: "checking",
           ).subject
           LocationCredentialAws.create_with_id(loc, access_key:, secret_key:)
+          loc.incr_check_aws_keys
           audit_log(loc, "create")
         end
 

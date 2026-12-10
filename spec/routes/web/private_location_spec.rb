@@ -94,6 +94,13 @@ RSpec.describe Clover, "location-credential" do
         expect(page).to have_no_content private_location_wo_permission.display_name
       end
 
+      it "shows the location state" do
+        private_location
+        visit "#{project.path}/private-location"
+
+        expect(page).to have_content "ready"
+      end
+
       it "does not show new/create aws region without Location:create permissions" do
         visit "#{project.path}/private-location"
         expect(page).to have_content "Create AWS Region"
@@ -120,19 +127,20 @@ RSpec.describe Clover, "location-credential" do
         expect(page.title).to eq("Ubicloud - Create AWS Region")
         name = "dummy-private-location"
         fill_in "Ubicloud Region Name", with: name
-        fill_in "AWS Access Key", with: "access_key"
-        fill_in "AWS Secret Key", with: "secret_key"
+        fill_in "AWS Access Key", with: "AKIATESTTESTTESTTEST"
+        fill_in "AWS Secret Key", with: "test-secret-key"
         select "us-west-2", from: "AWS Region Name"
 
         click_button "Create"
 
         expect(page.title).to eq("Ubicloud - dummy-private-location")
         expect(LocationCredentialAws.count).to eq(1)
-        expect(LocationCredentialAws.first.access_key).to eq("access_key")
-        expect(LocationCredentialAws.first.secret_key).to eq("secret_key")
+        expect(LocationCredentialAws.first.access_key).to eq("AKIATESTTESTTESTTEST")
+        expect(LocationCredentialAws.first.secret_key).to eq("test-secret-key")
         expect(LocationCredentialAws.first.location.display_name).to eq(name)
         expect(LocationCredentialAws.first.location.name).to eq("us-west-2")
         expect(LocationCredentialAws.first.location.project_id).to eq(project.id)
+        expect(LocationCredentialAws.first.location.state).to eq("checking")
       end
 
       it "can not create aws region with same display name" do
@@ -142,14 +150,34 @@ RSpec.describe Clover, "location-credential" do
         expect(page.title).to eq("Ubicloud - Create AWS Region")
 
         fill_in "Ubicloud Region Name", with: private_location.display_name
-        fill_in "AWS Access Key", with: "access_key"
-        fill_in "AWS Secret Key", with: "secret_key"
+        fill_in "AWS Access Key", with: "AKIATESTTESTTESTTEST"
+        fill_in "AWS Secret Key", with: "test-secret-key"
         select "us-west-2", from: "AWS Region Name"
 
         click_button "Create"
 
         expect(page.title).to eq("Ubicloud - Create AWS Region")
         expect(page).to have_flash_error("project_id and display_name is already taken, project_id and ui_name is already taken")
+      end
+
+      it "can not create aws region with a malformed access key" do
+        project
+        visit "#{project.path}/private-location/create"
+
+        expect(page.title).to eq("Ubicloud - Create AWS Region")
+
+        fill_in "Ubicloud Region Name", with: "dummy-private-location"
+        fill_in "AWS Access Key", with: "short"
+        fill_in "AWS Secret Key", with: "test-secret-key"
+        select "us-west-2", from: "AWS Region Name"
+
+        click_button "Create"
+
+        expect(page.title).to eq("Ubicloud - Create AWS Region")
+        expect(page).to have_flash_error("Validation failed for following fields: access_key")
+        expect(page).to have_content("AWS access key ID must be 16 to 128 letters, digits or underscores")
+        expect(Location.where(ui_name: "dummy-private-location").count).to eq(0)
+        expect(LocationCredentialAws.count).to eq(0)
       end
     end
 
@@ -164,6 +192,34 @@ RSpec.describe Clover, "location-credential" do
         click_link private_location.ui_name, href: "#{project.path}#{private_location.path}"
         # expect(page.title).to eq("Ubicloud - #{private_location.location.ui_name}")
         expect(page).to have_content private_location.ui_name
+      end
+
+      it "shows the checking state and auto-refreshes" do
+        private_location.update(state: "checking")
+        visit "#{project.path}#{private_location.path}"
+
+        expect(page).to have_css("span.inline-flex.rounded-full", text: "checking")
+        expect(page).to have_content "Ubicloud is checking the AWS keys."
+        expect(page).to have_css("div.auto-refresh[data-interval='5']")
+      end
+
+      it "shows the failed state with its reason" do
+        private_location.update(state: "failed", state_message: "The IAM user is missing permissions.")
+        visit "#{project.path}#{private_location.path}"
+
+        expect(page).to have_content "failed"
+        expect(page).to have_content "Reason"
+        expect(page).to have_content "The IAM user is missing permissions."
+        expect(page).to have_no_css("div.auto-refresh")
+      end
+
+      it "shows the ready state without a reason" do
+        private_location
+        visit "#{project.path}#{private_location.path}"
+
+        expect(page).to have_content "ready"
+        expect(page).to have_no_content "Reason"
+        expect(page).to have_no_css("div.auto-refresh")
       end
 
       it "raises not found when aws location credential not exists" do

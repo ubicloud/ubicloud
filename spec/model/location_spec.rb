@@ -28,6 +28,14 @@ RSpec.describe Location do
     expect(described_class.visible_or_for_project(p1_id, ["latitude-ai"]).select_order_map(:name)).to eq ["hetzner-fsn1", "l1", "latitude-ai", "leaseweb-wdc02"]
   end
 
+  it ".ready filters to ready locations and #ready? reports readiness" do
+    checking = described_class.create(name: "l3", display_name: "l3", ui_name: "l3", visible: true, provider: "aws", project_id: p1_id, state: "checking")
+    failed = described_class.create(name: "l4", display_name: "l4", ui_name: "l4", visible: true, provider: "aws", project_id: p1_id, state: "failed", state_message: "bad")
+    locations = [p1_loc, checking, failed]
+    expect(described_class.where(id: locations.map(&:id)).ready.select_map(:id)).to eq([p1_loc.id])
+    expect(locations.map(&:ready?)).to eq([true, false, false])
+  end
+
   it "#visible_or_for_project? returns whether the location is visible or related to the given project" do
     expect(p1_loc.visible_or_for_project?(p1_id, [])).to be true
     expect(p1_loc.visible_or_for_project?(p2_id, [])).to be false
