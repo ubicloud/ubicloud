@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "openssl"
 require_relative "util"
 
 class SshdConfigSetup
@@ -19,10 +20,13 @@ class SshdConfigSetup
 
   MLKEM = "mlkem768x25519-sha256"
 
+  P384_HOST_KEY = "/etc/ssh/ssh_host_ecdsa384_key"
+
   def config
     <<~CONFIG
-      # Supported HostKey algorithms by order of preference.
+      # Host keys sshd offers. Each client picks one by its own preference.
       HostKey /etc/ssh/ssh_host_ed25519_key
+      HostKey /etc/ssh/ssh_host_ecdsa384_key
       HostKey /etc/ssh/ssh_host_rsa_key
       HostKey /etc/ssh/ssh_host_ecdsa_key
 
@@ -55,6 +59,13 @@ class SshdConfigSetup
   end
 
   def run
+    unless File.exist?(P384_HOST_KEY)
+      safe_write_to_file(P384_HOST_KEY, perm: 0o600) do |f|
+        f.write(OpenSSL::PKey::EC.generate("secp384r1").to_pem)
+        fsync_or_fail(f)
+      end
+      sync_parent_dir(P384_HOST_KEY)
+    end
     content = config
     previous = File.read(CONFIG_PATH) if File.exist?(CONFIG_PATH)
     safe_write_to_file(CONFIG_PATH, perm: 0o644) do |f|
