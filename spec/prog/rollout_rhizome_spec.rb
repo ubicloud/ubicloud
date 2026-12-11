@@ -325,6 +325,27 @@ RSpec.describe Prog::RolloutRhizome do
         .and change { st.stack[0]["remaining_host_ids"].size }.from(2).to(1)
       expect(ds.get(:stack)[0]["subject_id"]).to eq next_host_id
     end
+
+    context "when the first remaining host is unavailable" do
+      before do
+        Strand.create_with_id(fsn1_host, prog: "Vm::HostNexus", label: "unavailable")
+        refresh_frame(nx, new_values: {"next_runner_time" => Time.now.to_i - 10, "remaining_host_ids" => [fsn1_host.id, hel1_host.id]})
+      end
+
+      it "installs on the first remaining host that is not unavailable" do
+        Strand.create_with_id(hel1_host, prog: "Vm::HostNexus", label: "wait")
+        expect { nx.rollout_next }.to hop("wait")
+        expect(Strand.where(prog: "InstallRhizome").get(:stack)[0]["subject_id"]).to eq hel1_host.id
+        expect(st.stack[0]["remaining_host_ids"]).to eq [fsn1_host.id]
+      end
+
+      it "installs on an unavailable host when every remaining host is unavailable" do
+        Strand.create_with_id(hel1_host, prog: "Vm::HostNexus", label: "unavailable")
+        expect { nx.rollout_next }.to hop("wait")
+        expect(Strand.where(prog: "InstallRhizome").get(:stack)[0]["subject_id"]).to eq fsn1_host.id
+        expect(st.stack[0]["remaining_host_ids"]).to eq [hel1_host.id]
+      end
+    end
   end
 
   describe "#destroy" do
