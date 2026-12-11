@@ -163,10 +163,22 @@ RSpec.describe Vm do
       expect { vm.cloud_hypervisor_cpu_topology }.to raise_error RuntimeError, "BUG"
     end
 
-    it "crashes if cores allocated per die is not uniform number" do
-      vmh = create_vm_host(total_cpus: 1, total_cores: 1, total_dies: 1, total_sockets: 1, used_cores: 0)
-      vm = create_vm(vm_host_id: vmh.id, family: "standard", vcpus: 4)
-      expect { vm.cloud_hypervisor_cpu_topology }.to raise_error RuntimeError, "BUG: need uniform number of cores allocated per die"
+    it "uses fewer dies when the cores do not split evenly over the dies" do
+      vmh = create_vm_host(total_cpus: 32, total_cores: 16, total_dies: 2, total_sockets: 1)
+      vm = create_vm(vm_host_id: vmh.id, family: "standard", vcpus: 30)
+      expect(vm.cloud_hypervisor_cpu_topology.to_s).to eq("2:15:1:1")
+    end
+
+    it "keeps the dies when the cores split evenly over the dies" do
+      vmh = create_vm_host(total_cpus: 32, total_cores: 16, total_dies: 2, total_sockets: 1)
+      vm = create_vm(vm_host_id: vmh.id, family: "standard", vcpus: 28)
+      expect(vm.cloud_hypervisor_cpu_topology.to_s).to eq("2:7:2:1")
+    end
+
+    it "uses fewer packages when the cores do not split evenly over the packages" do
+      vmh = create_vm_host(total_cpus: 24, total_cores: 12, total_dies: 2, total_sockets: 2)
+      vm = create_vm(vm_host_id: vmh.id, family: "standard", vcpus: 14)
+      expect(vm.cloud_hypervisor_cpu_topology.to_s).to eq("2:7:1:1")
     end
 
     it "crashes if the vcpus is an odd number" do

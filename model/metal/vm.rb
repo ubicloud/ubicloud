@@ -43,8 +43,10 @@ class Vm < Sequel::Model
         cores_from_cpus = Rational(vcpus) / threads_per_core
       end
       proportion = cores_from_cpus / vm_host.total_cores
-      packages = (total_packages * proportion).ceil
-      dies_per_package = (total_dies_per_package * proportion).ceil
+      max_packages = (total_packages * proportion).ceil
+      packages = max_packages.downto(1).find { (cores_from_cpus / it).denominator == 1 } || 1
+      max_dies_per_package = (total_dies_per_package * proportion).ceil
+      dies_per_package = max_dies_per_package.downto(1).find { (cores_from_cpus / (packages * it)).denominator == 1 } || 1
       cores_per_die = cores_from_cpus / (packages * dies_per_package)
       fail "BUG: need uniform number of cores allocated per die" unless cores_per_die.denominator == 1
 
