@@ -4,8 +4,9 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
   subject_is :postgres_timeline
 
   BACKUP_CPU_WEIGHT = 25
+  BACKUP_DEADLINE_SECONDS = 6 * 60 * 60
 
-  def self.assemble(location_id:, parent_id: nil, backup_schedule: nil)
+  def self.assemble(location_id:, parent_id: nil, backup_schedule: nil, backup_from_standby: false)
     if parent_id && (parent = PostgresTimeline[parent_id]).nil?
       fail "No existing parent"
     end
@@ -15,7 +16,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
     end
 
     DB.transaction do
-      postgres_timeline = PostgresTimeline.create(parent_id:, location_id: location.id, **(backup_schedule || parent&.backup_schedule || {}))
+      postgres_timeline = PostgresTimeline.create(parent_id:, location_id: location.id, backup_from_standby:, **(backup_schedule || parent&.backup_schedule || {}))
       if postgres_timeline.generate_blob_storage_credentials?
         postgres_timeline.update(access_key: SecureRandom.hex(16), secret_key: SecureRandom.hex(32))
       end
@@ -89,25 +90,36 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
   label def take_backup
     hop_wait unless postgres_timeline.leader
 
-    sshable = postgres_timeline.leader.vm.sshable
-    case sshable.d_check("take_postgres_backup")
+    # A standby backup waits without a limit, e.g. for broken WAL archiving to
+    # recover, so page instead of killing it. Retries do not extend the deadline.
+    if postgres_timeline.backup_from_standby
+      register_deadline("wait", BACKUP_DEADLINE_SECONDS, message: "finish postgres backup")
+    end
+
+    sshable = postgres_timeline.backup_server.vm.sshable
+    case (state = sshable.d_check("take_postgres_backup"))
     when "Succeeded"
       # Update before d_clean, which cannot be rolled back.
       lsn = postgres_timeline.latest_completed_backup_lsn
-      postgres_timeline.update(latest_backup_lsn: lsn) if lsn
+      postgres_timeline.update(backup_inprogress_server_id: nil, **{latest_backup_lsn: lsn}.compact)
       sshable.d_clean("take_postgres_backup")
       decr_take_backup_for_converge
       hop_wait
     when "InProgress"
       nap 60
     else # "Failed", "NotStarted"
-      size_gib = postgres_timeline.leader.data_disk_usage(raise_on_error: true).fdiv(1024 * 1024).ceil
+      # The retry may run on another server, which would leave this unit behind.
+      sshable.d_clean("take_postgres_backup") if state == "Failed"
+      nap 60 unless (source = postgres_timeline.backup_candidate_server)
 
-      args = ["sudo", "postgres/bin/take-backup", postgres_timeline.leader.version]
+      size_gib = source.data_disk_usage(raise_on_error: true).fdiv(1024 * 1024).ceil
+
+      args = ["sudo", source.standby? ? "postgres/bin/take-backup-standby" : "postgres/bin/take-backup", source.version]
       args << BACKUP_CPU_WEIGHT.to_s if postgres_timeline.walg_optimized_config_enabled?
 
-      sshable.d_run("take_postgres_backup", *args)
-      postgres_timeline.update(latest_backup_started_at: Time.now, latest_backup_size_in_gib: size_gib)
+      source.vm.sshable.d_run("take_postgres_backup", *args)
+      postgres_timeline.update(latest_backup_started_at: Time.now, latest_backup_size_in_gib: size_gib, backup_inprogress_server_id: source.id)
+      Clog.emit("Started postgres backup", [postgres_timeline, {backup_server: source.ubid, backup_from_standby: source.standby?}])
       nap 60
     end
   end
