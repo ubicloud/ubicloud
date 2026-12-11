@@ -28,7 +28,7 @@
       <div class="rounded-md px-2 text-xs font-medium leading-5 bg-slate-100 text-slate-800"><%= @runner.label %></div>
 
       <% if @runner.has_workflow_job_info? %>
-        <%== part("components/button", text: "View on GitHub", link: @runner.job_url, icon: "github") %>
+        <%== part("github/view_on_github", url: @runner.job_url) %>
       <% end %>
     </div>
   </div>
