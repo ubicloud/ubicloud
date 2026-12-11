@@ -662,6 +662,10 @@ class Prog::Vm::Metal::Nexus < Prog::Base
   label def destroy_slice
     slice = vm.vm_host_slice
 
+    if slice && !slice.is_shared
+      host.sshable.cmd("sudo host/bin/setup-slice delete :inhost_name", inhost_name: slice.inhost_name, log: :on_error)
+    end
+
     # Remove the VM before we destroy the slice
     final_clean_up
 
@@ -674,7 +678,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     # while it is being destroyed and we check if
     # the operation succeeded in case some other
     # transaction took over this slice.
-    if slice
+    if slice&.is_shared
       updated = slice.this
         .where(enabled: true, used_cpu_percent: 0, used_memory_gib: 0)
         .update(enabled: false)
@@ -682,6 +686,9 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       if updated == 1
         slice.incr_destroy
       end
+    elsif slice
+      slice.incr_destroy
+      slice.return_resources_and_destroy
     end
 
     pop "vm deleted"
