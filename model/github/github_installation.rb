@@ -12,6 +12,7 @@ class GithubInstallation < Sequel::Model
     adder: proc { |private_subnet| DB[:github_installation_private_subnet].insert(github_installation_id: id, private_subnet_id: private_subnet.id, location_id: private_subnet.location_id) }
   one_to_many :active_workflow_runs, key: :installation_id, class: :GithubActiveWorkflowRun, read_only: true
   one_to_many :completed_workflow_runs, key: :installation_id, class: :GithubCompletedWorkflowRun, read_only: true
+  one_to_many :completed_workflow_jobs, key: :installation_id, class: :GithubCompletedWorkflowJob, read_only: true
 
   plugin :association_dependencies, custom_labels: :destroy
 
