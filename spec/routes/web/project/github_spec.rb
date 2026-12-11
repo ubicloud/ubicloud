@@ -923,7 +923,7 @@ RSpec.describe Clover, "github" do
       row = find_by_id("run-1006-1")
       expect(row).to have_content "Queued"
       expect(row).to have_content(/Queued for 1m \d+s/)
-      expect(row).to have_content "Created 1 minutes ago"
+      expect(row).to have_content "Created 1 minute ago"
       expect(row).to have_no_css "a.font-mono"
 
       row = find_by_id("run-1005-2")
@@ -1122,12 +1122,12 @@ RSpec.describe Clover, "github" do
         expect(row).to have_content "In progress"
         expect(row).to have_content "ubicloud-arm"
         expect(row).to have_content(/Running for 1m \d+s/)
-        expect(row).to have_content "Started 1 minutes ago"
+        expect(row).to have_content "Started 1 minute ago"
 
         row = find_by_id("job-31")
         expect(row).to have_content "Success"
         expect(row).to have_content "Took 1m"
-        expect(row).to have_content "Started 1 minutes ago"
+        expect(row).to have_content "Started 1 minute ago"
 
         row = find_by_id("job-32")
         expect(row).to have_content "Queued"

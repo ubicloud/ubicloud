@@ -246,10 +246,15 @@ class Clover < Roda
   def humanize_time(time)
     seconds = Time.now - time
     return "just now" if seconds < 60
-    return "#{(seconds / 60).to_i} minutes ago" if seconds < 3600
-    return "#{(seconds / 3600).to_i} hours ago" if seconds < 86400
 
-    "#{(seconds / 86400).to_i} days ago"
+    count, unit = if seconds < 3600
+      [(seconds / 60).to_i, "minute"]
+    elsif seconds < 86400
+      [(seconds / 3600).to_i, "hour"]
+    else
+      [(seconds / 86400).to_i, "day"]
+    end
+    "#{count} #{unit}#{"s" unless count == 1} ago"
   end
 
   def money(amount)
