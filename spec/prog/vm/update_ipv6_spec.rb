@@ -150,11 +150,12 @@ RSpec.describe Prog::Vm::UpdateIpv6 do
 
   it "writes params json" do
     inhost_name = vm.inhost_name
-    vm_strand.update(stack: [vm_strand.stack[0].merge("runner_metrics" => true)])
+    vm_strand.update(stack: [vm_strand.stack[0].merge("runner_metrics" => true, "vnuma" => true)])
+    PciDevice.create(vm_host_id: vm_host.id, vm_id: vm.id, slot: "9d:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 1, iommu_group: 217)
     expect(sshable).to receive(:_cmd).with("sudo rm /vm/#{inhost_name}/prep.json")
     expect(sshable).to receive(:_cmd) do |cmd, **kwargs|
       expect(cmd).to eq("sudo -u #{inhost_name} tee /vm/#{inhost_name}/prep.json")
-      expect(kwargs[:stdin]).to include('"vm_name": "test"', '"runner_metrics": true')
+      expect(kwargs[:stdin]).to include('"vm_name": "test"', '"runner_metrics": true', '"host_node": 1')
     end
     pr.write_params_json
   end

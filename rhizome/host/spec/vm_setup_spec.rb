@@ -1791,6 +1791,85 @@ NFTABLES_CONF
     end
   end
 
+  describe "#build_qemu_service with NUMA nodes" do
+    let(:vps) { instance_spy(VmPath, serial_log: "/vm/test/serial.log", cloudinit_img: "/vm/test/cloudinit.img") }
+
+    def qemu_setup(numa_nodes, hugepages: true, ib_devices: [])
+      setup = vs.class.new("test", hypervisor: "qemu", hugepages: hugepages, ib_devices: ib_devices, numa_nodes: numa_nodes)
+      allow(setup).to receive_messages(vp: vps, cpu_vendor: "GenuineIntel")
+      setup
+    end
+
+    def unit_lines(text)
+      text.gsub("\n", " \\\n").strip
+    end
+
+    it "binds the memory of each guest node to its host node, and puts the devices of each behind an expander bridge on that node" do
+      setup = qemu_setup([
+        {"host_node" => 0, "mem_gib" => 2, "pci_devices" => ["1c:00.0"]},
+        {"host_node" => 1, "mem_gib" => 2, "pci_devices" => ["9d:00.0"]},
+      ], ib_devices: [["9a:00.0", 214, 217]])
+      allow(File).to receive(:read).and_call_original
+      expect(File).to receive(:read).with("/sys/devices/system/node/node0/distance").and_return("10 21\n")
+      expect(setup).to receive(:_run_command).with("systemctl daemon-reload")
+
+      setup.send(:install_systemd_unit, 2, "1:1:1:2", 4, [], [], [["1c:00.0", 104], ["9d:00.0", 217]], "system.slice", 0, "ubuntu-noble")
+
+      expect(vps).to have_received(:write_systemd_service) { |content|
+        expect(content).to include(unit_lines(<<~QEMU))
+          -object thread-context,id=tc0,node-affinity=0
+          -object memory-backend-memfd,id=mem0,size=2G,hugetlb=on,hugetlbsize=1G,prealloc=on,share=on,host-nodes=0,policy=bind,prealloc-threads=16,prealloc-context=tc0
+          -object thread-context,id=tc1,node-affinity=1
+          -object memory-backend-memfd,id=mem1,size=2G,hugetlb=on,hugetlbsize=1G,prealloc=on,share=on,host-nodes=1,policy=bind,prealloc-threads=16,prealloc-context=tc1
+          -numa node,nodeid=0,memdev=mem0
+          -numa node,nodeid=1,memdev=mem1
+          -numa cpu,node-id=0,socket-id=0
+          -numa cpu,node-id=1,socket-id=1
+          -numa dist,src=0,dst=1,val=21
+          -m 4G
+        QEMU
+        expect(content).to include(unit_lines(<<~QEMU))
+          -device pxb-pcie,id=pxb0,bus_nr=64,numa_node=0,bus=pcie.0
+          -device pxb-pcie,id=pxb1,bus_nr=128,numa_node=1,bus=pcie.0
+          -device pcie-root-port,id=rp1,slot=1,chassis=1,bus=pxb0,hotplug=off
+          -device vfio-pci,host=0000:1c:00.0,bus=rp1,addr=0x0
+          -device pcie-root-port,id=rp2,slot=2,chassis=2,bus=pxb1,hotplug=off,x-speed=64,x-width=16
+          -device vfio-pci,host=0000:9d:00.0,bus=rp2,addr=0x0.0,multifunction=on
+          -device vfio-pci,host=0000:9a:00.0,bus=rp2,addr=0x0.1
+        QEMU
+      }
+    end
+
+    it "makes a single guest node of the host node of the gpus" do
+      setup = qemu_setup([{"host_node" => 1, "mem_gib" => 2, "pci_devices" => ["9d:00.0"]}])
+      expect(setup).to receive(:_run_command).with("systemctl daemon-reload")
+
+      setup.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [["9d:00.0", 217]], "system.slice", 0, "ubuntu-noble")
+
+      expect(vps).to have_received(:write_systemd_service) { |content|
+        expect(content).to include(unit_lines(<<~QEMU))
+          -object thread-context,id=tc0,node-affinity=1
+          -object memory-backend-memfd,id=mem0,size=2G,hugetlb=on,hugetlbsize=1G,prealloc=on,share=on,host-nodes=1,policy=bind,prealloc-threads=16,prealloc-context=tc0
+          -numa node,nodeid=0,memdev=mem0
+          -numa cpu,node-id=0,socket-id=0
+          -m 2G
+        QEMU
+        expect(content).to include(unit_lines(<<~QEMU))
+          -device pxb-pcie,id=pxb0,bus_nr=64,numa_node=0,bus=pcie.0
+          -device pcie-root-port,id=rp1,slot=1,chassis=1,bus=pxb0,hotplug=off
+        QEMU
+        expect(content).not_to include("-numa dist")
+      }
+    end
+
+    it "fails for guest NUMA nodes without hugepages" do
+      setup = qemu_setup([{"host_node" => 1, "mem_gib" => 2, "pci_devices" => ["9d:00.0"]}], hugepages: false)
+      expect {
+        setup.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [["9d:00.0", 217]], "system.slice", 0, "ubuntu-noble")
+      }.to raise_error RuntimeError, "BUG: guest NUMA nodes need hugepages"
+    end
+  end
+
   describe "#qemu_smp" do
     it "warns when max_vcpus does not match topology product" do
       expect { vs.send(:qemu_smp, "1:1:1:2", 3) }.to output(/Warning: max_vcpus=3 does not match topology product=2/).to_stderr

@@ -1511,6 +1511,15 @@ RSpec.describe Prog::Vm::Metal::Nexus do
     end
   end
 
+  describe "#write_params_json" do
+    it "passes vnuma from the frame" do
+      st.stack = [{"hugepages" => true, "vnuma" => true}]
+      expect(vm).to receive(:params_json).with(hugepages: true, vnuma: true).and_return("{}")
+      expect(sshable).to receive(:_cmd).with(/sudo -u vm[0-9a-z]+ tee/, stdin: "{}", log: :on_error)
+      nx.write_params_json
+    end
+  end
+
   describe "#update_spdk_dependency" do
     it "hops to wait after doing the work" do
       vm.incr_update_spdk_dependency

@@ -33,7 +33,8 @@ vm_setup = VmSetup.new(vm_name,
   firmware_version: params["firmware_version"],
   append_serial_console: params.fetch("append_serial_console", false),
   ib_devices: params.fetch("ib_devices", []),
-  runner_metrics: params.fetch("runner_metrics", false))
+  runner_metrics: params.fetch("runner_metrics", false),
+  numa_nodes: params.fetch("numa_nodes", []))
 
 if action == "delete"
   vm_setup.purge

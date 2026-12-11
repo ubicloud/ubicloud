@@ -86,7 +86,7 @@ class Vm < Sequel::Model
       project.get_ff_ipv6_disabled || vm_host.ipv6_disabled
     end
 
-    def params_json(swap_size_bytes: nil, hypervisor: nil, ch_version: nil, firmware_version: nil, hugepages: nil, runner_metrics: false)
+    def params_json(swap_size_bytes: nil, hypervisor: nil, ch_version: nil, firmware_version: nil, hugepages: nil, runner_metrics: false, vnuma: false)
       topo = cloud_hypervisor_cpu_topology
 
       project_public_keys = project.get_ff_vm_public_ssh_keys || []
@@ -126,7 +126,23 @@ class Vm < Sequel::Model
         ipv6_disabled: ipv6_disabled?,
         append_serial_console: location_id == Location::GITHUB_RUNNERS_ID,
         runner_metrics:,
+        numa_nodes: vnuma ? numa_nodes(topo) : [],
       )
+    end
+
+    def numa_nodes(topo)
+      devices = pci_devices.reject(&:is_nic)
+      gpu_count = devices.count(&:is_gpu)
+      return [] if gpu_count.zero?
+
+      nodes = devices.group_by(&:numa_node).sort_by(&:first)
+      fail "BUG: #{nodes.size} NUMA nodes for #{topo.packages} sockets" unless nodes.size == topo.packages
+
+      nodes.map do |numa_node, node_devices|
+        mem_gib, rest = (memory_gib * node_devices.count(&:is_gpu)).divmod(gpu_count)
+        fail "BUG: #{memory_gib} GiB don't split by the gpus of NUMA node #{numa_node}" unless rest.zero?
+        {host_node: numa_node, mem_gib:, pci_devices: node_devices.map(&:slot)}
+      end
     end
 
     RUNNER_STORAGE_TUNING = {
