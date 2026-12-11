@@ -69,6 +69,37 @@ RSpec.describe VmHostSlice do
     end
   end
 
+  describe ".create_with_allowed_cpus" do
+    it "creates a slice on the given cpus" do
+      slice = described_class.create_with_allowed_cpus("standard_two", vm_host, family: "standard", allowed_cpus: [4, 5], memory_gib: 4)
+      expect(slice.name).to eq("standard_two")
+      expect(slice.family).to eq("standard")
+      expect(slice.allowed_cpus_cgroup).to eq("4-5")
+      expect(slice.cores).to eq(1)
+      expect(slice.total_cpu_percent).to eq(200)
+      expect(slice.used_cpu_percent).to eq(0)
+      expect(slice.total_memory_gib).to eq(4)
+      expect(slice.used_memory_gib).to eq(0)
+      expect(slice.enabled).to be(false)
+      expect(slice.is_shared).to be(false)
+      expect(slice.ubid[..1]).to eq("vs")
+      expect(slice.vm_host.id).to eq(vm_host.id)
+      expect(slice.strand).to be_nil
+    end
+
+    it "creates a shared slice" do
+      slice = described_class.create_with_allowed_cpus("burstable", vm_host, family: "burstable", allowed_cpus: [4, 5], memory_gib: 4, is_shared: true)
+      expect(slice.is_shared).to be(true)
+    end
+
+    it "creates nothing if the cpus are taken" do
+      expect {
+        described_class.create_with_allowed_cpus("standard_two", vm_host, family: "standard", allowed_cpus: [3, 4], memory_gib: 4)
+      }.to raise_error(RuntimeError, "Not enough CPUs available.")
+      expect(described_class.where(name: "standard_two").count).to eq(0)
+    end
+  end
+
   describe "#allowed_cpus_cgroup" do
     it "returns the correct allowed_cpus_cgroup" do
       expect(vm_host_slice.allowed_cpus_cgroup).to eq("2-3")

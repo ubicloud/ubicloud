@@ -23,6 +23,27 @@ class VmHostSlice < Sequel::Model
     end.join(",")
   end
 
+  def self.create_with_allowed_cpus(name, vm_host, family:, allowed_cpus:, memory_gib:, is_shared: false)
+    DB.transaction do
+      vm_host_slice = create(
+        name:,
+        is_shared:,
+        family:,
+        cores: 0,
+        total_cpu_percent: 0,
+        used_cpu_percent: 0,
+        total_memory_gib: memory_gib,
+        used_memory_gib: 0,
+        vm_host_id: vm_host.id,
+      )
+
+      # This will update the CPU allocation as well as total_cpu_percent and cores values
+      vm_host_slice.set_allowed_cpus(allowed_cpus)
+
+      vm_host_slice
+    end
+  end
+
   # It allocates the CPUs to the slice and updates the slice's cores and total_cpu_percent
   # Input (allowed_cpus) should be a list of cpu numbers.
   def set_allowed_cpus(allowed_cpus)

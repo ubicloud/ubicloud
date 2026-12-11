@@ -206,7 +206,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
       # The secrets hold the storage KEKs. daemonizer2 keeps them off disk and
       # deletes them as soon as setup-vm has read them.
-      host.sshable.d_run(prep_unit_name, "sudo", "timeout", "--kill-after=60", "300", "host/bin/setup-vm", "prep", vm_name, stdin: secrets_json, log: :on_error)
+      host.sshable.d_run(prep_unit_name, "sudo", "timeout", "--kill-after=60", "300", *prep_command, stdin: secrets_json, log: :on_error)
     end
 
     nap 1
@@ -214,6 +214,13 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
   def prep_unit_name
     "prep_#{vm_name}"
+  end
+
+  def prep_command
+    slice = vm.vm_host_slice
+    return ["host/bin/setup-vm", "prep", vm_name] if slice.nil? || slice.is_shared
+
+    ["sh", "-c", 'host/bin/setup-slice prep "$1" "$2" & slice=$!; host/bin/setup-vm prep "$3" && wait "$slice"', "sh", slice.inhost_name, slice.allowed_cpus_cgroup, vm_name]
   end
 
   def write_params_json
