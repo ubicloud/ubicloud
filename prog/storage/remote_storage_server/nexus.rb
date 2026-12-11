@@ -68,6 +68,10 @@ class Prog::Storage::RemoteStorageServer::Nexus < Prog::Base
     PORT_RANGE.find { |port| !used.include?(port) } || fail("No free port for remote storage server")
   end
 
+  def transaction_around_run?
+    false
+  end
+
   label def start
     register_deadline("wait", 5 * 60, message: "finish starting remote storage server")
     # The source volume's vhost backend keeps running when its VM is stopped, so
@@ -113,8 +117,10 @@ class Prog::Storage::RemoteStorageServer::Nexus < Prog::Base
     if volume && volume.vm_host_id != remote_storage_server.vm_host_id
       sshable.cmd_json("sudo host/bin/detachable-volume delete :volume_id", volume_id: volume.ubid)
     end
-    remote_storage_server.destroy
-    pop "remote storage server destroyed"
+    start_transaction do
+      remote_storage_server.destroy
+      pop "remote storage server destroyed"
+    end
   end
 
   def sshable
