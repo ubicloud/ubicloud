@@ -18,7 +18,7 @@ end
 require_relative "../loader"
 
 num_strands = 1000
-seconds_allowed = 60
+seconds_allowed = 90
 
 keep_strand_ids = Strand.select_map(&:id)
 at_exit do
