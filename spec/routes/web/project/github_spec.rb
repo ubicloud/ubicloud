@@ -472,12 +472,12 @@ RSpec.describe Clover, "github" do
       end
 
       within("#runner-#{runner_with_run.ubid}") { click_link "CI" }
-      expect(page.title).to eq "Ubicloud - Workflow Run"
+      expect(page.title).to eq "Ubicloud - Run #456"
       expect(page).to have_css "h3", text: "Fix bug"
 
       visit "#{project.path}/github/#{installation.ubid}/runner"
       within("#runner-#{runner_with_run.ubid}") { click_link "test" }
-      expect(page.title).to eq "Ubicloud - Workflow Job"
+      expect(page.title).to eq "Ubicloud - Job #789"
       expect(page).to have_css "h3", text: "test"
     end
 
@@ -1103,7 +1103,7 @@ RSpec.describe Clover, "github" do
         expect(page).to have_current_path("#{run_path_prefix}/#{today}/1005/2")
 
         expect(page.status_code).to eq(200)
-        expect(page.title).to eq "Ubicloud - Workflow Run"
+        expect(page.title).to eq "Ubicloud - Run #1005"
         expect(page).to have_css ".auto-refresh"
         expect(page).to have_content "In progress"
         expect(page).to have_content "CI"
@@ -1164,7 +1164,7 @@ RSpec.describe Clover, "github" do
         expect(breadcrumbs).to eq [
           ["GitHub Runners", "#{project.path}/github"],
           ["Workflow Runs", runs_path],
-          ["Workflow Run", "#"],
+          ["Run #1005", "#"],
         ]
         expect(page).to have_no_css ".auto-refresh"
         expect(page).to have_content "Took 1m 30s"
@@ -1174,12 +1174,12 @@ RSpec.describe Clover, "github" do
 
         click_link "Completed job 21"
         expect(page).to have_current_path("#{run_path_prefix}/#{today - 2}/1005/2/21")
-        expect(page.title).to eq "Ubicloud - Workflow Job"
+        expect(page.title).to eq "Ubicloud - Job #21"
         expect(breadcrumbs).to eq [
           ["GitHub Runners", "#{project.path}/github"],
           ["Workflow Runs", runs_path],
-          ["Workflow Run", "#{run_path_prefix}/#{today - 2}/1005/2"],
-          ["Workflow Job", "#"],
+          ["Run #1005", "#{run_path_prefix}/#{today - 2}/1005/2"],
+          ["Job #21", "#"],
         ]
 
         within("nav[aria-label=Breadcrumb]") { click_link "Workflow Runs" }
@@ -1222,7 +1222,7 @@ RSpec.describe Clover, "github" do
 
           visit "#{run_path_prefix}/#{today}/1005/2/20"
           expect(page.status_code).to eq(200)
-          expect(page.title).to eq "Ubicloud - Workflow Job"
+          expect(page.title).to eq "Ubicloud - Job #20"
           expect(page).to have_no_css ".auto-refresh"
           expect(page).to have_css "h3", text: "Completed job 20"
           expect(page).to have_content "Failure"
@@ -1331,7 +1331,7 @@ RSpec.describe Clover, "github" do
           expect(page).to have_current_path("#{run_path_prefix}/#{today}/1005/2/30")
 
           expect(page.status_code).to eq(200)
-          expect(page.title).to eq "Ubicloud - Workflow Job"
+          expect(page.title).to eq "Ubicloud - Job #30"
           expect(page).to have_css ".auto-refresh"
           expect(page).to have_css "h3", text: "Runner job 30"
           expect(page).to have_content "In progress"

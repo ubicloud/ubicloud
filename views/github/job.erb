@@ -1,4 +1,4 @@
-<% @page_title = "Workflow Job" %>
+<% @page_title = "Job ##{@job.job_id}" %>
 
 <% run = @run
    job = @job
@@ -16,7 +16,7 @@
   "github/tabbar",
   parent_breadcrumbs: [
     ["Workflow Runs", "#{repository_path}/runs"],
-    ["Workflow Run", run_path]
+    ["Run ##{run.run_id}", run_path]
   ]
 ) %>
 
