@@ -231,6 +231,38 @@ class Clover
             view "github/job-metrics"
           end
 
+          r.on web?, "cache-storage" do
+            r.get true do
+              view "github/cache-storage"
+            end
+
+            r.post true do
+              handle_validation_failure("github/cache-storage")
+              extra_gib = typecast_params.int!("extra_cache_storage_gib")
+              prepayment = DB.transaction do
+                repository.lock!
+                current_extra_gib = repository.extra_cache_storage_gib || 0
+                max_extra_gib = GithubRepository.self_serve_extra_cache_storage_limit_gib
+                step_gib = GithubRepository.cache_storage_step_gib
+                if extra_gib <= current_extra_gib
+                  fail Validation::ValidationFailed.new({extra_cache_storage_gib: "must be more than the current additional storage of #{current_extra_gib} GB"})
+                elsif (extra_gib - current_extra_gib) % step_gib != 0
+                  fail Validation::ValidationFailed.new({extra_cache_storage_gib: "must increase in steps of #{step_gib} GB, such as #{current_extra_gib + step_gib} GB"})
+                elsif extra_gib > max_extra_gib
+                  fail Validation::ValidationFailed.new({extra_cache_storage_gib: "must be at most #{max_extra_gib} GB. To get more, send a support request."})
+                end
+
+                audit_log(repository, "increase_cache_storage")
+                repository.increase_cache_storage(extra_gib)
+              end
+
+              notice = "Additional cache storage of #{repository.name} increased to #{extra_gib} GB"
+              notice += " and #{money(prepayment.amount)} charged to your card" if prepayment
+              flash["notice"] = notice
+              r.redirect @installation, "/cache"
+            end
+          end
+
           r.get web?, "runs" do
             limit = 25
             run_id, run_attempt = typecast_params.pos_int(%w[run_id run_attempt].freeze)

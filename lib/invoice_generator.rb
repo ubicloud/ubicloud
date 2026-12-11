@@ -7,6 +7,7 @@ class InvoiceGenerator
   include InvoiceRules
 
   CURRENT_INVOICE_VERSION = 2
+  MONTHLY_CAP_MINUTES = 672 * 60
 
   def initialize(begin_time, end_time, save_result: false, project_ids: [], discounts_and_credits_hashes: nil, eur_rate: nil, billing_info: nil)
     @begin_time = begin_time
@@ -287,11 +288,10 @@ class InvoiceGenerator
       slot ? [br.resource_id, slot] : br.id
     end
 
-    monthly_cap = 672 * 60
     groups.flat_map do |_, group|
       group_raw_durations = group.map { it.duration(@begin_time, @end_time).ceil }
       group_total_duration = group_raw_durations.sum
-      scale_factor = [monthly_cap.fdiv(group_total_duration), 1.0].min
+      scale_factor = [MONTHLY_CAP_MINUTES.fdiv(group_total_duration), 1.0].min
       group.zip(group_raw_durations).map do |br, raw_duration|
         duration = (raw_duration * scale_factor).round
         {

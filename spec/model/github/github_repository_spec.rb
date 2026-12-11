@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "stripe"
 require_relative "../spec_helper"
 
 RSpec.describe GithubRepository do
@@ -139,6 +140,60 @@ RSpec.describe GithubRepository do
       github_repository.update_extra_cache_storage_gib(300)
       expect(github_repository.reload.extra_cache_storage_gib).to eq(300)
       expect(github_repository.active_billing_record).to be_nil
+    end
+  end
+
+  describe "cache storage increase" do
+    let(:project) { github_repository.installation.project }
+
+    it "prices extra storage per month" do
+      expect(described_class.cache_storage_monthly_price(25)).to eq(1.0)
+    end
+
+    it "prices extra storage until the end of the month" do
+      expect(described_class.cache_storage_price_until_month_end(25, now: Time.utc(2026, 12, 11, 12))).to eq(0.73)
+      expect(described_class.cache_storage_price_until_month_end(50, now: Time.utc(2026, 12, 1))).to eq(2.0)
+      expect(described_class.cache_storage_price_until_month_end(25, now: Time.utc(2026, 12, 25))).to eq(0.25)
+    end
+
+    it "charges at least the minimum for the prepayment" do
+      expect(described_class.cache_storage_prepayment_amount(25, now: Time.utc(2026, 12, 11, 12))).to eq(0.73)
+      expect(described_class.cache_storage_prepayment_amount(25, now: Time.utc(2026, 12, 25))).to eq(0.5)
+    end
+
+    it "increases the limit without a charge if billing is not enabled" do
+      github_repository.update(extra_cache_storage_gib: 30)
+      expect(github_repository.prepayment_required?).to be false
+      expect(github_repository.increase_cache_storage(55)).to be_nil
+      expect(github_repository.reload.extra_cache_storage_gib).to eq(55)
+      expect(Prepayment.count).to eq(0)
+    end
+
+    it "increases the limit without a charge if the project is not billable" do
+      project.update(billable: false)
+      allow(Config).to receive(:stripe_secret_key).and_return("secret_key")
+      expect(github_repository.prepayment_required?).to be false
+    end
+
+    it "charges the prepayment and increases the limit" do
+      project.update(billing_info_id: BillingInfo.create(stripe_id: "cs_1234567890").id)
+      PaymentMethod.create(billing_info_id: project.billing_info_id, stripe_id: "pm_1")
+      allow(Config).to receive(:stripe_secret_key).and_return("secret_key")
+      payment_intents_service = instance_double(Stripe::PaymentIntentService)
+      allow(StripeClient).to receive(:payment_intents).and_return(payment_intents_service)
+      amount = described_class.cache_storage_prepayment_amount(50)
+      # rubocop:disable RSpec/VerifiedDoubles
+      expect(payment_intents_service).to receive(:create).with(hash_including(amount: (amount * 100).round, currency: "usd", description: "Prepaid cache storage for test-owner/test"))
+        .and_return(double(Stripe::PaymentIntent, status: "succeeded", id: "pi_1234567890"))
+      # rubocop:enable RSpec/VerifiedDoubles
+
+      expect(github_repository.prepayment_required?).to be true
+      prepayment = github_repository.increase_cache_storage(50)
+      expect(github_repository.reload.extra_cache_storage_gib).to eq(50)
+      expect(github_repository.active_billing_record.amount).to eq(50)
+      expect(prepayment).to eq(Prepayment.first)
+      expect(prepayment.project_id).to eq(project.id)
+      expect(prepayment.amount).to eq(amount)
     end
   end
 

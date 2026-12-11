@@ -134,6 +134,7 @@ class Clover < Roda
     enable_cache_scope
     enable_premium
     enable_ssl
+    increase_cache_storage
     promote_read_replica
     recycle
     remove_account

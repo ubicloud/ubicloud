@@ -11,6 +11,37 @@ class Prepayment < Sequel::Model
     where :remaining, Sequel[:amount] > 0
   end
 
+  def self.charge(project, amount:, name:)
+    billing_info = project.billing_info
+    errors = []
+    billing_info.payment_methods.each do |pm|
+      payment_intent = StripeClient.payment_intents.create({
+        amount: (amount * 100).round,
+        currency: "usd",
+        confirm: true,
+        off_session: true,
+        customer: billing_info.stripe_id,
+        payment_method: pm.stripe_id,
+        description: name,
+        metadata: {project: project.ubid},
+      })
+    rescue Stripe::CardError => e
+      errors << e.message
+    else
+      unless payment_intent.status == "succeeded"
+        errors << "Payment #{payment_intent.id} has status #{payment_intent.status}"
+        next
+      end
+
+      Clog.emit("Prepayment charged", {prepayment_charged: {project: project.ubid, payment_method: pm.ubid, amount:, intent_id: payment_intent.id}})
+      project.verify_by_payment(amount)
+      return create(project_id: project.id, name:, amount:, stripe_payment_intent_id: payment_intent.id)
+    end
+
+    Clog.emit("Prepayment not charged", {prepayment_not_charged: {project: project.ubid, amount:, errors:}})
+    fail CloverError.new(400, "PaymentFailed", "We could not charge your card: #{errors.empty? ? "no payment method" : errors.join(" ")}")
+  end
+
   def before_validation
     self.initial_amount = amount if new?
     super

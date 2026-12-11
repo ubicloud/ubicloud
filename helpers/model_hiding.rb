@@ -22,7 +22,7 @@ class Clover < Roda
         ::FirewallRule => [:cidr_for_source_type, :protocol_and_range_for_port_type, :port_options, :source_options],
         ::GithubCacheEntry => [:presigned_url_expires_in],
         ::GithubInstallation => [:with_github_installation_id],
-        ::GithubRepository => [:cache_size_limit],
+        ::GithubRepository => [:cache_size_limit, :cache_storage_monthly_price, :cache_storage_price_until_month_end, :cache_storage_step_gib, :self_serve_extra_cache_storage_limit_gib],
         ::GithubRunner => [:victoria_metrics_client],
         ::InferenceEndpoint => [:is_public],
         ::InferenceRouterModel => [:where],

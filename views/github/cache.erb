@@ -56,6 +56,15 @@
                 <td colspan="6" class="py-3 pl-4 pr-4 bg-gray-50">
                   <div class="flex items-center justify-end gap-3">
                     <%== part(
+                      "components/button",
+                      text: "Increase Limit",
+                      icon: "hero-plus",
+                      extra_class: "gap-x-1.5",
+                      link: "#{path(@installation)}/repository/#{repository.ubid}/cache-storage",
+                      attributes: {id: "increase-cache-storage-#{repository.ubid}"}
+                    ) %>
+
+                    <%== part(
                       "components/delete_button",
                       url: "#{path(@installation)}/repository/#{repository.ubid}/cache",
                       text: "Delete All",

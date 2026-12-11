@@ -687,6 +687,130 @@ RSpec.describe Clover, "github" do
     end
   end
 
+  describe "cache storage" do
+    let(:cache_storage_path) { "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/cache-storage" }
+
+    def enable_billing
+      project.update(billing_info_id: BillingInfo.create(stripe_id: "cs_1234567890").id)
+      allow(Config).to receive(:stripe_secret_key).and_return("secret_key")
+    end
+
+    def increase_cache_storage(extra_gib)
+      fill_in "extra_cache_storage_gib", with: extra_gib
+      click_button "Increase Limit"
+    end
+
+    it "increases the limit without a charge if billing is not enabled" do
+      GithubCacheEntry.create(key: "k1", version: "v1", scope: "main", repository_id: repository.id, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b", committed_at: Time.now, size: 800)
+      visit "#{project.path}/github/#{installation.ubid}/cache"
+      find("tr#cache-actions-#{repository.ubid}.hidden #increase-cache-storage-#{repository.ubid}").click
+
+      expect(page.title).to eq "Ubicloud - Cache Storage"
+      expect(page).to have_content "The cache storage limit is 100 GB: 100 GB free storage and 0 GB additional storage. You can have up to 500 GB additional storage, in steps of 25 GB."
+      expect(page).to have_no_content "per month"
+      field = find_field("extra_cache_storage_gib", with: "0")
+      expect([field[:min], field[:max], field[:step]]).to eq(%w[0 500 25])
+      increase_cache_storage(50)
+
+      expect(page.title).to eq "Ubicloud - Caches"
+      expect(page).to have_flash_notice("Additional cache storage of test-user/test-repo increased to 50 GB")
+      expect(page).to have_content "800 B used of 150 GB"
+      expect(repository.reload.extra_cache_storage_gib).to eq(50)
+      expect(DB[:audit_log].where(action: "increase_cache_storage").count).to eq(1)
+      expect(Prepayment.count).to eq(0)
+    end
+
+    it "charges the prepayment and increases the limit" do
+      enable_billing
+      PaymentMethod.create(billing_info_id: project.billing_info_id, stripe_id: "pm_1")
+      payment_intents_service = instance_double(Stripe::PaymentIntentService)
+      allow(StripeClient).to receive(:payment_intents).and_return(payment_intents_service)
+      price = GithubRepository.cache_storage_price_until_month_end(25)
+      amount = GithubRepository.cache_storage_prepayment_amount(25)
+      # rubocop:disable RSpec/VerifiedDoubles
+      expect(payment_intents_service).to receive(:create).with(hash_including(amount: (amount * 100).round, customer: "cs_1234567890", payment_method: "pm_1"))
+        .and_return(double(Stripe::PaymentIntent, status: "succeeded", id: "pi_1234567890"))
+      # rubocop:enable RSpec/VerifiedDoubles
+
+      visit cache_storage_path
+      expect(page).to have_content "Additional storage costs $1.00 for each 25 GB per month."
+      expect(page).to have_content "Today, this is $%0.02f for each 25 GB. The minimum charge is $0.50." % price
+      increase_cache_storage(25)
+
+      expect(page).to have_flash_notice("Additional cache storage of test-user/test-repo increased to 25 GB and $%0.02f charged to your card" % amount)
+      expect(repository.reload.extra_cache_storage_gib).to eq(25)
+      expect(Prepayment.first.amount).to eq(amount)
+    end
+
+    it "shows an error and keeps the limit if the card is declined" do
+      enable_billing
+      PaymentMethod.create(billing_info_id: project.billing_info_id, stripe_id: "pm_1")
+      payment_intents_service = instance_double(Stripe::PaymentIntentService)
+      allow(StripeClient).to receive(:payment_intents).and_return(payment_intents_service)
+      expect(payment_intents_service).to receive(:create).and_raise(Stripe::CardError.new("Your card was declined.", {}))
+
+      visit cache_storage_path
+      increase_cache_storage(25)
+
+      expect(page.title).to eq "Ubicloud - Cache Storage"
+      expect(page).to have_flash_error("We could not charge your card: Your card was declined.")
+      expect(repository.reload.extra_cache_storage_gib).to be_nil
+      expect(DB[:audit_log].where(action: "increase_cache_storage").count).to eq(0)
+    end
+
+    it "does not increase the limit again if the limit changed after the page loaded" do
+      visit cache_storage_path
+      repository.update(extra_cache_storage_gib: 25)
+      increase_cache_storage(25)
+
+      expect(page.title).to eq "Ubicloud - Cache Storage"
+      expect(page).to have_content "must be more than the current additional storage of 25 GB"
+      expect(repository.reload.extra_cache_storage_gib).to eq(25)
+    end
+
+    it "does not decrease the additional storage or increase it out of 25 GB steps" do
+      repository.update(extra_cache_storage_gib: 50)
+      visit cache_storage_path
+      increase_cache_storage(25)
+
+      expect(page.title).to eq "Ubicloud - Cache Storage"
+      expect(page).to have_content "must be more than the current additional storage of 50 GB"
+      expect(page).to have_field("extra_cache_storage_gib", with: "25")
+
+      increase_cache_storage(60)
+      expect(page).to have_content "must increase in steps of 25 GB, such as 75 GB"
+      expect(repository.reload.extra_cache_storage_gib).to eq(50)
+      expect(DB[:audit_log].where(action: "increase_cache_storage").count).to eq(0)
+    end
+
+    it "does not increase the limit above the self-service maximum" do
+      visit cache_storage_path
+      increase_cache_storage(525)
+
+      expect(page.title).to eq "Ubicloud - Cache Storage"
+      expect(page).to have_content "must be at most 500 GB. To get more, send a support request."
+      expect(repository.reload.extra_cache_storage_gib).to be_nil
+      expect(DB[:audit_log].where(action: "increase_cache_storage").count).to eq(0)
+    end
+
+    it "asks for a credit card if the project has none" do
+      enable_billing
+      visit cache_storage_path
+
+      expect(page).to have_content "Add a credit card on the billing page to add cache storage."
+      expect(page).to have_no_button "Increase Limit"
+    end
+
+    it "shows the self-service maximum" do
+      repository.update(extra_cache_storage_gib: 490)
+      visit cache_storage_path
+
+      expect(page).to have_content "The additional storage cannot increase more, because the self-service maximum is 500 GB."
+      expect(page).to have_content "To get more than 500 GB additional storage, send a support request to support@ubicloud.com."
+      expect(page).to have_no_button "Increase Limit"
+    end
+  end
+
   describe "repositories" do
     let(:repositories_path) { "#{project.path}/github/#{installation.ubid}/repository" }
 

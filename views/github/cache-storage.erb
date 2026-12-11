@@ -1,0 +1,77 @@
+<% @page_title = "Cache Storage" %>
+
+<%== render("github/tabbar") %>
+
+<% default_gib = @installation.cache_storage_gib
+   extra_gib = @repository.extra_cache_storage_gib || 0
+   prepayment_required = @repository.prepayment_required?
+   step_gib = GithubRepository.cache_storage_step_gib
+   limit_gib = GithubRepository.self_serve_extra_cache_storage_limit_gib
+   max_extra_gib = extra_gib + (limit_gib - extra_gib) / step_gib * step_gib %>
+
+<div class="grid grid-cols-1 gap-6">
+  <div>
+    <h3 class="text-2xl font-bold leading-7 text-gray-900 sm:truncate sm:tracking-tight">
+      <%= @repository.name %>
+    </h3>
+
+    <p id="cache-storage-summary" class="mt-2 text-sm text-gray-500">
+      The cache storage limit is <%= default_gib + extra_gib %> GB: <%= default_gib %> GB free storage and
+      <%= extra_gib %> GB additional storage. You can have up to <%= limit_gib %> GB additional storage, in steps of
+      <%= step_gib %> GB.
+      <% if prepayment_required %>
+        Additional storage costs <%= money(GithubRepository.cache_storage_monthly_price(step_gib)) %> for each
+        <%= step_gib %> GB per month.
+      <% end %>
+    </p>
+  </div>
+
+  <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
+    <div class="px-4 py-5 sm:p-6 space-y-4">
+      <% if max_extra_gib <= extra_gib %>
+        <p class="text-sm text-gray-700">
+          The additional storage cannot increase more, because the self-service maximum is <%= limit_gib %> GB.
+        </p>
+      <% elsif prepayment_required && @project.payment_methods_dataset.empty? %>
+        <p class="text-sm text-gray-700">
+          Add a credit card on the
+          <a href="<%= @project.path %>/billing" class="font-semibold text-orange-600 hover:text-orange-700">billing page</a>
+          to add cache storage.
+        </p>
+      <% else %>
+        <% form(action: "#{path(@installation)}/repository/#{@repository.ubid}/cache-storage", method: :post) do %>
+          <div class="gap-6 sm:flex sm:items-end sm:justify-between">
+            <div class="flex-grow">
+              <%== part(
+                "components/form/text",
+                name: "extra_cache_storage_gib",
+                type: "number",
+                label: "Additional storage (GB)",
+                value: extra_gib,
+                attributes: {required: true, min: extra_gib, max: max_extra_gib, step: step_gib}
+              ) %>
+            </div>
+
+            <div class="mt-5 sm:ml-6 sm:mt-0 sm:flex sm:flex-shrink-0 sm:items-center">
+              <%== part("components/form/submit_button", text: "Increase Limit") %>
+            </div>
+          </div>
+        <% end %>
+
+        <% if prepayment_required %>
+          <p id="cache-storage-charge" class="text-sm text-gray-500">
+            When you add storage, we charge your card now for the new storage until the end of this month. Today, this
+            is <%= money(GithubRepository.cache_storage_price_until_month_end(step_gib)) %> for each <%= step_gib %> GB.
+            The minimum charge is <%= money(Config.minimum_invoice_charge_threshold) %>. Your monthly invoice shows this
+            payment as prepaid, and we charge the next months on the monthly invoice.
+          </p>
+        <% end %>
+      <% end %>
+
+      <p class="text-sm text-gray-500">
+        To get more than <%= limit_gib %> GB additional storage, send a support request to
+        <a href="mailto:support@ubicloud.com" class="font-semibold text-orange-600 hover:text-orange-700">support@ubicloud.com</a>.
+      </p>
+    </div>
+  </div>
+</div>

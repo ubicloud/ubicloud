@@ -63,6 +63,47 @@ class GithubRepository < Sequel::Model
     end
   end
 
+  def self.cache_storage_step_gib
+    25
+  end
+
+  def self.self_serve_extra_cache_storage_limit_gib
+    500
+  end
+
+  def self.cache_storage_unit_price
+    BillingRate.unit_price_from_resource_properties("GitHubCacheStorage", "standard", "global")
+  end
+
+  def self.cache_storage_monthly_price(gib)
+    (gib * cache_storage_unit_price * InvoiceGenerator::MONTHLY_CAP_MINUTES).round(2)
+  end
+
+  def self.cache_storage_price_until_month_end(gib, now: Time.now)
+    now = now.utc
+    next_month = Date.new(now.year, now.month) >> 1
+    minutes = [(Time.utc(next_month.year, next_month.month) - now) / 60, InvoiceGenerator::MONTHLY_CAP_MINUTES].min
+    (gib * minutes * cache_storage_unit_price).round(2)
+  end
+
+  def self.cache_storage_prepayment_amount(gib, now: Time.now)
+    [cache_storage_price_until_month_end(gib, now:), Config.minimum_invoice_charge_threshold].max
+  end
+
+  def prepayment_required?
+    project = installation.project
+    !!(project.billable && Config.stripe_secret_key)
+  end
+
+  def increase_cache_storage(extra_gib)
+    added_gib = extra_gib - (extra_cache_storage_gib || 0)
+    if prepayment_required?
+      prepayment = Prepayment.charge(installation.project, amount: self.class.cache_storage_prepayment_amount(added_gib), name: "Prepaid cache storage for #{name}")
+    end
+    update_extra_cache_storage_gib(extra_gib)
+    prepayment
+  end
+
   def use_temporary_credentials?
     access_key == TEMPORARY_CREDENTIALS
   end
