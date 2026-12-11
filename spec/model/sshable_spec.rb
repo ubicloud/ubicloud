@@ -37,6 +37,11 @@ RSpec.describe Sshable do
     expect(described_class[sa.id].keys.map(&:public_key)).to eq [p384.public_key]
   end
 
+  it "hides host keys in #inspect" do
+    sa.host_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKey"]
+    expect(sa.inspect).not_to include("host_keys")
+  end
+
   it "opens SSH connections with Nagle's algorithm off" do
     socket = instance_double(Socket)
     expect(Socket).to receive(:tcp).with("test.localhost", 22, "192.0.2.1", nil, connect_timeout: 10).and_return(socket)

@@ -12,7 +12,7 @@ class Sshable < Sequel::Model
   # in sshable_spec.rb.
   unrestrict_primary_key
 
-  plugin ResourceMethods, encrypted_columns: [:raw_private_key_1, :raw_private_key_2]
+  plugin ResourceMethods, redacted_columns: :host_keys, encrypted_columns: [:raw_private_key_1, :raw_private_key_2]
 
   SSH_CONNECTION_ERRORS = [
     Net::SSH::Disconnect,
