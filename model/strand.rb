@@ -351,10 +351,12 @@ RETURNING *",
             save_changes(validate: false)
             @exited = true
           else
-            save_changes
-            # No parent Strand to reap here, so self-reap.
-            semaphores_dataset.delete
-            destroy
+            DB.transaction do
+              save_changes
+              # No parent Strand to reap here, so self-reap.
+              semaphores_dataset.delete
+              destroy
+            end
             @deleted = true
           end
         else
