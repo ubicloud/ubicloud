@@ -5,6 +5,7 @@ require "bundler/setup" if defined?(Gem) && File.directory?(File.expand_path("..
 # simplecov:enable
 require "fileutils"
 require "open3"
+require "pathname"
 require "shellwords"
 require_relative "command"
 
