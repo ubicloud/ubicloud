@@ -758,46 +758,12 @@ RSpec.describe Clover, "github" do
   end
 
   describe "repositories" do
-    let(:repositories_path) { "#{project.path}/github/#{installation.ubid}/repository" }
-
-    it "shows empty state if the installation has no repositories" do
-      visit "#{project.path}/github/#{installation.ubid}/runner"
-      click_link "Repositories"
-      expect(page).to have_current_path(repositories_path)
-
-      expect(page.status_code).to eq(200)
-      expect(page.title).to eq "Ubicloud - Repositories"
-      expect(active_tab).to eq ["Repositories"]
-      expect(page).to have_content "No Repositories"
-    end
-
-    it "lists repositories for the installation with links to their workflow runs and job metrics" do
-      other_repository = GithubRepository.create(name: "test-user/another-repo", installation_id: installation.id)
-      repository
-      other_installation = GithubInstallation.create(installation_id: 456, name: "other-user", type: "User", project_id: project.id)
-      GithubRepository.create(name: "other-user/other-repo", installation_id: other_installation.id)
-      GithubRepository.create(name: "test-user/no-runner-repo", installation_id: installation.id, last_job_at: GithubRepository::NO_RUNNER_LAST_JOB_CUTOFF - 1)
-
-      visit repositories_path
-      expect(page.all("#repositories tbody tr").map { it[:id] }).to eq ["repository-#{other_repository.ubid}", "repository-#{repository.ubid}"]
-      expect(page.all("#repositories tbody td").map(&:text)).to eq [
-        "test-user/another-repo", "Workflow Runs", "Job Metrics",
-        "test-user/test-repo", "Workflow Runs", "Job Metrics",
-      ]
-
-      within("#repository-#{repository.ubid}") { click_link "Workflow Runs" }
-      expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/runs?repository=#{repository.ubid}")
+    it "redirects the repositories page to the workflow runs page" do
+      visit "#{project.path}/github/#{installation.ubid}/repository"
+      expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/runs")
       expect(page.title).to eq "Ubicloud - Workflow Runs"
-      expect(active_tab).to eq ["Workflow Runs"]
-
-      click_link "Repositories"
-      within("#repository-#{repository.ubid}") { click_link "Job Metrics" }
-      expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/analytics?repository=#{repository.ubid}")
-      expect(page.title).to eq "Ubicloud - Analytics"
-      expect(active_tab).to eq ["Analytics"]
-
-      click_link "Caches"
-      expect(active_tab).to eq ["Caches"]
+      expect(page.all("nav[aria-label=Tabs] a").map(&:text)).to eq ["Active Runners", "Workflow Runs", "Analytics", "Caches", "Settings"]
+      expect(page).to have_content "No workflow runs"
     end
   end
 
@@ -927,6 +893,7 @@ RSpec.describe Clover, "github" do
       expect(row).to have_content "Queued"
       expect(row).to have_content(/Queued for 1m \d+s/)
       expect(row).to have_content "Created 1 minute ago"
+      expect(row.all("span", exact_text: "1 minute ago").map { it[:title] }).to eq [(now - 65).getutc.strftime("%Y-%m-%d %H:%M:%S UTC")] * 2
       expect(row).to have_no_css "a.font-mono"
 
       row = find_by_id("run-1005-2")
@@ -1022,6 +989,8 @@ RSpec.describe Clover, "github" do
         create_completed_run(2501, repository_id: other_repository.id, completed_at: now - 100)
         create_completed_run(502, completed_at: nil)
         GithubRepository.create(name: "test-user/no-runner-repo", installation_id: installation.id, last_job_at: GithubRepository::NO_RUNNER_LAST_JOB_CUTOFF - 1)
+        other_installation = GithubInstallation.create(installation_id: 456, name: "other-user", type: "User", project_id: project.id)
+        GithubRepository.create(name: "other-user/other-repo", installation_id: other_installation.id, last_job_at: now)
 
         visit "#{project.path}/github/#{installation.ubid}/runner"
         click_link "Workflow Runs"
