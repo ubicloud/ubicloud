@@ -909,7 +909,7 @@ RSpec.describe Clover, "github" do
       create_active_run(1003, status: "completed", conclusion: nil, completed_at: now - 10, commit_hash: "b" * 40, commit_message: "")
       create_completed_run(503, conclusion: "failure", head_branch: "main", commit_hash: "c" * 40, commit_message: "Fix bug\n\nLonger description")
       create_completed_run(502, conclusion: "action_required", run_started_at: nil, duration: nil)
-      create_completed_run(501, conclusion: "cancelled", commit_hash: "d" * 40)
+      create_completed_run(501, conclusion: "cancelled", commit_hash: "d" * 40, actor_login: "dependabot[bot]")
 
       visit runs_path
 
@@ -917,6 +917,7 @@ RSpec.describe Clover, "github" do
       expect(page).to have_css ".auto-refresh"
       expect(run_ids).to eq %w[run-1006-1 run-1005-2 run-1004-1 run-1003-1 run-503-1 run-502-1 run-501-1]
       expect(page).to have_link "Older Runs", href: "?date=#{Time.now.utc.to_date - 7}"
+      expect(page.all("#workflow-runs th").map(&:text)).to eq ["Workflow Run", "Trigger", "Branch / Commit", "Timing"]
 
       row = find_by_id("run-1006-1")
       expect(row).to have_content "Queued"
@@ -927,7 +928,9 @@ RSpec.describe Clover, "github" do
       row = find_by_id("run-1005-2")
       expect(row).to have_content "pull_request by alice"
       expect(row).to have_link "alice", href: "https://github.com/alice"
+      expect(row).to have_css "img[src='https://github.com/alice.png?size=32']"
       expect(row).to have_content "In progress"
+      expect(row).to have_css "[title='In progress'] .animate-spin"
       expect(row).to have_content "contributor:feature"
       expect(row).to have_link "aaaaaaa", href: "https://github.com/contributor/test-repo/commit/#{"a" * 40}"
       expect(row).to have_no_content "Details"
@@ -936,6 +939,7 @@ RSpec.describe Clover, "github" do
 
       row = find_by_id("run-1004-1")
       expect(row).to have_content "Success"
+      expect(row).to have_css ".text-green-600[title=Success] svg"
       expect(row).to have_content "Took 1m 30s"
       expect(row).to have_no_content "contributor"
 
@@ -953,12 +957,15 @@ RSpec.describe Clover, "github" do
 
       row = find_by_id("run-502-1")
       expect(row).to have_content "Action required"
+      expect(row).to have_css ".text-yellow-500[title='Action required'] svg"
       expect(row).to have_no_content "Took"
       expect(row).to have_content "Created just now"
 
       row = find_by_id("run-501-1")
       expect(row).to have_content "Cancelled"
       expect(row).to have_link "ddddddd"
+      expect(row).to have_link "dependabot[bot]", href: "https://github.com/dependabot[bot]"
+      expect(row).to have_no_css "img"
     end
 
     it "paginates through active and completed workflow runs" do
@@ -1228,7 +1235,7 @@ RSpec.describe Clover, "github" do
           expect(page).to have_content "Failure"
           expect(page).to have_content "pull_request by alice"
           expect(page).to have_link "alice", href: "https://github.com/alice"
-          expect(page).to have_content(/feature\s+\|\s+aaaaaaa Fix bug/)
+          expect(page).to have_content(/feature\s+aaaaaaa Fix bug/)
           expect(page).to have_link "aaaaaaa", href: "https://github.com/#{repository.name}/commit/#{"a" * 40}"
           expect(page).to have_no_content "Longer explanation"
           expect(page).to have_link "View on GitHub", href: "https://github.com/#{repository.name}/actions/runs/1005/job/20"

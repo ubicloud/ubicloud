@@ -1,0 +1,13 @@
+<%# locals: (run:) %>
+
+<% text, _, icon, color = github_workflow_run_status_label(run) %>
+
+<span class="flex size-5 shrink-0 items-center justify-center <%= color %>" title="<%= text %>">
+  <% if icon == "spinner" %>
+    <span class="size-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
+  <% else %>
+    <%== part("components/icon", name: icon, classes: "size-5") %>
+  <% end %>
+
+  <span class="sr-only"><%= text %></span>
+</span>
