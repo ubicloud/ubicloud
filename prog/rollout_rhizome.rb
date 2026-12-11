@@ -174,10 +174,13 @@ class Prog::RolloutRhizome < Prog::Base
   label def rollout_next
     nap_until(next_runner_time)
 
-    unless (next_vm_host_id = remaining_host_ids.shift)
+    unavailable_ids = Strand.where(id: remaining_host_ids, label: "unavailable").select_map(:id)
+    available_ids = remaining_host_ids - unavailable_ids
+    unless (next_vm_host_id = available_ids.first || remaining_host_ids.first)
       hop_destroy
     end
 
+    remaining_host_ids.delete(next_vm_host_id)
     install_rhizome(next_vm_host_id)
     strand.modified!(:stack)
     hop_wait
