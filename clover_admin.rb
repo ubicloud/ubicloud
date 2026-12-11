@@ -1149,6 +1149,20 @@ class CloverAdmin < Roda
         run(&:power_on)
       end
 
+      action "enable_rescue", "Enable Rescue" do
+        flash "Rescue system enabled for the next boot of VmHost"
+        allow_if { it.provider_name == HostProvider::HETZNER_PROVIDER_NAME }
+        param :hetzner_ssh_public_key,
+          typecast: :nonempty_str!,
+          type: "select",
+          label: "SSH key",
+          add_blank: true,
+          options: ->(obj) { obj.provider.api.ssh_keys.map { ["#{it["name"]} (#{it["fingerprint"]})", it["data"]] } }
+        run do |obj, hetzner_ssh_public_key|
+          obj.provider.api.enable_rescue(hetzner_ssh_public_key:)
+        end
+      end
+
       action "power_status", "Power Status" do
         type :content
         allow_if { it.provider_api? }

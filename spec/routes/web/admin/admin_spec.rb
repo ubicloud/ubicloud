@@ -1783,6 +1783,53 @@ RSpec.describe CloverAdmin do
     expect(page.title).to eq "Ubicloud Admin - VmHost #{vmh.ubid}"
   end
 
+  it "supports enabling the rescue system of Hetzner VmHosts" do
+    vmh = Prog::Vm::HostNexus.assemble("127.0.0.2").subject
+    HostProvider.create do
+      it.id = vmh.id
+      it.server_identifier = "123"
+      it.provider_name = HostProvider::HETZNER_PROVIDER_NAME
+    end
+    allow(Config).to receive_messages(
+      hetzner_connection_string: "https://robot-ws.your-server.de",
+      hetzner_user: "user1",
+      hetzner_password: "pass",
+    )
+    ssh_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA ops"
+    stub_request(:get, "https://robot-ws.your-server.de/key")
+      .to_return(status: 200, body: JSON.generate([{key: {name: "ops", fingerprint: "aa:bb", data: ssh_key}}]))
+    rescue_request = stub_request(:post, "https://robot-ws.your-server.de/boot/123/rescue")
+      .with(body: "os=linux&authorized_key=65%3Aab%3A37%3Ad3%3A1a%3A46%3Adb%3A4f%3A63%3Ac2%3A36%3A1f%3A82%3A93%3A87%3Ad6")
+      .to_return(status: 200, body: "")
+
+    fill_in "UBID, UUID, or prefix:term", with: vmh.ubid
+    click_button "Show Object"
+    click_link "Enable Rescue"
+    select "ops (aa:bb)", from: "SSH key"
+    click_button "Enable Rescue"
+    expect(page).to have_flash_notice("Rescue system enabled for the next boot of VmHost")
+    expect(page.title).to eq "Ubicloud Admin - VmHost #{vmh.ubid}"
+    expect(rescue_request).to have_been_requested
+  end
+
+  it "does not offer enabling the rescue system for non-Hetzner VmHosts" do
+    vmh = Prog::Vm::HostNexus.assemble("127.0.0.2").subject
+    HostProvider.create do
+      it.id = vmh.id
+      it.server_identifier = "123"
+      it.provider_name = HostProvider::LEASEWEB_PROVIDER_NAME
+    end
+    fill_in "UBID, UUID, or prefix:term", with: vmh.ubid
+    click_button "Show Object"
+    expect(find_by_id("action-list").all("a").map(&:text)).to include("Power On")
+    expect(find_by_id("action-list").all("a").map(&:text)).not_to include("Enable Rescue")
+
+    dont_raise_admin_errors do
+      visit "/model/VmHost/#{vmh.ubid}/enable_rescue"
+      expect(page.title).to eq "Ubicloud Admin - File Not Found"
+    end
+  end
+
   it "supports showing power status of VmHosts" do
     vmh = Prog::Vm::HostNexus.assemble("127.0.0.2").subject
     HostProvider.create do

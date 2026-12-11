@@ -21,6 +21,12 @@ class Hosting::HetznerApis < Hosting::ProviderApis
     nil
   end
 
+  # Returns the SSH keys stored in the Robot account.
+  def ssh_keys
+    response = create_connection.get(path: "/key", expects: 200)
+    JSON.parse(response.body).map { it["key"] }
+  end
+
   # Cuts power to a Server and starts it again. This forcefully stops it
   # without giving the Server operating system time to gracefully stop. This
   # may lead to data loss, it’s equivalent to pulling the power cord and

@@ -64,6 +64,14 @@ RSpec.describe Hosting::HetznerApis do
     end
   end
 
+  describe "ssh_keys" do
+    it "returns the ssh keys stored in robot" do
+      stub_request(:get, "https://robot-ws.your-server.de/key")
+        .to_return(status: 200, body: JSON.generate([{key: {name: "ops", fingerprint: "aa:bb", data: ssh_key}}]))
+      expect(hetzner_apis.ssh_keys).to eq([{"name" => "ops", "fingerprint" => "aa:bb", "data" => ssh_key}])
+    end
+  end
+
   describe "hardware_reset" do
     it "can reset a server" do
       stub_request(:post, "https://robot-ws.your-server.de/reset/123").with(body: "type=hw").to_return(status: 200, body: "")
