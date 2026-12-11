@@ -43,29 +43,28 @@
                 <th
                   scope="colgroup"
                   class="
-                    py-3.5 pl-3 pr-3 text-right text-sm font-semibold text-gray-900 whitespace-nowrap
+                    py-3.5 pl-3 pr-4 text-right text-sm font-semibold text-gray-900 whitespace-nowrap
                     group-[.active]:bg-gray-50
                   "
+                  colspan="2"
                 >
                   <%= humanize_size(entries.sum { it.size.to_i }) %> used of <%= repository.cache_storage_gib %> GB
                 </th>
+              </tr>
 
-                <th
-                  scope="colgroup"
-                  class="
-                    py-3.5 pl-3 pr-4 text-right text-sm font-normal text-gray-900 whitespace-nowrap
-                    group-[.active]:bg-gray-50
-                  "
-                >
-                  <%== part(
-                  "components/delete_button",
-                  url: "#{path(@installation)}/repository/#{repository.ubid}/cache",
-                  text: "Delete All",
-                  attributes: {id: "delete-all-#{repository.ubid}"},
-                  confirmation: "delete all",
-                  confirmation_message: "Are you sure you want to delete all cache entries for this repository?"
-                ) %>
-                </th>
+              <tr id="cache-actions-<%= repository.ubid %>" class="hidden cache-group-<%= repository.ubid %>">
+                <td colspan="6" class="py-3 pl-4 pr-4 bg-gray-50">
+                  <div class="flex items-center justify-end gap-3">
+                    <%== part(
+                      "components/delete_button",
+                      url: "#{path(@installation)}/repository/#{repository.ubid}/cache",
+                      text: "Delete All",
+                      attributes: {id: "delete-all-#{repository.ubid}"},
+                      confirmation: "delete all",
+                      confirmation_message: "Are you sure you want to delete all cache entries for this repository?"
+                    ) %>
+                  </div>
+                </td>
               </tr>
 
               <% entries.each do |entry| %>

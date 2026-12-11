@@ -669,6 +669,7 @@ RSpec.describe Clover, "github" do
 
       expect(page.status_code).to eq(200)
       expect(page).to have_content "1 cache entries"
+      expect(page).to have_css("tr#cache-actions-#{repository.ubid}.hidden #delete-all-#{repository.ubid}")
 
       find("#delete-all-#{repository.ubid}").click
       expect(page).to have_flash_notice("Scheduled deletion of existing cache entries")
