@@ -225,6 +225,19 @@ RSpec.describe UBID do
     }
   end
 
+  it "database converts UUIDs to UBIDs" do
+    uuids = all_types.map { described_class.generate(it).to_uuid }
+    uuids << described_class.generate_vanity_action_type("Project:view").to_uuid
+    uuids << SecureRandom.uuid
+    uuids << "00000000-0000-0000-0000-000000000000"
+    uuids << "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+    uuids.each do |uuid|
+      expect(DB.get { uuid_to_ubid(Sequel.cast(uuid, :uuid)) }).to eq described_class.to_ubid(uuid)
+    end
+    expect(DB.get { uuid_to_ubid(Sequel.cast(nil, :uuid)) }).to be_nil
+  end
+
   it "generates random timestamp for most types" do
     (all_types - described_class::CURRENT_TIMESTAMP_TYPES).each { |type|
       # generate 10 ids with this type, and verify that their timestamp
