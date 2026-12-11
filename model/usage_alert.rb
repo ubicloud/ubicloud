@@ -7,12 +7,12 @@ class UsageAlert < Sequel::Model
   many_to_one :user, class: :Account, read_only: true
 
   plugin ResourceMethods
-  plugin :update_or_create
 
   def trigger(current_cost)
-    send_email(current_cost)
+    return if this.where(Sequel[:limit] < current_cost).update(last_triggered_at: Sequel::CURRENT_TIMESTAMP) == 0
+
     project_dataset.update(cutoff_at: Sequel::CURRENT_TIMESTAMP) if cutoff
-    update(last_triggered_at: Time.now)
+    send_email(current_cost)
   end
 
   def send_email(current_cost)

@@ -7,11 +7,8 @@ RSpec.describe UsageAlert do
   let(:user) { Account.create(email: "user@example.com", name: "User1") }
 
   it "trigger sends email and updates last_triggered_at" do
-    now = Time.now.round
-    expect(Time).to receive(:now).and_return(now).at_least(:once)
-    last_triggered_at = now - 42 * 24 * 60 * 60
     limit = 100
-    alert = described_class.create(project_id: project.id, user_id: user.id, name: "alert1", limit:, last_triggered_at:)
+    alert = described_class.create(project_id: project.id, user_id: user.id, name: "alert1", limit:)
 
     expect(Util).to receive(:send_email).with("user@example.com", "Usage alert is triggered for project project1",
       greeting: "Hello User1,",
@@ -20,7 +17,8 @@ RSpec.describe UsageAlert do
         "Please note that this alert is only for informational purposes and no action is taken automatically."],
       button_title: "See usage",
       button_link: "#{Config.base_url}#{project.path}/billing")
-    expect { alert.trigger(limit + 10) }.to change { alert.last_triggered_at }.from(last_triggered_at).to(now)
+    alert.trigger(limit + 10)
+    expect(alert.reload.last_triggered_at).to be_within(60).of(Time.now)
     expect(project.reload.cutoff_at).to be_nil
   end
 
@@ -40,7 +38,23 @@ RSpec.describe UsageAlert do
     expect(project.cutoff_at).to be_nil
     alert.trigger(limit + 10)
     expect(project.reload.cutoff_at).to be_within(60).of(Time.now)
-    expect(alert.last_triggered_at).not_to be_nil
+    expect(alert.reload.last_triggered_at).to be_within(60).of(Time.now)
+  end
+
+  it "trigger does nothing unless the stored limit is still below the cost" do
+    alert = described_class.create(project_id: project.id, user_id: user.id, name: "cutoff", limit: 100, cutoff: true)
+    last_triggered_at = alert.last_triggered_at
+
+    expect(Util).not_to receive(:send_email)
+
+    alert.this.update(limit: 110)
+    alert.trigger(110)
+    expect(project.reload.cutoff_at).to be_nil
+    expect(alert.reload.last_triggered_at).to eq last_triggered_at
+
+    alert.this.delete(force: true)
+    alert.trigger(110)
+    expect(project.reload.cutoff_at).to be_nil
   end
 
   it "sends the spending cutoff email to accounts with billing permission" do
