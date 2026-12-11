@@ -177,7 +177,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     return unless github_runner.ready_at && github_runner.has_workflow_job_info?
 
     alien = !vm.location.metal?
-    billed_vm_size = if installation.free_runner_upgrade?(github_runner.created_at)
+    free_upgrade = installation.free_runner_upgrade?(github_runner.created_at)
+    billed_vm_size = if free_upgrade
       # If we enable free upgrades for the project, we should charge
       # the customer for the label's VM size instead of the effective VM size.
       label_data["vm_size"]
@@ -212,7 +213,14 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     observe_duration("job", duration)
     github_runner.log_duration("runner_completed", duration)
 
-    alien_minutes_key = "#{vm.location.provider}_#{runner_family}_minutes"
+    minutes_key = if alien
+      "#{vm.location.provider}_#{runner_family}_minutes"
+    elsif !free_upgrade && runner_family == "premium" && vm.family == "standard"
+      # Installations with premium runners enabled run their x64 standard
+      # labels on premium hosts, but fall back to standard hosts and the
+      # standard rate when the premium hosts are full.
+      "premium_fallback_minutes"
+    end
     retries = 0
     begin
       begin_time = now.to_date.to_time
@@ -224,10 +232,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
       if today_record
         today_record.amount = Sequel[:amount] + used_amount
-        if alien
+        if minutes_key
           tags = Sequel.pg_jsonb_op(:resource_tags)
-          alien_minutes = Sequel.function(:coalesce, tags.get_text(alien_minutes_key).cast(:integer), 0) + used_amount
-          today_record.resource_tags = tags.set([alien_minutes_key], Sequel.function(:to_jsonb, alien_minutes))
+          minutes = Sequel.function(:coalesce, tags.get_text(minutes_key).cast(:integer), 0) + used_amount
+          today_record.resource_tags = tags.set([minutes_key], Sequel.function(:to_jsonb, minutes))
         end
         today_record.save_changes(validate: false)
       else
@@ -238,7 +246,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
           billing_rate_id: rate_id,
           span: Sequel.pg_range(begin_time...end_time),
           amount: used_amount,
-          resource_tags: alien ? {alien_minutes_key => used_amount} : {},
+          resource_tags: minutes_key ? {minutes_key => used_amount} : {},
         )
       end
     rescue Sequel::Postgres::ExclusionConstraintViolation
