@@ -123,7 +123,7 @@ class Prog::RolloutRhizome < Prog::Base
         unix_user: "rhizome",
       )
       sshable.cmd("sudo apt update && sudo apt install -y fio")
-      sshable.cmd("fio --version")
+      sshable.cmd("fio --version", log: true)
     end
     hop_destroy_vms_on_initial_hosts
   end

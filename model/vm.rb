@@ -244,7 +244,7 @@ class Vm < Sequel::Model
     provisioning = provisioned_at - allocated_at
     runner = [Config.github_runner_service_project_id, Config.vm_pool_project_id].include?(project_id)
     ControlPlaneMetrics.observe_vm_provision(provider:, arch:, family: vm_host&.family || "", runner:, allocation:, provisioning:)
-    {duration: provisioning.round(3), allocation_duration: allocation.round(3)}
+    {duration: provisioning.round(3), allocation_duration: allocation.round(3), project: UBID.from_uuidish(project_id).to_s, location: location.name, size: "#{family}-#{vcpus}", boot_image:}
   end
 
   def validate
