@@ -650,7 +650,7 @@ RSpec.describe Clover, "github" do
     it "can list caches" do
       create_cache_entry(size: nil, created_at: Time.now, last_accessed_at: nil)
       create_cache_entry(size: 800, created_at: Time.now - 10 * 60, last_accessed_at: Time.now - 5 * 60)
-      create_cache_entry(size: 20.6 * 1024, created_at: Time.now - 4 * 24 * 60 * 60, last_accessed_at: Time.now - 3 * 60 * 60)
+      entry = create_cache_entry(size: 20.6 * 1024, created_at: Time.now - 4 * 24 * 60 * 60, last_accessed_at: Time.now - 3 * 60 * 60)
 
       visit "#{project.path}/github/#{installation.ubid}/cache"
 
@@ -665,6 +665,7 @@ RSpec.describe Clover, "github" do
       expect(page).to have_content "20.6 KB"
       expect(page).to have_content "created 4 days ago"
       expect(page).to have_content "3 hours ago"
+      expect(page.find("span", text: "3 hours ago")[:title]).to eq entry.last_accessed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC")
     end
 
     it "shows the cache storage limit of each repository" do

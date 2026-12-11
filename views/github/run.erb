@@ -117,9 +117,7 @@
                       <% end %>
 
                       <% if started_at %>
-                        <span title="<%= started_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC") %>">
-                          Started <%= humanize_time(started_at) %>
-                        </span>
+                        Started <%== part("components/time_ago", time: started_at) %>
                       <% end %>
                     </div>
                   </div>
@@ -132,9 +130,7 @@
                 <% end %>
 
                 <% if started_at %>
-                  <div class="mt-1 text-xs" title="<%= started_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC") %>">
-                    Started <%= humanize_time(started_at) %>
-                  </div>
+                  <div class="mt-1 text-xs">Started <%== part("components/time_ago", time: started_at) %></div>
                 <% end %>
               </td>
             </tr>

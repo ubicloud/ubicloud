@@ -87,8 +87,7 @@
                     <div class="font-medium text-gray-900 break-all"><%= entry.key %></div>
 
                     <div class="mt-1 text-gray-500 text-xs">
-                      created
-                      <span title="<%= entry.created_at.strftime("%Y-%m-%d %H:%M UTC") %>"><%= humanize_time(entry.created_at) %></span>
+                      created <%== part("components/time_ago", time: entry.created_at) %>
                     </div>
                   </td>
 
@@ -111,9 +110,7 @@
                   <td class="whitespace-nowrap px-3 py-3 text-sm text-gray-500" colspan="2">
                     <% if entry.last_accessed_at %>
                       <div>Last used</div>
-                      <div title="<%= entry.last_accessed_at.strftime("%Y-%m-%d %H:%M UTC") %>">
-                        <%= humanize_time(entry.last_accessed_at) %>
-                      </div>
+                      <div><%== part("components/time_ago", time: entry.last_accessed_at) %></div>
                     <% else %>
                       <div>Never used</div>
                     <% end %>

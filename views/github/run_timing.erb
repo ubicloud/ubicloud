@@ -19,9 +19,6 @@
   <% end %>
 <% end %>
 
-<div
-  class="<%= compact ? "inline" : "mt-1 text-xs" %>"
-  title="<%= started_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC") %>"
->
-  <%= run.run_started_at ? "Started" : "Created" %> <%= humanize_time(started_at) %>
+<div class="<%= compact ? "inline" : "mt-1 text-xs" %>">
+  <%= run.run_started_at ? "Started" : "Created" %> <%== part("components/time_ago", time: started_at) %>
 </div>
