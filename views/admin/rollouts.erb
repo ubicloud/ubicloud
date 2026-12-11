@@ -13,6 +13,12 @@
     data["completed"] = frame["completed"].size
     data["failed"] = frame["failed"].size
     data["custom_kernel_version"] = frame["custom_kernel_version"]
+  elsif strand.prog == "RolloutSystemdUnitDirRepair"
+    data["remaining"] = frame["todo"].size + frame["in_progress"].size
+    data["in_progress"] = frame["in_progress"].size
+    data["repaired"] = frame["repaired"].size
+    data["skipped"] = frame["skipped"].size
+    data["failed"] = frame["failed"].size
   elsif frame["completed"].empty?
     if (time = frame["monitor_github_runners_until"])
       data["monitor_github_runners_until"] = Time.at(time).utc.strftime("%F %T UTC")
