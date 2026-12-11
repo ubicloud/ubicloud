@@ -294,7 +294,9 @@ class Clover
             end
 
             r.on Integer do |job_id|
-              next unless (@job = @run.completed_workflow_jobs_dataset.first(job_id:))
+              @job = @run.completed_workflow_jobs_dataset.first(job_id:)
+              @job ||= @run.active_runners_dataset.first(job_id:) unless @run.completed?
+              next unless @job
 
               r.get true do
                 @page = "overview"
@@ -308,7 +310,8 @@ class Clover
                 end
 
                 r.get "metrics", r.accepts_json? do
-                  metrics_response(Metrics::GITHUB_RUNNER_METRICS, UBID.to_ubid(@job.runner_id), GithubRunner.victoria_metrics_client)
+                  runner_ubid = @job.completed? ? UBID.to_ubid(@job.runner_id) : @job.ubid
+                  metrics_response(Metrics::GITHUB_RUNNER_METRICS, runner_ubid, GithubRunner.victoria_metrics_client)
                 end
               end
             end

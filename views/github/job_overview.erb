@@ -1,28 +1,42 @@
 <%# locals: (run_path:) %>
 
+<% unless @job.completed? %>
+  <div class="auto-refresh hidden" data-interval="10"></div>
+<% end %>
+
 <% job = @job
    time_format = "%Y-%m-%d %H:%M:%S UTC"
+   label_data = Github.runner_labels[job.label]
+   started_at = job.job_started_at
+
+   duration = job.duration
+
+   if job.completed?
+     runner_ubid = UBID.to_ubid(job.runner_id)
+     family = job.vm_family
+     cost = [Serializers::InvoiceV2.humanized_cost(job.cost), "(#{job.billed_minutes} min)"]
+   else
+     runner_ubid = job.ubid
+     family = job.vm&.family || label_data["family"]
+     cost = ["-", "(pending)"]
+   end
 
    summary = [
-     ["Started In", format_time_diff(job.job_created_at, job.job_started_at)],
-     ["Duration", format_time_diff(0, job.duration)],
-     ["Cost", Serializers::InvoiceV2.humanized_cost(job.cost), "(#{job.billed_minutes} min)"]
+     ["Started In", started_at ? format_time_diff(job.job_created_at, started_at) : "-"],
+     ["Duration", duration ? format_time_diff(0, duration) : "-"],
+     ["Cost", *cost]
    ]
 
    data = [
      ["Workflow Run", @run.run_id, {link: run_path}],
      ["Workflow Name", job.workflow_name],
      ["Label", job.label],
-     [
-       "Runner",
-       part("github/runner_badges", label_data: Github.runner_labels[job.label], family: job.vm_family),
-       {escape: false}
-     ],
-     ["Runner ID", UBID.to_ubid(job.runner_id)],
+     ["Runner", part("github/runner_badges", label_data:, family:), {escape: false}],
+     ["Runner ID", runner_ubid],
      ["Job ID", job.job_id],
-     ["Created At", job.job_created_at.getutc.strftime(time_format)],
-     ["Started At", job.job_started_at.getutc.strftime(time_format)],
-     ["Completed At", (job.job_completed_at || job.completed_at).getutc.strftime(time_format)]
+     ["Created At", job.job_created_at&.getutc&.strftime(time_format)],
+     ["Started At", started_at&.getutc&.strftime(time_format)],
+     ["Completed At", (job.job_completed_at || job.completed_at)&.getutc&.strftime(time_format)]
    ] %>
 
 <div class="pt-6 grid grid-cols-1 gap-6">
