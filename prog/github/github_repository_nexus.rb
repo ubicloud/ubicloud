@@ -220,7 +220,7 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
 
   label def recreate_blob_storage
     if github_repository.access_key
-      destroy_next_cache_entry_and_nap
+      destroy_next_cache_entries
 
       begin
         github_repository.destroy_blob_storage
@@ -254,7 +254,7 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
   end
 
   label def destroy_cache_entries
-    destroy_next_cache_entry_and_nap
+    destroy_next_cache_entries
     nap_if_runs_or_jobs
     github_repository.destroy_blob_storage if github_repository.access_key
 
@@ -276,12 +276,13 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
     400 + github_repository.cache_entries_dataset.count
   end
 
-  def destroy_next_cache_entry_and_nap
-    if (entry = github_repository.cache_entries_dataset.first)
+  def destroy_next_cache_entries
+    deadline = clock_time + 20
+    while (entry = github_repository.cache_entries_dataset.first)
       entry.use_transactions = false
       entry.delete_blob_storage
       entry.destroy
-      nap 0
+      nap 0 unless clock_time < deadline
     end
   end
 end
