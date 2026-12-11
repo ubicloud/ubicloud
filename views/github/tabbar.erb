@@ -4,8 +4,6 @@
   "components/page_header",
   title_html: part("github/installation_switcher"),
   breadcrumbs: [
-    %w[Projects /project].freeze,
-    [@project.name, @project.path],
     ["GitHub Runners", "#{@project.path}/github"],
     *parent_breadcrumbs,
     [@page_title, "#"]
