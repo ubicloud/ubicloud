@@ -42,6 +42,15 @@ class VmHostSlice < Sequel::Model
     update(cores: allocated_cpus / threads_per_core, total_cpu_percent: allocated_cpus * 100)
   end
 
+  def return_resources_and_destroy
+    VmHost.dataset.where(id: vm_host_id).update(
+      used_cores: Sequel[:used_cores] - cores,
+      used_hugepages_1g: Sequel[:used_hugepages_1g] - total_memory_gib,
+    )
+
+    destroy
+  end
+
   # Returns the name as used by systemctl and cgroup
   def inhost_name
     name + ".slice"

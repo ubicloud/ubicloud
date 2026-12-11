@@ -82,15 +82,12 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
   label def destroy
     decr_destroy
 
+    pop "vm_host_slice destroyed by its vm" unless vm_host_slice
+
     host.sshable.cmd("sudo host/bin/setup-slice delete :inhost_name", inhost_name:, log: :on_error)
 
     start_transaction do
-      VmHost.dataset.where(id: host.id).update(
-        used_cores: Sequel[:used_cores] - vm_host_slice.cores,
-        used_hugepages_1g: Sequel[:used_hugepages_1g] - vm_host_slice.total_memory_gib,
-      )
-
-      vm_host_slice.destroy
+      vm_host_slice.return_resources_and_destroy
 
       pop "vm_host_slice destroyed"
     end

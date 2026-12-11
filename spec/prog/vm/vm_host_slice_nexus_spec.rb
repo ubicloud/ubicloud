@@ -144,7 +144,13 @@ RSpec.describe Prog::Vm::VmHostSliceNexus do
     it "deletes resources and exits" do
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-slice delete standard.slice", log: :on_error)
       expect { nx.destroy }.to exit({"msg" => "vm_host_slice destroyed"})
+        .and change { VmHost[vm_host.id].used_cores }.from(1).to(0)
       expect(vm_host_slice.exists?).to be false
+    end
+
+    it "exits without touching the host if its vm already deleted the slice" do
+      vm_host_slice.return_resources_and_destroy
+      expect { nx.destroy }.to exit({"msg" => "vm_host_slice destroyed by its vm"})
     end
   end
 
