@@ -35,6 +35,10 @@ RSpec.describe Clover, "github" do
     expect(JSON.parse(page.body)).to eq("metrics" => [{"key" => "load_average", "name" => "Load Average", "unit" => "count", "description" => "Average number of runnable and uninterruptible tasks", "series" => [{"labels" => {"name" => "1m"}, "values" => [[end_time.to_i, "1.5"]]}]}])
   end
 
+  def breadcrumbs
+    page.all("nav[aria-label=Breadcrumb] a").map { [it.text, it[:href]] }
+  end
+
   it "disabled when GitHub app name not provided" do
     allow(Config).to receive(:github_app_name).and_return(nil)
 
@@ -66,6 +70,7 @@ RSpec.describe Clover, "github" do
     expect(page.status_code).to eq(200)
     expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/runner")
     expect(page.title).to eq("Ubicloud - Active Runners")
+    expect(breadcrumbs).to eq [["GitHub Runners", "#{project.path}/github"], ["Active Runners", "#"]]
   end
 
   it "redirects to the setup page if the installation cannot run jobs without billing info" do
@@ -94,6 +99,7 @@ RSpec.describe Clover, "github" do
 
       expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
       expect(page).to have_content("Step 2 of 4")
+      expect(breadcrumbs).to eq [["GitHub Runners", "#"]]
       expect(page).to have_link("Back", href: project.path)
       within "#desktop-menu" do
         expect(page).to have_link("GitHub Runners")
@@ -865,10 +871,6 @@ RSpec.describe Clover, "github" do
 
     def run_ids
       page.all("#workflow-runs tbody tr").map { it[:id] }
-    end
-
-    def breadcrumbs
-      page.all("nav[aria-label=Breadcrumb] a").drop(2).map { [it.text, it[:href]] }
     end
 
     it "shows empty state with the searched date range if there are no matching runs" do

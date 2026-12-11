@@ -2,7 +2,8 @@
 
 <%== part(
   "components/page_header",
-  breadcrumbs: [%w[Projects /project].freeze, [@project.name, @project.path], ["GitHub Runners", "#"].freeze]
+  breadcrumbs: [["GitHub Runners", "#"].freeze],
+  back: @project.path
 ) %>
 
 <div class="max-w-3xl rounded-lg bg-white px-4 py-6 shadow sm:px-10">
