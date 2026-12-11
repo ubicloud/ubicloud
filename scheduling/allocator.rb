@@ -7,7 +7,7 @@ module Scheduling::Allocator
   class HostsBusy < RuntimeError
   end
 
-  def self.allocate(vm, storage_volumes, distinct_storage_devices: false, gpu_count: 0, gpu_device: nil, allocation_state_filter: ["accepting"], host_filter: [], host_exclusion_filter: [], location_filter: [], location_preference: [], server_model_preference: [], family_filter: [], data_center_exclusion_filter: [], os_filter: nil)
+  def self.allocate(vm, storage_volumes, distinct_storage_devices: false, gpu_count: 0, gpu_device: nil, allocation_state_filter: ["accepting"], host_filter: [], host_exclusion_filter: [], location_filter: [], location_preference: [], server_model_preference: [], family_filter: [], data_center_exclusion_filter: [], os_filter: nil, vnuma: false)
     requires_track_written = storage_volumes.any? { it["track_written"] }
     uses_machine_image = storage_volumes.any? { it["machine_image_version_id"] }
     uses_remote_storage_server = storage_volumes.any? { it["remote_storage_server_id"] }
@@ -47,6 +47,7 @@ module Scheduling::Allocator
       os_filter,
       vm.project_id,
       server_model_preference,
+      vnuma,
     )
     allocations = Allocation.ranked_allocations(request)
     fail NoSpaceLeft, "#{vm} no space left on any eligible host" if allocations.empty?
@@ -87,12 +88,14 @@ module Scheduling::Allocator
     :os_filter,
     :project_id,
     :server_model_preference,
+    :vnuma,
   ) do
     def initialize(*args)
       super
       self.require_shared_slice ||= false
       self.diagnostics ||= false
       self.server_model_preference ||= []
+      self.vnuma ||= false
     end
 
     # Computes the amount of memory needed for a slice
@@ -322,8 +325,11 @@ module Scheduling::Allocator
         if request.os_filter
           apply_filter(:os) { ds = ds.where(Sequel[:vm_host][:os_version] => request.os_filter) }
         end
-        unless request.gpu_count > 0 || request.host_filter.any? || request.single_ubicloud_location?
+        if request.gpu_count == 0 && request.host_filter.empty? && (request.vnuma || !request.single_ubicloud_location?)
           apply_filter(:non_gpu) { ds = ds.exclude { Sequel.function(:coalesce, num_gpus, 0) > 0 } }
+        end
+        if request.vnuma && request.gpu_count > 0
+          apply_filter(:vnuma) { ds = ds.where(Sequel[:vm_host][:project_id] => request.project_id) }
         end
 
         if request.minimum_vhost_block_backend_version
@@ -572,8 +578,20 @@ module Scheduling::Allocator
       if @existing_slice
         true
       else
-        @vm_host_allocations.all?(&:is_valid)
+        @vm_host_allocations.all?(&:is_valid) && (!vnuma? || vnuma_cpus_available?)
       end
+    end
+
+    def vnuma?
+      @gpu_allocation&.vnuma
+    end
+
+    def vnuma_cpus_available?
+      numa_nodes = @gpu_allocation.numa_nodes
+      threads_per_core = @candidate_host[:total_cpus] / @candidate_host[:total_cores]
+      node_cpus = @request.cores_for_vcpus(threads_per_core) / numa_nodes.size * threads_per_core
+      free_cpus = whole_core_cpus_on_numa_nodes(@candidate_host[:vm_host_id], numa_nodes, threads_per_core)
+      numa_nodes.all? { |numa_node| free_cpus.fetch(numa_node, []).size >= node_cpus }
     end
 
     def utilization
@@ -616,7 +634,11 @@ module Scheduling::Allocator
           threads_per_core = vm_host.total_cpus / vm_host.total_cores
           request_cores = @request.cores_for_vcpus(threads_per_core)
           slice_cpus = request_cores * threads_per_core
-          cpus = select_cpuset(vm_host.id, slice_cpus, numa_node: @gpu_allocation&.numa_node, threads_per_core:)
+          cpus = if vnuma?
+            select_cpuset_on_numa_nodes(vm_host.id, @gpu_allocation.numa_nodes, slice_cpus, threads_per_core:)
+          else
+            select_cpuset(vm_host.id, slice_cpus, numa_node: @gpu_allocation&.numa_node, threads_per_core:)
+          end
 
           st = Prog::Vm::VmHostSliceNexus.assemble_with_host(
             "#{vm.family}_#{vm.inhost_name}",
@@ -665,6 +687,26 @@ module Scheduling::Allocator
       selected
     end
 
+    def whole_core_cpus_on_numa_nodes(vm_host_id, numa_nodes, threads_per_core)
+      cpus = VmHostCpu.where(vm_host_id:, io: false, vm_host_slice_id: nil, numa_node: numa_nodes).select_map([:numa_node, :cpu_number, :core_number])
+      free_threads = cpus.map { |_, _, core_number| core_number }.tally
+      cpus.select { |_, _, core_number| core_number && free_threads[core_number] == threads_per_core }
+        .group_by { |numa_node, _, _| numa_node }
+        .transform_values { |node_cpus| node_cpus.map { |_, cpu_number, _| cpu_number } }
+    end
+
+    def select_cpuset_on_numa_nodes(vm_host_id, numa_nodes, n, threads_per_core:)
+      free_cpus = VmHostCpu.where(vm_host_id:, io: false, vm_host_slice_id: nil)
+      whole_core_cpus = whole_core_cpus_on_numa_nodes(vm_host_id, numa_nodes, threads_per_core)
+      node_n = n / numa_nodes.size
+
+      numa_nodes.flat_map do |numa_node|
+        selected = lock_cpuset(free_cpus.where(cpu_number: whole_core_cpus.fetch(numa_node, [])), node_n)
+        fail "failed to allocate cpus" unless selected.size == node_n
+        selected
+      end
+    end
+
     def pick_cpuset(free_cpus, cpus, n, numa_node)
       # Concurrent allocations on the same host see the same free cpus. Lock
       # the chosen cpus and skip the ones locked by other transactions, so
@@ -708,13 +750,15 @@ module Scheduling::Allocator
   end
 
   class GpuAllocation
-    attr_reader
+    attr_reader :vnuma, :numa_nodes
     def initialize(candidate_host, request)
       @vm_host_id = candidate_host[:vm_host_id]
       @used = candidate_host[:num_gpus] - candidate_host[:available_gpus]
       @total = candidate_host[:num_gpus]
       @requested = request.gpu_count
       @use_partition = candidate_host[:use_gpu_partition]
+      @vnuma = request.vnuma && @requested == @total
+      @numa_nodes = candidate_host[:available_iommu_groups].map { it["numa_node"] }.uniq if @vnuma
 
       if @use_partition
         @partition = select_partition(candidate_host[:vm_host_id], @requested)

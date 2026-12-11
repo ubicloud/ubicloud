@@ -370,6 +370,7 @@ class Project < Sequel::Model
     :visible_locations,
     :visible_postgres_locations,
     :vm_public_ssh_keys,
+    :vnuma,
     :vpc_peering_aws,
     :vpc_peering_gcp,
     :postgres_aws_use_different_azs_for_standbys,
