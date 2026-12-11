@@ -35,7 +35,7 @@ jobs:
         persist-credentials: false
 
     - name: Set up Ruby for CSI gems
-      uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+      uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
       env:
         BUNDLE_GEMFILE: kubernetes/csi/Gemfile
       with:
