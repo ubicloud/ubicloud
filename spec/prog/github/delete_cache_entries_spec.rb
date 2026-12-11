@@ -62,21 +62,15 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
       expect { dce.delete_entries }.to exit({"msg" => "all cache entries deleted"})
     end
 
-    it "deletes blob storage outside of the transaction and destroys the cache entry inside the transaction" do
+    it "deletes blob storage and destroys the cache entry without using a transaction" do
       entry = entries[0]
       st = described_class.assemble(repository.id)
       in_transaction = false
-      allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        if kwargs == {savepoint: true}
-          begin
-            in_transaction = true
-            m.call(*args, **kwargs, &block)
-          ensure
-            in_transaction = false
-          end
-        else
-          m.call(*args, **kwargs, &block)
-        end
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        in_transaction = true
+        m.call(**kwargs, &block)
+      ensure
+        in_transaction = false
       end
       expect(client).to receive(:abort_multipart_upload) do
         expect(in_transaction).to be false
@@ -84,8 +78,8 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
       expect(client).to receive(:delete_object) do
         expect(in_transaction).to be false
       end
-      expect(DeletedRecord).to receive(:create).and_wrap_original do |m, **kwargs|
-        expect(in_transaction).to be true
+      expect(DeletedRecord).to receive(:new).and_wrap_original do |m, **kwargs|
+        expect(in_transaction).to be false
         m.call(**kwargs)
       end
       expect(st.unsynchronized_run).to be_a Prog::Base::Nap

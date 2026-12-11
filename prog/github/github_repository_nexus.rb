@@ -221,12 +221,18 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
   label def recreate_blob_storage
     if github_repository.access_key
       destroy_next_cache_entry_and_nap
+
       begin
         github_repository.destroy_blob_storage
       rescue Aws::S3::Errors::BucketNotEmpty
         nap 5
       end
-      github_repository.setup_blob_storage
+
+      start_transaction do
+        github_repository.setup_blob_storage
+        decr_reset_blob_storage
+        hop_wait
+      end
     end
 
     decr_reset_blob_storage
@@ -272,11 +278,10 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
 
   def destroy_next_cache_entry_and_nap
     if (entry = github_repository.cache_entries_dataset.first)
+      entry.use_transactions = false
       entry.delete_blob_storage
-      start_transaction do
-        entry.destroy
-        nap 0
-      end
+      entry.destroy
+      nap 0
     end
   end
 end

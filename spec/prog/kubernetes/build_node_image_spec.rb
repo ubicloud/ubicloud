@@ -105,7 +105,7 @@ RSpec.describe Prog::Kubernetes::BuildNodeImage do
     it "naps while the rhizome install is still leased by another thread" do
       Strand.create(parent_id: strand.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
 
-      expect { prog.wait_bootstrap_rhizome }.to nap(120)
+      expect { prog.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
   end
 
@@ -201,7 +201,7 @@ RSpec.describe Prog::Kubernetes::BuildNodeImage do
     it "waits for the rhizome install before tearing anything down" do
       Strand.create(parent_id: strand.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
 
-      expect { prog.destroy }.to nap(120)
+      expect { prog.destroy }.to nap(Strand::REAP_NAP)
       expect(vm.destroy_set?).to be false
     end
   end

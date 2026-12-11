@@ -343,9 +343,9 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       repository.update(access_key: "key")
       expect(Config).to receive(:enable_github_workflow_poller).and_return(false)
       transaction_started = false
-      allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        transaction_started = true if kwargs == {savepoint: true}
-        m.call(*args, **kwargs, &block)
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transaction_started = true
+        m.call(**kwargs, &block)
       end
       st = nx.strand
       expect(st).to receive(:prog_class).and_return(class_double(nx.class, new: nx))
@@ -595,23 +595,17 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       expect(repository).not_to exist
     end
 
-    it "deletes blob storage outside of the transaction and destroys records inside the transaction" do
+    it "destroys cache entries outside of a transaction and destroys the repository inside a transaction" do
       entry = GithubCacheEntry.create(repository_id: repository.id, key: "k1", version: "v1", scope: "main", upload_id: "upload-123", committed_at: Time.now, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b")
       st = nx.strand
       st.update(label: "destroy_cache_entries")
       repository.incr_destroying
       in_transaction = false
-      allow(DB).to receive(:transaction).and_wrap_original do |m, *args, **kwargs, &block|
-        if kwargs == {savepoint: true}
-          begin
-            in_transaction = true
-            m.call(*args, **kwargs, &block)
-          ensure
-            in_transaction = false
-          end
-        else
-          m.call(*args, **kwargs, &block)
-        end
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        in_transaction = true
+        m.call(**kwargs, &block)
+      ensure
+        in_transaction = false
       end
       blob_storage_client = instance_double(Aws::S3::Client)
       allow(Aws::S3::Client).to receive(:new).and_return(blob_storage_client)
@@ -619,9 +613,8 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
         expect(in_transaction).to be false
       end
       destroyed = []
-      expect(DeletedRecord).to receive(:create).twice.and_wrap_original do |m, **kwargs|
-        expect(in_transaction).to be true
-        destroyed << kwargs[:model_name]
+      expect(DeletedRecord).to receive(:new).twice.and_wrap_original do |m, **kwargs|
+        destroyed << [kwargs[:model_name], in_transaction]
         m.call(**kwargs)
       end
 
@@ -631,7 +624,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
 
       st.unsynchronized_run
       expect(repository).not_to exist
-      expect(destroyed).to eq ["GithubCacheEntry", "GithubRepository"]
+      expect(destroyed).to eq [["GithubCacheEntry", false], ["GithubRepository", true]]
     end
 
     it "deletes resource and pops" do

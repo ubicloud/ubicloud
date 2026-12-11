@@ -115,7 +115,7 @@ RSpec.describe Prog::Test::MoveVm do
   describe "#wait_vm_moved" do
     it "naps while the move child strand still exists" do
       Strand.create(prog: "Vm::Metal::MoveVm", label: "start", stack: [{}], parent_id: prog.strand.id, lease: Time.now + 100)
-      expect { prog.wait_vm_moved }.to nap(120)
+      expect { prog.wait_vm_moved }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to verify_new_vm once the child strand no longer exists" do

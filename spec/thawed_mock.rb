@@ -48,7 +48,7 @@ module ThawedMock
   allow_mocking(Time, :now)
 
   # Database
-  allow_mocking(DB, :[], :get, :copy_table, :transaction)
+  allow_mocking(DB, :[], :get, :copy_table)
 
   # Models
   allow_mocking(Account, :[])
@@ -58,7 +58,7 @@ module ThawedMock
   allow_mocking(AwsInstance, :create_with_id)
   allow_mocking(BillingRecord, :create)
   allow_mocking(BootImage, :where)
-  allow_mocking(DeletedRecord, :create, :ensure_partitions)
+  allow_mocking(DeletedRecord, :ensure_partitions, :new)
   allow_mocking(DnsRecord, :[], :create)
   allow_mocking(DnsZone, :[], :where)
   allow_mocking(Firewall, :generate_uuid)
@@ -102,7 +102,7 @@ module ThawedMock
   allow_mocking(VictoriaMetricsResource, :[], :first, :client_for_project)
 
   # Progs
-  allow_mocking(Prog::Base, :current_prog)
+  allow_mocking(Prog::Base, :current_prog, :transaction)
   allow_mocking(Prog::Ai::InferenceEndpointNexus, :assemble, :model_for_id)
   allow_mocking(Prog::Ai::InferenceEndpointReplicaNexus, :assemble)
   allow_mocking(Prog::Ai::InferenceRouterReplicaNexus, :assemble)

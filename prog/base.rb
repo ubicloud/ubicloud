@@ -15,7 +15,7 @@ class Prog::Base
     @snap = if snap == false
       nil
     else
-      snap || SemSnap.new(strand.id)
+      snap || SemSnap.new(strand)
     end
     @strand = strand
     @subject_id = frame.dig("subject_id") || @strand.id
@@ -47,7 +47,7 @@ class Prog::Base
   # Searches the stack for the Prog that caused execution of the code,
   # which can be useful in logging from nested method calls.
   def self.current_prog
-    caller_locations.reverse_each { return it.label if it.label.start_with?("Prog::") && it.label != "Prog::Base#run" }
+    caller_locations.reverse_each { return it.label if it.label.start_with?("Prog::") && !it.label.start_with?("Prog::Base") }
     nil
   end
 
@@ -114,39 +114,58 @@ end
     end
   end
 
-  def run(&)
-    if transaction_around_run?
-      DB.transaction(savepoint: true) do
-        yield SemSnap.use(strand.id) { |snap|
-          @snap = snap
+  private def run_before_run_and_label
+    catch(:prog_return) do
+      before_run
+      public_send(strand.label)
+      nil
+    end
+  end
 
-          catch(:prog_return) do
-            before_run
-            public_send(strand.label)
-            nil
-          end
+  private def run_prog_return(prog_return)
+    if prog_return.is_a?(Proc)
+      catch(:prog_return) do
+        prog_return.call
+        nil
+      end
+    else
+      prog_return
+    end
+  end
+
+  def self.transaction(&)
+    DB.transaction(&)
+  end
+
+  def run
+    if transaction_around_run?
+      self.class.transaction do
+        yield SemSnap.use(strand) { |snap|
+          @snap = snap
+          run_prog_return(run_before_run_and_label)
         }
       end
     else
-      @snap = SemSnap.new(strand.id, deferred: true)
+      @snap = SemSnap.new(strand, deferred: true)
 
-      prog_return = catch(:prog_return) do
-        before_run
-        nil
+      prog_return = run_before_run_and_label
+
+      skip_transaction = case prog_return
+      when Nap, Hop
+        true
+      when Exit
+        strand.parent_id
       end
 
-      prog_return ||= catch(:prog_return) { public_send(strand.label) }
-
-      DB.transaction(savepoint: true) do
-        if prog_return.is_a?(Proc)
-          prog_return = catch(:prog_return) do
-            prog_return.call
-            nil
-          end
-        end
-
+      if skip_transaction
         @snap.apply
         yield prog_return
+      else
+        self.class.transaction do
+          prog_return = run_prog_return(prog_return)
+          @snap.apply
+          yield prog_return
+        end
       end
     end
   end
@@ -155,8 +174,69 @@ end
     true
   end
 
-  def start_transaction(&block)
-    throw :prog_return, block
+  if Config.unfrozen_test? && ENV["FORCE_AUTOLOAD"] == "1"
+    class InvalidTransactionUse < StandardError
+    end
+
+    DB.instance_variable_set(:@disallow_transactions, false)
+    DB.extend(Module.new do
+      def disallow_transactions?
+        @disallow_transactions
+      end
+
+      def allow_transactions!
+        @disallow_transactions = false
+      end
+
+      def disallow_transactions!(label)
+        @disallow_transactions = label
+      end
+
+      def transaction(opts = Sequel::OPTS)
+        if (label = disallow_transactions?) && !opts[:skip_transaction]
+          raise InvalidTransactionUse, "Transactions not allowed between label start and start_transaction call in this prog label (#{label})"
+        end
+        super
+      end
+    end)
+
+    singleton_class.prepend(Module.new do
+      def label(label)
+        unless @label_override_methods
+          @label_override_methods = Module.new
+          prepend @label_override_methods
+        end
+
+        @label_override_methods.define_method label do
+          @strand.set(label:)
+          unless (tar = transaction_around_run?)
+            if DB.disallow_transactions?
+              raise InvalidTransactionUse, "transactions already disallowed (possible nested call to label #{label})"
+            end
+
+            DB.disallow_transactions!("#{self.class.name}##{label}")
+          end
+          super()
+        ensure
+          unless tar
+            DB.allow_transactions!
+          end
+        end
+
+        super
+      end
+    end)
+
+    def start_transaction(&block)
+      DB.allow_transactions!
+      throw :prog_return, block
+    end
+    # simplecov:disable
+  else
+    def start_transaction(&block)
+      throw :prog_return, block
+    end
+    # simplecov:enable
   end
 
   def start_transaction_if_needed(&block)
@@ -297,21 +377,6 @@ end
     end
   end
 
-  # Subclass of Nap used by #reap to pass the exception raised by a child strand
-  # run through as a Nap, and have it later be reraised inside Strand#run.
-  class ChildRunError < Nap
-    attr_reader :exception
-
-    def initialize(seconds, exception)
-      @exception = exception
-      super(seconds)
-    end
-
-    def to_s
-      "error running child strand: #{exception.class}: #{exception.message}, #{super}"
-    end
-  end
-
   def frame
     @frame ||= strand.stack.first.dup.freeze
   end
@@ -362,17 +427,16 @@ end
   # If there are still active children:
   #
   # * If fallthrough is true: returns nil
-  # * If nap is given: naps for given time
-  # * Otherwise, donates to run a child process
+  # * Otherwise, naps for given or default amount of time
   #
-  # fallthrough: :when_idle naps or donates while children are active,
+  # fallthrough: :when_idle naps while children are active,
   # then returns nil once none remain, so a caller can wait for children
   # and continue in place.
   def reap(hop = nil, reaper: nil, nap: nil, fallthrough: false, strand: self.strand, prog: nil)
     dataset = strand.children_dataset
     dataset = dataset.where(prog:) if prog
     children = dataset
-      .order(:schedule)
+      .by_schedule
       .select_append(Sequel.lit("lease < now() AND exitval IS NOT NULL").as(:reapable))
       .all
 
@@ -405,71 +469,8 @@ end
 
     fallthrough = false if fallthrough == :when_idle && !active_children.empty?
     unless fallthrough
-      # Parent is not a leaf, nap for given time, or donate if no
-      # nap time is given.
-      if nap
-        nap(nap)
-      else
-        active_children.each do |child|
-          begin
-            result = child.run
-          rescue => ex
-            nil
-          else
-            next unless result
-          end
-
-          if result.is_a?(Nap) || ex
-            seconds = if active_children.length == 1 && ex.nil?
-              # For a single active child napping, parent can nap for as long as the child naps,
-              # since the expectation is there will not be anything to do until then.
-              result.seconds
-            else
-              # For multiple active children, if a single child is napping, it's possible the
-              # other children are immediately runnable. However, you don't want to busy
-              # wait on multiple children. Nap until the time of the earliest scheduled child
-              # that isn't currently running. If all children are running, nap for 120 seconds
-              strand.children_dataset
-                .where(Sequel[:lease] < Sequel::CURRENT_TIMESTAMP)
-                .min(Sequel.extract(:epoch, Sequel[:schedule] - Sequel.function(:clock_timestamp))) || 121
-            end
-
-            # Remove a 10th of a second so it is likely the parent will run the child.
-            seconds -= 0.1
-
-            # Nap for a minimum of 0.1 seconds and a maximum of 120 seconds in any case.
-            # The 0.1 seconds is to avoid busy waiting.
-            seconds = seconds.clamp(0.1, 120)
-
-            if ex
-              prog_return(ChildRunError.new(seconds, ex))
-            else
-              nap(seconds)
-            end
-          else
-            # A non-nap (e.g. Exit or Hop) happened, so the state changed, and
-            # it makes sense to rerun the strand immediately.
-            nap 0
-          end
-        end
-
-        schedule = strand.schedule
-
-        # Lock this parent strand. This is run inside a transaction,
-        # and will make exited child strands attempting to update the
-        # parent's schedule block until the transaction commits.
-        strand.lock!(:no_key_update)
-
-        # lock! does an implicit reload, so check the new schedule
-        new_schedule = strand.schedule
-
-        # In case the exiting child updated the parent schedule before
-        # the lock, check whether the schedule changed. If the schedule
-        # changed, assume it was set to CURRENT_TIMESTAMP, and nap 0.
-        # Otherwise, nap for 120s and rely on the exiting child strand
-        # scheduling this parent sooner in most cases.
-        nap((schedule != new_schedule) ? 0 : 120)
-      end
+      # Parent is not a leaf, nap for given time.
+      nap(nap || Strand::REAP_NAP)
     end
   end
 

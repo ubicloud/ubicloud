@@ -1117,7 +1117,7 @@ RSpec.describe Clover, "vm" do
         end
         expect(page).to have_flash_notice("Virtual machine scheduled for deletion.")
 
-        expect(SemSnap.new(vm.id).set?("destroy")).to be true
+        expect(vm.destroy_set?(cached: false)).to be true
       end
 
       it "can not delete virtual machine when does not have permissions" do
@@ -1138,7 +1138,7 @@ RSpec.describe Clover, "vm" do
         within("#vm-delete-#{vm.ubid}") { click_button "Delete" }
 
         expect(page).to have_flash_error("Cannot delete VM while it is being captured as a machine image version")
-        expect(SemSnap.new(vm.id).set?("destroy")).to be false
+        expect(vm.destroy_set?(cached: false)).to be false
       end
     end
 

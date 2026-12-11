@@ -19,6 +19,10 @@ class Strand < Sequel::Model
   plugin ResourceMethods
   plugin :update_refresh, columns: :schedule
 
+  dataset_module do
+    order :by_schedule, :schedule
+  end
+
   def self.create_with_id(id_or_model_object, **)
     strand = super
     if Sequel::Model === id_or_model_object && UBID.class_for_ubid(id_or_model_object.ubid) == id_or_model_object.class
@@ -290,8 +294,6 @@ RETURNING *",
       modified!(:stack)
     end
 
-    # Savepoint needed for correct error handling behavior when parent runs
-    # child strands via #reap
     begin
       prog_run do |prog_action|
         case prog_action
@@ -320,7 +322,7 @@ RETURNING *",
           modified!(:schedule)
 
           self.try = 0
-          save_changes(validate: false)
+          save_changes(validate: false, transaction: false)
         when Prog::Base::Hop
           hp = prog_action
           label_duration = Time.now - Time.new(top_frame["last_label_changed_at"])
@@ -334,7 +336,7 @@ RETURNING *",
 
           values[:schedule] = hp.schedule
           modified!(:schedule)
-          save_changes(validate: false)
+          save_changes(validate: false, transaction: false)
         when Prog::Base::Exit
           ext = prog_action
           label_duration = Time.now - Time.new(top_frame["last_label_changed_at"])
@@ -348,7 +350,7 @@ RETURNING *",
             raise validation_failed_error unless valid?
             values[:schedule] = Sequel::CURRENT_TIMESTAMP
             modified!(:schedule)
-            save_changes(validate: false)
+            save_changes(validate: false, transaction: false)
             @exited = true
           else
             save_changes
@@ -389,14 +391,35 @@ RETURNING *",
       loop do
         ret = unsynchronized_run
 
-        raise(ret.exception) if ret.is_a?(Prog::Base::ChildRunError)
-
         now = Time.now
         if now > deadline || !ret.allow_another_run?
           return ret
         end
       end
     end
+  end
+
+  REAP_NAP = 157
+
+  def run!
+    res = run
+
+    if res.is_a?(Prog::Base::Nap) && res.seconds == REAP_NAP
+      child = child_res = nil
+      children_dataset
+        .by_schedule
+        .where_all(Sequel.lit("lease < now() AND exitval IS NULL")) do
+          if (it_res = it.run)
+            child = it
+            child_res = it_res
+            break
+          end
+        end
+
+      res = [res, child_res, child] if child_res
+    end
+
+    res
   end
 
   def time_string(time)
