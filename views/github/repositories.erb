@@ -15,7 +15,7 @@
         [
           [
             repository.name,
-            ["Workflow Runs", {link: "#{repository_path}/runs"}],
+            ["Workflow Runs", {link: "#{path(@installation)}/runs?repository=#{repository.ubid}"}],
             ["Job Metrics", {link: "#{repository_path}/job-metrics"}]
           ],
           {id: "repository-#{repository.ubid}"}

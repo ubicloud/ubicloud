@@ -1,0 +1,43 @@
+<%# locals: (path:) %>
+
+<div id="repository-picker" class="group dropdown relative inline-block max-w-full">
+  <button
+    type="button"
+    class="
+      inline-flex max-w-full items-center gap-x-2 rounded-md bg-white px-3 py-2 text-sm font-semibold text-gray-900
+      shadow-sm ring-1 ring-inset ring-gray-300 hover:bg-gray-50
+    "
+  >
+    <%== part("components/icon", name: "github", classes: "size-4 shrink-0 text-gray-500") %>
+    <span class="truncate"><%= @repository ? @repository.name : "All repositories" %></span>
+    <%== part("components/icon", name: "hero-chevron-down", classes: "size-4 shrink-0 text-gray-400") %>
+  </button>
+
+  <div
+    class="
+      hidden opacity-0 scale-95 group-[.active]:block group-[.active]:opacity-100 group-[.active]:scale-100
+      transition ease-out duration-100 absolute left-0 z-10 mt-2 w-72 max-w-[90vw] max-h-96 overflow-y-auto
+      origin-top-left divide-y divide-gray-100 rounded-md bg-white shadow-lg ring-1 ring-black ring-opacity-5
+    "
+    role="menu"
+    tabindex="-1"
+  >
+    <a
+      href="<%= path %>"
+      class="block px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50<%= " font-semibold" unless @repository %>"
+    >
+      All repositories
+    </a>
+
+    <div>
+      <% @repositories.each do |repository| %>
+        <a
+          href="<%= path %>?repository=<%= repository.ubid %>"
+          class="block truncate px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50<%= " font-semibold" if repository.id == @repository&.id %>"
+        >
+          <%= repository.name %>
+        </a>
+      <% end %>
+    </div>
+  </div>
+</div>

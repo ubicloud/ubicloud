@@ -15,7 +15,7 @@
 <%== part(
   "github/tabbar",
   parent_breadcrumbs: [
-    ["Workflow Runs", "#{repository_path}/runs"],
+    ["Workflow Runs", "#{path(@installation)}/runs?repository=#{@repository.ubid}"],
     ["Run ##{run.run_id}", run_path]
   ]
 ) %>

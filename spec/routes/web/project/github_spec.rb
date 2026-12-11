@@ -39,6 +39,10 @@ RSpec.describe Clover, "github" do
     page.all("nav[aria-label=Breadcrumb] a").map { [it.text, it[:href]] }
   end
 
+  def active_tab
+    page.all("nav[aria-label=Tabs] a.text-orange-600").map(&:text)
+  end
+
   it "disabled when GitHub app name not provided" do
     allow(Config).to receive(:github_app_name).and_return(nil)
 
@@ -459,14 +463,14 @@ RSpec.describe Clover, "github" do
       visit "#{project.path}/github/#{installation.ubid}/runner"
 
       within("#runner-#{runner_with_run.ubid}") do
-        expect(page).to have_link repository.name, href: "#{repository_path}/runs"
+        expect(page).to have_link repository.name, href: "#{project.path}/github/#{installation.ubid}/runs?repository=#{repository.ubid}"
         expect(page).to have_link runner_with_run.ubid, href: "#{repository_path}/run/#{today}/456/2/789"
         expect(page).to have_link "CI", href: "#{repository_path}/run/#{today}/456/2"
         expect(page).to have_link "test", href: "#{repository_path}/run/#{today}/456/2/789"
       end
 
       within("#runner-#{runner_without_run.ubid}") do
-        expect(page).to have_link repository.name, href: "#{repository_path}/runs"
+        expect(page).to have_link repository.name, href: "#{project.path}/github/#{installation.ubid}/runs?repository=#{repository.ubid}"
         expect(page).to have_no_link runner_without_run.ubid
         expect(page).to have_content runner_without_run.ubid
         expect(page).to have_link "Deploy", href: "http://github.com/#{repository.name}/actions/runs/457"
@@ -756,10 +760,6 @@ RSpec.describe Clover, "github" do
   describe "repositories" do
     let(:repositories_path) { "#{project.path}/github/#{installation.ubid}/repository" }
 
-    def active_tab
-      page.all("nav[aria-label=Tabs] a.text-orange-600").map(&:text)
-    end
-
     it "shows empty state if the installation has no repositories" do
       visit "#{project.path}/github/#{installation.ubid}/runner"
       click_link "Repositories"
@@ -786,8 +786,9 @@ RSpec.describe Clover, "github" do
       ]
 
       within("#repository-#{repository.ubid}") { click_link "Workflow Runs" }
-      expect(page).to have_current_path("#{repositories_path}/#{repository.ubid}/runs")
+      expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/runs?repository=#{repository.ubid}")
       expect(page.title).to eq "Ubicloud - Workflow Runs"
+      expect(active_tab).to eq ["Workflow Runs"]
 
       click_link "Repositories"
       within("#repository-#{repository.ubid}") { click_link "Job Metrics" }
@@ -801,7 +802,7 @@ RSpec.describe Clover, "github" do
   end
 
   describe "runs" do
-    let(:runs_path) { "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/runs" }
+    let(:runs_path) { "#{project.path}/github/#{installation.ubid}/runs?repository=#{repository.ubid}" }
 
     def create_active_run(run_id, run_attempt: 1, **)
       GithubActiveWorkflowRun.create(
@@ -887,19 +888,19 @@ RSpec.describe Clover, "github" do
       expect(page).to have_no_css ".auto-refresh"
 
       click_link "Older Runs"
-      expect(page).to have_current_path("#{runs_path}?date=#{today - 7}")
+      expect(page).to have_current_path("#{runs_path}&date=#{today - 7}")
       expect(page).to have_content "No workflow runs were created between #{today - 13} and #{today - 7} (UTC)."
 
       click_link "Older Runs"
-      expect(page).to have_current_path("#{runs_path}?date=#{today - 14}")
+      expect(page).to have_current_path("#{runs_path}&date=#{today - 14}")
       expect(run_ids).to eq %w[run-300-1]
-      expect(page).to have_link "Older Runs", href: "?date=#{today - 21}"
+      expect(page).to have_link "Older Runs", href: "?repository=#{repository.ubid}&date=#{today - 21}"
 
-      visit "#{runs_path}?date=#{today - 36}"
+      visit "#{runs_path}&date=#{today - 36}"
       expect(page).to have_content "No workflow runs were created between #{today - 42} and #{today - 36} (UTC)."
       expect(page).to have_no_content "Older Runs"
 
-      visit "#{runs_path}?date=#{today - 100}"
+      visit "#{runs_path}&date=#{today - 100}"
       expect(page).to have_content "No workflow runs were created between #{today - 42} and #{today - 42} (UTC)."
       expect(page).to have_no_content "Older Runs"
     end
@@ -919,7 +920,7 @@ RSpec.describe Clover, "github" do
       expect(page.status_code).to eq(200)
       expect(page).to have_css ".auto-refresh"
       expect(run_ids).to eq %w[run-1006-1 run-1005-2 run-1004-1 run-1003-1 run-503-1 run-502-1 run-501-1]
-      expect(page).to have_link "Older Runs", href: "?date=#{Time.now.utc.to_date - 7}"
+      expect(page).to have_link "Older Runs", href: "?repository=#{repository.ubid}&date=#{Time.now.utc.to_date - 7}"
       expect(page.all("#workflow-runs th").map(&:text)).to eq ["Workflow Run", "Trigger", "Branch / Commit", "Timing"]
 
       row = find_by_id("run-1006-1")
@@ -983,18 +984,96 @@ RSpec.describe Clover, "github" do
       expect(run_ids).to eq((1002..1026).reverse_each.map { "run-#{it}-1" })
 
       click_link "Older Runs"
-      expect(page).to have_current_path("#{runs_path}?run_id=1001&run_attempt=2")
+      expect(page).to have_current_path("#{runs_path}&run_id=1001&run_attempt=2")
       expect(run_ids).to eq(%w[run-1001-2 run-1001-1] + (507..529).reverse_each.map { "run-#{it}-1" })
 
       click_link "Older Runs"
-      expect(page).to have_current_path("#{runs_path}?run_id=506&run_attempt=1&date=#{today}")
+      expect(page).to have_current_path("#{runs_path}&run_id=506&run_attempt=1&date=#{today}")
       expect(run_ids).to eq((500..506).reverse_each.map { "run-#{it}-1" })
 
       click_link "Older Runs"
-      expect(page).to have_current_path("#{runs_path}?date=#{today - 7}")
+      expect(page).to have_current_path("#{runs_path}&date=#{today - 7}")
       expect(run_ids).to eq %w[run-400-1]
-      expect(page).to have_link "Older Runs", href: "?date=#{today - 14}"
+      expect(page).to have_link "Older Runs", href: "?repository=#{repository.ubid}&date=#{today - 14}"
       expect(page).to have_no_css ".auto-refresh"
+    end
+
+    describe "all repositories" do
+      let(:all_runs_path) { "#{project.path}/github/#{installation.ubid}/runs" }
+      let(:other_repository) { GithubRepository.create(name: "test-user/other-repo", installation_id: installation.id, last_job_at: Time.now - 60) }
+
+      def create_other_active_run(run_id, **)
+        create_active_run(run_id, repository_id: other_repository.id, repository_name: other_repository.name, **)
+      end
+
+      it "redirects the workflow runs page of a repository to the workflow runs page with the repository selected" do
+        visit "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/runs"
+        expect(page).to have_current_path(runs_path)
+        expect(page.title).to eq "Ubicloud - Workflow Runs"
+      end
+
+      it "lists workflow runs of all repositories, and selects a repository with the picker" do
+        now = Time.now
+        today = now.utc.to_date
+        repository.update(last_job_at: now - 600)
+        create_active_run(1001, created_at: now - 30)
+        create_other_active_run(2001, created_at: now - 10)
+        create_completed_run(501, completed_at: now - 300)
+        create_completed_run(2501, repository_id: other_repository.id, completed_at: now - 100)
+        create_completed_run(502, completed_at: nil)
+        GithubRepository.create(name: "test-user/no-runner-repo", installation_id: installation.id, last_job_at: GithubRepository::NO_RUNNER_LAST_JOB_CUTOFF - 1)
+
+        visit "#{project.path}/github/#{installation.ubid}/runner"
+        click_link "Workflow Runs"
+        expect(page).to have_current_path(all_runs_path)
+        expect(page.title).to eq "Ubicloud - Workflow Runs"
+        expect(active_tab).to eq ["Workflow Runs"]
+        expect(breadcrumbs).to eq [["GitHub Runners", "#{project.path}/github"], ["Workflow Runs", "#"]]
+        expect(run_ids).to eq %w[run-2001-1 run-1001-1 run-2501-1 run-501-1]
+        expect(find_by_id("run-2001-1")).to have_content "other-repo push by octocat"
+        expect(find_by_id("run-501-1")).to have_content "test-repo push by octocat"
+        expect(find_by_id("run-2501-1")).to have_link "Completed 2501-1", href: "#{project.path}/github/#{installation.ubid}/repository/#{other_repository.ubid}/run/#{today}/2501/1"
+        expect(page.find("#repository-picker button").text).to eq "All repositories"
+        expect(page.all("#repository-picker a").map { [it.text, it[:href]] }).to eq [
+          ["All repositories", all_runs_path],
+          [other_repository.name, "#{all_runs_path}?repository=#{other_repository.ubid}"],
+          [repository.name, "#{all_runs_path}?repository=#{repository.ubid}"],
+        ]
+
+        within("#repository-picker") { click_link repository.name }
+        expect(page).to have_current_path(runs_path)
+        expect(active_tab).to eq ["Workflow Runs"]
+        expect(page.find("#repository-picker button").text).to eq repository.name
+        expect(run_ids).to eq %w[run-1001-1 run-502-1 run-501-1]
+        expect(find_by_id("run-1001-1")).to have_no_content "test-repo"
+      end
+
+      it "paginates through workflow runs of all repositories" do
+        now = Time.at(Time.now.to_i)
+        (1..26).each { (it.even? ? method(:create_other_active_run) : method(:create_active_run)).call(1000 + it, created_at: now - 100 + it) }
+        (1..30).each { create_completed_run(500 + it, repository_id: it.even? ? other_repository.id : repository.id, completed_at: now - 1000 + it) }
+
+        visit all_runs_path
+        expect(run_ids).to eq((1002..1026).reverse_each.map { "run-#{it}-1" })
+
+        click_link "Older Runs"
+        expect(run_ids).to eq(["run-1001-1"] + (507..530).reverse_each.map { "run-#{it}-1" })
+
+        click_link "Older Runs"
+        expect(run_ids).to eq((501..506).reverse_each.map { "run-#{it}-1" })
+        expect(page).to have_link "Older Runs", href: "?date=#{now.utc.to_date - 7}"
+
+        visit "#{all_runs_path}?run_id=1001&run_attempt=1"
+        expect(run_ids.first).to eq "run-1026-1"
+      end
+
+      it "returns 404 for a repository of another installation" do
+        other_installation = GithubInstallation.create(installation_id: 456, name: "other-user", type: "User", project_id: project.id)
+        repository_of_other_installation = GithubRepository.create(name: "other-user/other-repo", installation_id: other_installation.id)
+
+        visit "#{all_runs_path}?repository=#{repository_of_other_installation.ubid}"
+        expect(page.status_code).to eq(404)
+      end
     end
 
     describe "job-metrics" do
@@ -1161,7 +1240,7 @@ RSpec.describe Clover, "github" do
         create_completed_job(20, create_date: today - 2, conclusion: "success")
         create_completed_job(21, create_date: today - 2)
 
-        visit "#{runs_path}?date=#{today}"
+        visit "#{runs_path}&date=#{today}"
         expect(breadcrumbs).to eq [
           ["GitHub Runners", "#{project.path}/github"],
           ["Workflow Runs", "#"],
@@ -1176,6 +1255,7 @@ RSpec.describe Clover, "github" do
           ["Workflow Runs", runs_path],
           ["Run #1005", "#"],
         ]
+        expect(active_tab).to eq ["Workflow Runs"]
         expect(page).to have_no_css ".auto-refresh"
         expect(page).to have_content "Took 1m 30s"
         expect(job_ids).to eq %w[job-20 job-21]

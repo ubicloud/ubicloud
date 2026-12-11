@@ -14,7 +14,7 @@
    badge_class = "inline-flex items-baseline rounded-md px-2 text-xs font-medium leading-5"
    run_status_text, run_status_color = github_workflow_run_status_label(run) %>
 
-<%== part("github/tabbar", parent_breadcrumbs: [["Workflow Runs", "#{repository_path}/runs"]]) %>
+<%== part("github/tabbar", parent_breadcrumbs: [["Workflow Runs", "#{path(@installation)}/runs?repository=#{@repository.ubid}"]]) %>
 
 <div class="grid grid-cols-1 gap-6">
   <div class="md:flex md:items-start md:justify-between md:gap-4">
