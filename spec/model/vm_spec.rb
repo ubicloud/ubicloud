@@ -714,7 +714,7 @@ RSpec.describe Vm do
       end
 
       def add_slice(cpus)
-        slice = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vmh, family: "standard", allowed_cpus: cpus, memory_gib: 8).subject
+        slice = VmHostSlice.create_with_allowed_cpus("sl1", vmh, family: "standard", allowed_cpus: cpus, memory_gib: 8)
         vm.update(vm_host_slice_id: slice.id)
       end
 
