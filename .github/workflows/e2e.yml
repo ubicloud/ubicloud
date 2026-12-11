@@ -278,6 +278,34 @@ jobs:
       if: always() && env.METAL_PAUSED != 'true'
       run: grep -h -v -E "sleep_duration_sec|monitor.1" foreman.log
 
+    - name: Collect host logs
+      if: failure() && matrix.provider == 'metal' && env.METAL_PAUSED != 'true'
+      continue-on-error: true
+      timeout-minutes: 5
+      run: |
+        mkdir host-logs
+        bundle exec ruby --enable-frozen-string-literal -r ./loader -e '
+          VmHost.each do |vm_host|
+            {
+              "journal" => "sudo journalctl --no-pager -o short-iso -S -3h -u \"vm*\" -u \"prep_vm*\"",
+              "failed-units" => "systemctl list-units --failed --no-pager"
+            }.each do |name, cmd|
+              File.write("host-logs/#{vm_host.ubid}-#{name}.log", vm_host.sshable.cmd(cmd, log: false))
+            rescue => ex
+              warn "Could not collect #{name} from #{vm_host.ubid}: #{ex.class}: #{ex.message}"
+            end
+          end
+        '
+
+    - name: Upload host logs
+      if: failure() && matrix.provider == 'metal' && env.METAL_PAUSED != 'true'
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: e2e-${{ matrix.provider }}-${{ github.run_id }}-host-logs
+        path: host-logs
+        if-no-files-found: ignore
+
     - name: Extract GitHub workflow run
       if: always() && env.METAL_PAUSED != 'true'
       continue-on-error: true
