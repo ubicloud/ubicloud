@@ -3,9 +3,9 @@
 <%== render("github/tabbar") %>
 
 <div class="grid grid-cols-1 gap-6">
-  <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200">
+  <div class="group/cache overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
     <% if @entries_by_repo.count > 0 %>
-      <div class="px-4 py-3 flex justify-end">
+      <div class="hidden group-has-[:checked]/cache:flex justify-end px-4 py-3 border-b border-gray-200">
         <% form(action: "#{path(@installation)}/cache/delete", method: :post, id: "delete-selected-form") do %>
           <%== part("components/button", text: "Delete Selected Cache Entries", type: "danger", icon: "hero-trash") %>
         <% end %>
