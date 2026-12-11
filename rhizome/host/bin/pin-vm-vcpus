@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/vcpu_pinner"
+
+vm_name, cpus = ARGV
+unless vm_name && cpus
+  warn "usage: pin-vm-vcpus <vm_name> <host cpu of each vcpu, comma separated>"
+  exit 1
+end
+
+VcpuPinner.new(vm_name, cpus).pin
