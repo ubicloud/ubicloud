@@ -7,14 +7,11 @@
 <%== render("github/tabbar") %>
 
 <% now = Time.now
-   repository_name = @repository.name
-   run_path_prefix = "#{path(@installation)}/repository/#{@repository.ubid}/run" %>
+   installation_path = path(@installation) %>
 
 <div class="grid grid-cols-1 gap-6">
-  <div class="md:flex md:items-center md:justify-between">
-    <h3 class="text-2xl font-bold leading-7 text-gray-900 sm:truncate sm:tracking-tight">
-      <%= repository_name %>
-    </h3>
+  <div>
+    <%== part("github/repository_picker", path: "#{installation_path}/runs") %>
   </div>
 
   <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200">
@@ -58,6 +55,9 @@
           </tr>
         <% else %>
           <% @runs.each do |run| %>
+            <% repository_name = @repository ? @repository.name : @repository_names[run.repository_id]
+               run_path = "#{installation_path}/repository/#{UBID.to_ubid(run.repository_id)}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}" %>
+
             <tr id="run-<%= run.run_id %>-<%= run.run_attempt %>">
               <td class="w-full 2xl:w-1/2 max-w-0 pl-4 pr-3 sm:pl-6 py-4 text-sm align-top">
                 <div class="flex gap-x-3">
@@ -65,17 +65,18 @@
 
                   <div class="min-w-0 flex-1">
                     <div class="font-medium truncate">
-                      <a
-                        href="<%= run_path_prefix %>/<%= run.create_date %>/<%= run.run_id %>/<%= run.run_attempt %>"
-                        class="text-orange-600 hover:text-orange-700"
-                      >
-                        <%= run.display_title %>
-                      </a>
+                      <a href="<%= run_path %>" class="text-orange-600 hover:text-orange-700"><%= run.display_title %></a>
                     </div>
 
-                    <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 2xl:hidden">
-                      <%== part("github/run_event", run:) %>
-                      <%== part("github/run_branch", run:, repository_name:) %>
+                    <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500<%= " 2xl:hidden" if @repository %>">
+                      <% if repository_name && !@repository %>
+                        <span class="font-medium text-gray-700"><%= repository_name.delete_prefix("#{@installation.name}/") %></span>
+                      <% end %>
+
+                      <span class="contents 2xl:hidden">
+                        <%== part("github/run_event", run:) %>
+                        <%== part("github/run_branch", run:, repository_name:) %>
+                      </span>
                     </div>
 
                     <div class="mt-1 text-gray-500 text-xs truncate sm:hidden">

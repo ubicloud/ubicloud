@@ -183,6 +183,73 @@ class Clover
         r.redirect @installation, "/cache"
       end
 
+      r.get web?, "runs" do
+        load_github_repository_filter
+        limit = 25
+        run_id, run_attempt = typecast_params.pos_int(%w[run_id run_attempt].freeze)
+        at = typecast_params.time("at")
+        today = Time.now.utc.to_date
+        oldest_date = today - 42
+
+        # All repositories use the installation indexes on created_at and
+        # completed_at, so completed runs without completed_at are left out.
+        active_ds, completed_ds, active_key, completed_key = if (repository = @repository)
+          [repository.active_workflow_runs_dataset, repository.completed_workflow_runs_dataset, %i[run_id run_attempt], %i[create_date run_id run_attempt]]
+        else
+          [
+            installation.active_workflow_runs_dataset.reverse(:created_at, :run_id, :run_attempt),
+            installation.completed_workflow_runs_dataset.exclude(completed_at: nil).reverse(:completed_at, :run_id, :run_attempt),
+            %i[created_at run_id run_attempt],
+            %i[completed_at run_id run_attempt],
+          ]
+        end
+
+        cursor = [run_id, run_attempt] if run_id && run_attempt && (repository || at)
+
+        @runs = if (date = typecast_params.date("date"))
+          date = date.clamp(oldest_date, today)
+          []
+        else
+          date = today
+          ds = active_ds.limit(limit + 1)
+          if cursor
+            ds = ds.where(Sequel[active_key] <= (repository ? cursor : [at, *cursor]))
+            cursor = nil
+          end
+          ds.all
+        end
+
+        num_active_runs = @runs.length
+        if num_active_runs <= limit
+          earliest_search_date = [date - 6, oldest_date].max
+          ds = completed_ds
+            .where(create_date: earliest_search_date..date)
+            .limit(limit + 1 - num_active_runs)
+          ds = ds.where(Sequel[completed_key] <= [repository ? date : at, *cursor]) if cursor
+          @runs.concat(ds.all)
+        end
+
+        older_runs_params = if @runs.length > limit
+          next_run = @runs.pop
+          params = {"run_id" => next_run.run_id, "run_attempt" => next_run.run_attempt}
+          if repository
+            params["date"] = next_run.create_date if next_run.completed?
+          else
+            params["date"] = date if next_run.completed?
+            params["at"] = (next_run.completed? ? next_run.completed_at : next_run.created_at).utc.iso8601(6)
+          end
+          params
+        elsif earliest_search_date > oldest_date
+          {"date" => date - 7}
+        end
+        @older_runs_params = (repository && older_runs_params) ? {"repository" => repository.ubid}.merge(older_runs_params) : older_runs_params
+
+        @empty_date_range = [earliest_search_date, date] if @runs.empty?
+        @repository_names = installation.repositories_dataset.where(id: @runs.map(&:repository_id).uniq).select_hash(:id, :name) unless repository
+
+        view "github/runs"
+      end
+
       r.on "repository" do
         r.get api? do
           paginated_result(installation.repositories_dataset.with_runners.order(:name), Serializers::GithubRepository, installation:)
@@ -232,53 +299,7 @@ class Clover
           end
 
           r.get web?, "runs" do
-            limit = 25
-            run_id, run_attempt = typecast_params.pos_int(%w[run_id run_attempt].freeze)
-            today = Time.now.utc.to_date
-            oldest_date = today - 42
-
-            @runs = if (date = typecast_params.date("date"))
-              date = date.clamp(oldest_date, today)
-              []
-            else
-              date = today
-              ds = repository.active_workflow_runs_dataset.limit(limit + 1)
-              if run_id && run_attempt
-                ds = ds.where(Sequel[%i[run_id run_attempt].freeze] <= [run_id, run_attempt])
-                run_id = run_attempt = nil
-              end
-              ds.all
-            end
-
-            num_active_runs = @runs.length
-            if num_active_runs <= limit
-              earliest_search_date = [date - 6, oldest_date].max
-              ds = repository
-                .completed_workflow_runs_dataset
-                .where(create_date: earliest_search_date..date)
-                .limit(limit + 1 - num_active_runs)
-
-              if run_id && run_attempt
-                ds = ds.where(Sequel[%i[create_date run_id run_attempt].freeze] <= [date, run_id, run_attempt])
-              end
-
-              @runs.concat(ds.all)
-            end
-
-            if @runs.length > limit
-              next_run = @runs.pop
-              @older_runs_params = {
-                "run_id" => next_run.run_id,
-                "run_attempt" => next_run.run_attempt,
-              }
-              @older_runs_params["date"] = next_run.create_date if next_run.completed?
-            elsif earliest_search_date > oldest_date
-              @older_runs_params = {"date" => date - 7}
-            end
-
-            @empty_date_range = [earliest_search_date, date] if @runs.empty?
-
-            view "github/runs"
+            r.redirect installation, "/runs?repository=#{repository.ubid}"
           end
 
           r.on web?, "run", Date, Integer, Integer do |date, run_id, run_attempt|

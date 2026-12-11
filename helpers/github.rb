@@ -34,4 +34,12 @@ class Clover
       [run.status.tr("_", " ").capitalize, "bg-yellow-100 text-yellow-800", "hero-clock-mini", "text-yellow-500"]
     end
   end
+
+  def load_github_repository_filter
+    @repositories = @installation.repositories_dataset.with_runners.reverse(:last_job_at).select(:id, :name).all
+    if (repository_id = typecast_params.ubid_uuid("repository"))
+      @repository = @installation.repositories_dataset.with_pk(repository_id)
+      check_found_object(@repository)
+    end
+  end
 end
