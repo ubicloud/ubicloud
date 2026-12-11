@@ -2308,6 +2308,7 @@ class CloverAdmin < Roda
       end
       runner_rates = BillingRate.from_resource_type("GitHubRunnerMinutes").to_h { [it["id"], it] }
       @first_day = Date.new(2026, 11, 24)
+      @fallback_first_day = Date.new(2026, 12, 11)
       current_period = (Date.today - @first_day).to_i / period_days
       end_date = @first_day + period_days * (current_period + 1)
       billed_since = runner_rates.each_value.map { it["active_from"] }.min.to_date
@@ -2325,11 +2326,12 @@ class CloverAdmin < Roda
         .select_group(day.as(:day), :billing_rate_id)
         .select_append { sum(:amount).as(:minutes) }
         .select_append(sum_spilled_minutes.call("standard").as(:spilled_standard_minutes), sum_spilled_minutes.call("premium").as(:spilled_premium_minutes))
+        .select_append(Sequel.function(:sum, tag_minutes.call("premium_fallback_minutes")).as(:fallback_premium_minutes))
         .all
 
       buckets = Array.new(@count) do |i|
         bucket_begin = end_date - period_days * (i + 1)
-        {begin_date: bucket_begin, split_recorded: bucket_begin >= @first_day, metal_standard: 0, spilled_standard: 0, metal_premium: 0, spilled_premium: 0}
+        {begin_date: bucket_begin, split_recorded: bucket_begin >= @first_day, metal_standard: 0, spilled_standard: 0, metal_premium: 0, fallback_premium: 0, spilled_premium: 0}
       end
       records.each do |row|
         bucket = buckets[(end_date - row[:day].to_date - 1).to_i / period_days]
@@ -2337,7 +2339,8 @@ class CloverAdmin < Roda
         price = rate["unit_price"]
         bucket[:spilled_standard] += row[:spilled_standard_minutes] * price
         bucket[:spilled_premium] += row[:spilled_premium_minutes] * price
-        metal_revenue = (row[:minutes] - row[:spilled_standard_minutes] - row[:spilled_premium_minutes]) * price
+        bucket[:fallback_premium] += row[:fallback_premium_minutes] * price
+        metal_revenue = (row[:minutes] - row[:spilled_standard_minutes] - row[:spilled_premium_minutes] - row[:fallback_premium_minutes]) * price
         if rate["resource_family"].start_with?("premium")
           bucket[:metal_premium] += metal_revenue
         else
@@ -2348,14 +2351,15 @@ class CloverAdmin < Roda
       split_cost = ->(bucket, key) { bucket[:split_recorded] ? table_cost(bucket[key], digits: 0) : "-" }
       @data = buckets.map do |bucket|
         spilled = bucket[:spilled_standard] + bucket[:spilled_premium]
-        total = bucket[:metal_standard] + bucket[:metal_premium] + spilled
+        total = bucket[:metal_standard] + bucket[:metal_premium] + bucket[:fallback_premium] + spilled
         spilled_share = (bucket[:split_recorded] && !total.zero?) ? format("%.1f%%", spilled * 100 / total) : "-"
         {
           @period.capitalize => bucket[:begin_date].to_s,
-          "Metal Standard" => split_cost.call(bucket, :metal_standard),
-          "Spilled Standard" => split_cost.call(bucket, :spilled_standard),
-          "Metal Premium" => split_cost.call(bucket, :metal_premium),
-          "Spilled Premium" => split_cost.call(bucket, :spilled_premium),
+          "Standard Metal" => split_cost.call(bucket, :metal_standard),
+          "Standard Spilled" => split_cost.call(bucket, :spilled_standard),
+          "Premium Metal" => split_cost.call(bucket, :metal_premium),
+          "Premium Fallback" => (bucket[:begin_date] >= @fallback_first_day) ? table_cost(bucket[:fallback_premium], digits: 0) : "-",
+          "Premium Spilled" => split_cost.call(bucket, :spilled_premium),
           "Total" => table_cost(total, digits: 0),
           "Spilled Share" => spilled_share,
         }
