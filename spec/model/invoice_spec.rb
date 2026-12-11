@@ -198,6 +198,28 @@ RSpec.describe Invoice do
       expect(text_part.decoded).to include("The invoice amount of €9.00 will be debited")
     end
 
+    it "charges only the amount due after prepayments" do
+      update_content(billing_info: {"id" => billing_info.id, "email" => "customer@example.com", "country" => "NL"}, invoice_version: 2, discounts: [], credits: [], cost: 10, prepayments: [{"name" => "Prepaid cache storage for test/repo", "amount" => 3.5}])
+      PaymentMethod.create(billing_info_id: billing_info.id, stripe_id: "pm_1", order: 1)
+      # rubocop:disable RSpec/VerifiedDoubles
+      expect(payment_intents_service).to receive(:create).with(hash_including(amount: 650, currency: "usd")).and_return(double(Stripe::PaymentIntent, status: "succeeded", id: "pi_1234567890", created: 1760000000))
+      # rubocop:enable RSpec/VerifiedDoubles
+      expect(client).to receive(:put_object).with(hash_including(bucket: Config.invoices_bucket_name, key: invoice.blob_key))
+      expect(invoice.charge).to be true
+      expect(invoice.status).to eq("paid")
+      expect(project.reload.reputation).to eq("verified")
+      expect(Mail::TestMailer.deliveries.first.text_part.decoded).to include("The invoice amount of $6.50 will be debited")
+    end
+
+    it "does not charge if prepayments cover the invoice" do
+      update_content(billing_info: {"id" => billing_info.id, "email" => "customer@example.com", "country" => "NL"}, cost: 10, prepayments: [{"name" => "Prepaid cache storage for test/repo", "amount" => 10}])
+      expect(payment_intents_service).not_to receive(:create)
+      expect(client).to receive(:put_object).with(hash_including(bucket: Config.invoices_bucket_name, key: "2025/03/below_minimum_threshold/Ubicloud-2025-03-2503-4ddfa430e8-0006.pdf"))
+      expect(invoice.charge).to be true
+      expect(invoice.status).to eq("below_minimum_threshold")
+      expect(Mail::TestMailer.deliveries.first.text_part.decoded).to include("Since the invoice amount due of $0.00 is below our minimum charge threshold")
+    end
+
     it "does not update project reputation if cost is less than 5" do
       update_content(billing_info: {"id" => billing_info.id, "email" => "customer@example.com", "country" => "NL"}, cost: 4)
       PaymentMethod.create(billing_info_id: billing_info.id, stripe_id: "pm_1", order: 1)
@@ -228,6 +250,20 @@ RSpec.describe Invoice do
     it "converts to EUR if invoice has USD to EUR rate" do
       update_content(cost: 10.0, usd_to_eur_rate: 0.9)
       expect(invoice.charge_amount_cents).to eq(900)
+    end
+
+    it "subtracts prepayments in the invoice currency" do
+      update_content(cost: 10.0, usd_to_eur_rate: 0.9, prepayments: [{"name" => "Prepaid", "amount" => 2.0}])
+      expect(invoice.charge_amount_cents).to eq(720)
+      expect(invoice.total_humanized).to eq("€9.00")
+      expect(invoice.amount_due_humanized).to eq("€7.20")
+      expect(invoice.payable?).to be true
+    end
+
+    it "is not payable if prepayments cover the cost" do
+      update_content(prepayments: [{"name" => "Prepaid", "amount" => 10.0}])
+      expect(invoice.charge_amount_cents).to eq(0)
+      expect(invoice.payable?).to be false
     end
   end
 
@@ -336,6 +372,19 @@ RSpec.describe Invoice do
       expect(text).to include("Test Credit:")
       expect(text).to include("-$1.00")
       expect(text).to include("-$2.00")
+    end
+
+    it "renders the prepayments and the amount due for invoice_version 2" do
+      update_content(
+        invoice_version: 2, subtotal: 10.0, cost: 10.0, credit: 0.0, discount: 0.0,
+        discounts: [], credits: [],
+        prepayments: [{"name" => "Prepaid cache storage for test/repo", "amount" => 3.5}],
+        resources: [{"resource_name" => "vm-test", "line_items" => [line_item(cost: 10.0)]}],
+      )
+      text = pdf_text
+      expect(text).to include("Prepaid cache storage for test/repo:")
+      expect(text).to include("-$3.50")
+      expect(text).to match(/Amount due:\s+\$6\.50/)
     end
 
     it "renders the discount name alongside the percent for a named per-item discount" do

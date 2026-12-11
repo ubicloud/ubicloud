@@ -3,7 +3,7 @@
 require "countries"
 
 class Serializers::InvoiceV2 < Serializers::InvoiceV1
-  InvoiceData = Data.define(*Serializers::InvoiceV1::InvoiceData.members, :discounts, :credits, :total_usd, :usd_to_eur_rate) do
+  InvoiceData = Data.define(*Serializers::InvoiceV1::InvoiceData.members, :discounts, :credits, :total_usd, :usd_to_eur_rate, :prepayments) do
     def usd_to_eur_rate_string
       "1 USD = #{"%0.4f" % usd_to_eur_rate} EUR"
     end
@@ -19,6 +19,7 @@ class Serializers::InvoiceV2 < Serializers::InvoiceV1
     %i[credits discounts].each do |k|
       hash[k] = inv.content[k.to_s].map { |d| BreakdownData.new(name: d["name"], amount: "$%0.02f" % d["amount"]) }
     end
+    hash[:prepayments] = inv.prepayments.map { BreakdownData.new(name: it["name"], amount: inv.humanized_amount(it["amount"])) }
     hash[:items] = inv.content["resources"].flat_map do |resource|
       resource["line_items"].map do |line_item|
         discount = line_item["discount"] || {"percent" => nil, "amount" => 0, "name" => nil}

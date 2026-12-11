@@ -36,6 +36,10 @@ RSpec.describe InvoiceGenerator do
     ResourceCredit.create(project_id: project.id, amount:, active_from: Time.utc(2023, 5), name:)
   end
 
+  def create_prepayment(project, amount, created_at: Time.utc(2023, 6, 10))
+    Prepayment.create(project_id: project.id, name: "Prepaid cache storage for test/repo", amount:, stripe_payment_intent_id: "pi_#{SecureRandom.hex(8)}", created_at:)
+  end
+
   def check_invoice_for_single_vm(invoices, project, vm, duration, begin_time, expected_vat_info: nil)
     expect(invoices.count).to eq(1)
     expected_issuer = if expected_vat_info
@@ -219,6 +223,17 @@ RSpec.describe InvoiceGenerator do
       generate_billing_record(p1, vm1, Sequel::Postgres::PGRange.new(begin_time - 90 * day, nil))
       invoices = described_class.new(begin_time, end_time, eur_rate: 0.85).run
       check_invoice_for_single_vm(invoices, p1, vm1, 30 * day, begin_time - 90 * day, expected_vat_info: {"amount" => 6.509, "eur_rate" => 0.85, "rate" => 21, "reversed" => false})
+    end
+
+    it "charges VAT on the prepaid usage and subtracts the prepayment from the amount due" do
+      expect(customers_service).to receive(:retrieve).with("cs_1234567890").and_return({"name" => "ACME Inc.", "metadata" => {"tax_id" => "123456"}, "address" => {"line1" => "123 Main St", "country" => "NL"}}).at_least(:once)
+      p1.update(billing_info_id: BillingInfo.create(stripe_id: "cs_1234567890").id)
+      generate_billing_record(p1, vm1, Sequel::Postgres::PGRange.new(begin_time - 90 * day, nil))
+      prepayment = create_prepayment(p1, 10)
+
+      invoices = described_class.new(begin_time, end_time, eur_rate: 0.85).run
+      check_invoice_for_single_vm(invoices, p1, vm1, 30 * day, begin_time - 90 * day, expected_vat_info: {"amount" => 6.509, "eur_rate" => 0.85, "rate" => 21, "reversed" => false})
+      expect(invoices.first.content["prepayments"]).to eq([{"id" => prepayment.id, "name" => "Prepaid cache storage for test/repo", "amount" => 10.0}])
     end
 
     it "charges 21% VAT for Dutch customer without tax id" do
@@ -412,6 +427,36 @@ RSpec.describe InvoiceGenerator do
     expect(credit_after).to eq(10)
     expect(invoice["credits"]).to eq([{"name" => "Test Credit", "amount" => 10.0}])
     expect(resource_credit.reload.amount).to eq(0)
+  end
+
+  it "keeps the prepaid usage in the total and consumes the prepayment" do
+    generate_billing_record(p1, vm1, Sequel::Postgres::PGRange.new(begin_time - 90 * day, nil))
+    cost = described_class.new(begin_time, end_time).run.first.content["cost"]
+    prepayment = create_prepayment(p1, 10)
+
+    content = described_class.new(begin_time, end_time, save_result: true, eur_rate: 1.1).run.first.content
+    expect(content["cost"]).to eq(cost)
+    expect(content["credit"]).to eq(0)
+    expect(content["prepayments"]).to eq([{"id" => prepayment.id, "name" => "Prepaid cache storage for test/repo", "amount" => 10.0}])
+    expect(prepayment.reload.amount).to eq(0)
+    expect(prepayment.initial_amount).to eq(10)
+  end
+
+  it "uses prepayments in payment order up to the total and keeps the rest" do
+    generate_billing_record(p1, vm1, Sequel::Postgres::PGRange.new(begin_time - 90 * day, nil))
+    cost = described_class.new(begin_time, end_time).run.first.content["cost"]
+    first = create_prepayment(p1, (cost - 1).round(2), created_at: begin_time - 20 * day)
+    second = create_prepayment(p1, 5)
+    third = create_prepayment(p1, 5, created_at: begin_time + 20 * day)
+    later = create_prepayment(p1, 5, created_at: end_time)
+
+    content = described_class.new(begin_time, end_time, save_result: true, eur_rate: 1.1).run.first.content
+    expect(content["prepayments"].map { it["id"] }).to eq([first.id, second.id])
+    expect(content["prepayments"].sum { it["amount"] }.round(3)).to eq(cost)
+    expect(first.reload.amount).to eq(0)
+    expect(second.reload.amount).to eq((5 - cost + (cost - 1).round(2)).round(3))
+    expect(third.reload.amount).to eq(5)
+    expect(later.reload.amount).to eq(5)
   end
 
   it "does not consume a scoped resource credit that does not match any line item" do

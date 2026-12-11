@@ -58,6 +58,7 @@ class Project < Sequel::Model
   RESOURCE_ASSOCIATION_DATASET_METHODS = (RESOURCE_ASSOCIATIONS - [:github_installations]).map { :"#{it}_dataset" }
 
   one_to_many :invoices, order: Sequel.desc(:created_at), read_only: true
+  one_to_many :prepayments, order: :created_at, read_only: true
   one_to_many :quotas, class: :ProjectQuota, remover: nil, clearer: nil
   one_to_many :invitations, class: :ProjectInvitation, remover: nil, clearer: nil
   one_to_many :api_keys, key: :owner_id, conditions: {owner_table: "project"}, read_only: true
@@ -427,6 +428,7 @@ end
 #  minio_cluster             | minio_cluster_project_id_fkey             | (project_id) REFERENCES project(id)
 #  object_tag                | object_tag_project_id_fkey                | (project_id) REFERENCES project(id)
 #  parseable_resource        | parseable_resource_project_id_fkey        | (project_id) REFERENCES project(id)
+#  prepayment                | prepayment_project_id_fkey                | (project_id) REFERENCES project(id)
 #  private_subnet            | private_subnet_project_id_fkey            | (project_id) REFERENCES project(id)
 #  project_discount_code     | project_discount_code_project_id_fkey     | (project_id) REFERENCES project(id)
 #  project_invitation        | project_invitation_project_id_fkey        | (project_id) REFERENCES project(id)

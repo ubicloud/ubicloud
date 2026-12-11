@@ -8,7 +8,7 @@ class Serializers::InvoiceV1 < Serializers::Base
     :billing_email, :billing_address, :billing_country, :billing_city, :billing_state, :billing_postal_code,
     :billing_in_eu_vat, :tax_id, :company_name, :note, :issuer_name, :issuer_address, :issuer_country,
     :issuer_city, :issuer_state, :issuer_postal_code, :issuer_tax_id, :issuer_trade_id, :issuer_in_eu_vat, :bank_transfer_info,
-    :vat_rate, :vat_amount, :vat_amount_eur, :vat_reversed, :items)
+    :vat_rate, :vat_amount, :vat_amount_eur, :vat_reversed, :items, :amount_due)
 
   ItemData = Data.define(:name, :description, :duration, :amount, :cost, :cost_humanized, :resource_type, :resource_family, :usage, :discount_percent, :discount_amount)
 
@@ -30,6 +30,7 @@ class Serializers::InvoiceV1 < Serializers::Base
       free_inference_tokens_credit: "$%0.02f" % (inv.content["free_inference_tokens_credit"] || 0),
       discount: "$%0.02f" % inv.content["discount"],
       total: "$%0.02f" % inv.content["cost"],
+      amount_due: inv.amount_due_humanized,
       status: inv.status,
       invoice_number: inv.invoice_number,
       billing_name: inv.content.dig("billing_info", "name"),

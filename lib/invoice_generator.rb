@@ -49,6 +49,12 @@ class InvoiceGenerator
 
     DB.transaction do
       all_resource_discounts, all_resource_credits = @discounts_and_credits_hashes || self.class.discounts_and_credits_hashes(@begin_time, @end_time, billing_record_project_ids)
+      all_prepayments = Prepayment
+        .where(project_id: billing_record_project_ids)
+        .remaining
+        .where(Sequel[:created_at] < @end_time)
+        .order(:created_at, :id)
+        .to_hash_groups(:project_id)
 
       billing_records_by_project.each do |project, project_records|
         project_content = {}
@@ -222,6 +228,19 @@ class InvoiceGenerator
           project_content[:cost] += project_content[:vat_info][:amount]
         end
         project_content[:cost] = project_content[:cost].round(3)
+
+        amount_due = project_content[:cost]
+        project_content[:prepayments] = []
+        prepayment_consumptions = []
+        (all_prepayments[project.id] || []).each do |pp|
+          used = [pp.amount.to_f, amount_due].min.round(3)
+          break if used <= 0
+
+          project_content[:prepayments].push({id: pp.id, name: pp.name, amount: used})
+          amount_due = (amount_due - used).round(3)
+          prepayment_consumptions.push([pp, used])
+        end
+
         project_content[:invoice_version] = CURRENT_INVOICE_VERSION
 
         if @save_result
@@ -236,6 +255,10 @@ class InvoiceGenerator
           # values and this requires an expression.
           resource_credit_consumptions.each do |rc, consumed|
             rc.this.update(amount: Sequel[:amount] - consumed)
+          end
+
+          prepayment_consumptions.each do |pp, used|
+            pp.this.update(amount: Sequel[:amount] - used)
           end
         else
           invoice = Invoice.new(project_id: project.id, content: JSON.parse(project_content.to_json), begin_time: @begin_time, end_time: @end_time, created_at: Time.now, status: "current")
