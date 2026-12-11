@@ -19,10 +19,13 @@ class SshdConfigSetup
 
   MLKEM = "mlkem768x25519-sha256"
 
+  P384_HOST_KEY = "/etc/ssh/ssh_host_ecdsa384_key"
+
   def config
     <<~CONFIG
       # Supported HostKey algorithms by order of preference.
       HostKey /etc/ssh/ssh_host_ed25519_key
+      HostKey /etc/ssh/ssh_host_ecdsa384_key
       HostKey /etc/ssh/ssh_host_rsa_key
       HostKey /etc/ssh/ssh_host_ecdsa_key
 
@@ -55,6 +58,10 @@ class SshdConfigSetup
   end
 
   def run
+    unless File.size?(P384_HOST_KEY)
+      FileUtils.rm_f(P384_HOST_KEY)
+      r "ssh-keygen", "-q", "-t", "ecdsa", "-b", "384", "-N", "", "-f", P384_HOST_KEY
+    end
     content = config
     previous = File.read(CONFIG_PATH) if File.exist?(CONFIG_PATH)
     safe_write_to_file(CONFIG_PATH, perm: 0o644) do |f|

@@ -14,6 +14,7 @@ RSpec.describe SshdConfigSetup do
     <<~CONFIG
       # Supported HostKey algorithms by order of preference.
       HostKey /etc/ssh/ssh_host_ed25519_key
+      HostKey /etc/ssh/ssh_host_ecdsa384_key
       HostKey /etc/ssh/ssh_host_rsa_key
       HostKey /etc/ssh/ssh_host_ecdsa_key
 
@@ -45,6 +46,7 @@ RSpec.describe SshdConfigSetup do
     <<~CONFIG
       # Supported HostKey algorithms by order of preference.
       HostKey /etc/ssh/ssh_host_ed25519_key
+      HostKey /etc/ssh/ssh_host_ecdsa384_key
       HostKey /etc/ssh/ssh_host_rsa_key
       HostKey /etc/ssh/ssh_host_ecdsa_key
 
@@ -111,6 +113,13 @@ RSpec.describe SshdConfigSetup do
     end
   end
 
+  describe "P384_HOST_KEY" do
+    it "is a HostKey of the config" do
+      expect(setup).to receive(:_run_command).with("ssh", "-Q", "kex").and_return("")
+      expect(setup.config).to include("HostKey #{described_class::P384_HOST_KEY}\n")
+    end
+  end
+
   describe "KEX_ALGORITHMS" do
     it "offers only the algorithms the clients use" do
       expect(described_class::KEX_ALGORITHMS).to eq(["sntrup761x25519-sha512@openssh.com", "ecdh-sha2-nistp521"])
@@ -118,6 +127,30 @@ RSpec.describe SshdConfigSetup do
   end
 
   describe "#run" do
+    let(:host_key) { File.join(dir, "ssh_host_ecdsa384_key") }
+
+    before do
+      stub_const("SshdConfigSetup::P384_HOST_KEY", host_key)
+      File.write(host_key, "key")
+    end
+
+    {"missing" => ->(key) { File.delete(key) }, "empty" => ->(key) { File.write(key, "") }}.each do |state, prepare|
+      it "makes the P-384 host key when it is #{state}" do
+        prepare.call(host_key)
+        expect(setup).to receive(:_run_command).with("ssh-keygen", "-q", "-t", "ecdsa", "-b", "384", "-N", "", "-f", host_key).ordered do
+          expect(File.exist?(host_key)).to be false
+        end
+        expect(setup).to receive(:_run_command).with("ssh", "-Q", "kex").ordered.and_return("")
+        expect(setup).to receive(:_run_command).with("/usr/sbin/sshd", "-t", "-f", "#{path}.tmp").ordered
+        expect(setup).to receive(:_run_command).with("/usr/sbin/sshd", "-t").ordered
+        expect(setup).to receive(:_run_command).with("systemctl", "reload", "ssh").ordered
+
+        setup.run
+
+        expect(File.read(path)).to eq(config_without_mlkem)
+      end
+    end
+
     it "publishes and validates a config when none exists" do
       temp_content = nil
       published_while_validating = nil
