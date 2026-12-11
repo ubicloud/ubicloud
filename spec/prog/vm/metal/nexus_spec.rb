@@ -369,6 +369,12 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(st.stack.first["gpu_count"]).to eq(0)
     end
 
+    it "records whether the project has vnuma" do
+      expect(Prog::Vm::Nexus.assemble("some_ssh key", project.id, size: "standard-2").stack.first["vnuma"]).to be(false)
+      project.set_ff_vnuma(true)
+      expect(Prog::Vm::Nexus.assemble("some_ssh key", project.id, size: "standard-2").stack.first["vnuma"]).to be(true)
+    end
+
     it "fails if same host is forced and excluded" do
       expect {
         Prog::Vm::Nexus.assemble("some_ssh key", project.id,
@@ -718,7 +724,14 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
+      expect { nx.start }.to hop("create_unix_user")
+    end
+
+    it "allocates with vnuma if the vm was created with it" do
+      st.stack = [{"storage_volumes" => storage_volumes, "vnuma" => true}]
+      expect(Scheduling::Allocator).to receive(:allocate).with(vm, storage_volumes, hash_including(vnuma: true))
       expect { nx.start }.to hop("create_unix_user")
     end
 
@@ -742,6 +755,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: ["ubuntu-24.04", "ubuntu-26.04", "debian-13"],
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -786,6 +800,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -807,6 +822,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -827,6 +843,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -850,6 +867,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -876,6 +894,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -900,6 +919,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -923,6 +943,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -949,6 +970,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -972,6 +994,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard", "premium"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -995,6 +1018,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["premium", "standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1019,6 +1043,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["premium"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1042,6 +1067,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1066,6 +1092,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: [],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1090,6 +1117,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1115,6 +1143,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end
@@ -1139,6 +1168,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
         gpu_device: nil,
         os_filter: nil,
         family_filter: ["standard"],
+        vnuma: false,
       )
       expect { nx.start }.to hop("create_unix_user")
     end

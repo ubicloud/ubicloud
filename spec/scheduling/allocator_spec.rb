@@ -582,6 +582,18 @@ RSpec.describe Scheduling::Allocator do
       expect(req).to be_single_ubicloud_location
       expect(cand.size).to eq(1)
     end
+
+    it "excludes hosts with gpu for a vnuma vm without gpus, even in a ubicloud provided location" do
+      loc = Location.first(provider: "ubicloud")
+      vmh = create_vm_host(location_id: loc.id, total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2)
+      StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 100, total_storage_gib: 100)
+      Address.create(cidr: "1.1.1.0/30", routed_to_host_id: vmh.id).populate_ipv4_addresses
+      PciDevice.create(vm_host_id: vmh.id, slot: "01:00.0", device_class: "0300", vendor: "vd", device: "dv1", numa_node: 0, iommu_group: 3)
+      BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
+      req.location_filter = [loc.id]
+      req.vnuma = true
+      expect(Al::Allocation.candidate_hosts(req)).to be_empty
+    end
   end
 
   describe "Allocation" do
@@ -2060,6 +2072,86 @@ RSpec.describe Scheduling::Allocator do
 
       expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 2)).numa_node).to be_nil
       expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 1)).numa_node).to eq(0)
+    end
+
+    it "GpuAllocation with vnuma is valid only for gpus on one numa node or all gpus of the host" do
+      vh = VmHost.first
+      vm = create_vm
+      [0, 0, 1, 1].each.with_index(3) do |numa_node, iommu_group|
+        PciDevice.create(vm_host_id: vh.id, slot: "0#{iommu_group}:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node:, iommu_group:)
+      end
+      candidate_host = {vm_host_id: vh.id, num_gpus: 4, available_gpus: 4, use_gpu_partition: false,
+                        available_iommu_groups: [0, 0, 1, 1].map.with_index(3) { |numa_node, iommu_group| {"iommu_group" => iommu_group, "numa_node" => numa_node} }}
+      vnuma_req = ->(gpu_count) { create_req(vm, vol, gpu_count:).tap { it.vnuma = true } }
+
+      expect(Al::GpuAllocation.new(candidate_host, vnuma_req.call(2)).is_valid).to be_truthy
+      expect(Al::GpuAllocation.new(candidate_host, vnuma_req.call(3)).is_valid).to be_falsey
+      expect(Al::GpuAllocation.new(candidate_host, vnuma_req.call(4)).is_valid).to be_truthy
+      expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 3)).is_valid).to be_truthy
+    end
+
+    it "GpuAllocation with vnuma is not valid for gpus without a numa node" do
+      vh = VmHost.first
+      vm = create_vm
+      PciDevice.create(vm_host_id: vh.id, slot: "01:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: nil, iommu_group: 3)
+      candidate_host = {vm_host_id: vh.id, num_gpus: 1, available_gpus: 1, use_gpu_partition: false,
+                        available_iommu_groups: [{"iommu_group" => 3, "numa_node" => nil}]}
+
+      expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 1).tap { it.vnuma = true }).is_valid).to be_falsey
+      expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 1)).is_valid).to be_truthy
+    end
+
+    describe "with vnuma, on a host with cores 0-3 on numa node 0 and cores 4-7 on numa node 1" do
+      let(:vh) { VmHost.first }
+
+      before do
+        VmHostCpu.where(vm_host_id: vh.id).update(core_number: Sequel.function(:mod, :cpu_number, 8))
+        VmHostCpu.where(vm_host_id: vh.id, cpu_number: 16).update(core_number: 8)
+        VmHostCpu.where(vm_host_id: vh.id, core_number: 0..3).update(numa_node: 0)
+        VmHostCpu.where(vm_host_id: vh.id, core_number: 4..7).update(numa_node: 1)
+      end
+
+      def add_gpus(*numa_nodes)
+        numa_nodes.each.with_index(3) do |numa_node, iommu_group|
+          PciDevice.create(vm_host_id: vh.id, slot: "0#{iommu_group}:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node:, iommu_group:)
+        end
+      end
+
+      def allocate_vnuma(vm, gpu_count)
+        create_storage_volumes(vm, vol)
+        req = create_req(vm, vol, use_slices: true, gpu_count:)
+        req.vnuma = true
+        Al::Allocation.ranked_allocations(req).first.update(vm)
+      end
+
+      it "takes whole cores from each numa node of the gpus, in proportion to their gpus" do
+        add_gpus(0, 1, 1)
+        vm = create_vm(vcpus: 6, memory_gib: 24)
+        allocate_vnuma(vm, 3)
+        expect(vm.vm_host_slice.allowed_cpus_cgroup).to eq("2,4-5,10,12-13")
+        expect(vm.pci_devices.map(&:numa_node)).to contain_exactly(0, 1, 1)
+      end
+
+      it "takes the cores of a vm with gpus on one numa node from that node" do
+        add_gpus(0, 0, 1)
+        vm = create_vm(vcpus: 4, memory_gib: 16)
+        allocate_vnuma(vm, 1)
+        expect(vm.vm_host_slice.allowed_cpus_cgroup).to eq("4-5,12-13")
+        expect(vm.pci_devices.map(&:numa_node)).to eq([1])
+      end
+
+      it "fails rather than take cores outside the numa node of the gpus" do
+        add_gpus(0, 0, 1)
+        Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: [5, 6, 7], memory_gib: 4)
+        vm = create_vm(vcpus: 4, memory_gib: 16)
+        expect { allocate_vnuma(vm, 1) }.to raise_error "failed to allocate cpus"
+      end
+
+      it "fails if the cores of the vm don't split by the gpus of its numa nodes" do
+        add_gpus(0, 1)
+        vm = create_vm(vcpus: 2, memory_gib: 8)
+        expect { allocate_vnuma(vm, 2) }.to raise_error "BUG: 1 cores don't split by the gpus of numa node 0"
+      end
     end
 
     it "keeps a slice's cpuset within a single numa node when allocating" do

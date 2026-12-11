@@ -7,7 +7,7 @@ module Scheduling::Allocator
   class HostsBusy < RuntimeError
   end
 
-  def self.allocate(vm, storage_volumes, distinct_storage_devices: false, gpu_count: 0, gpu_device: nil, allocation_state_filter: ["accepting"], host_filter: [], host_exclusion_filter: [], location_filter: [], location_preference: [], server_model_preference: [], family_filter: [], data_center_exclusion_filter: [], os_filter: nil)
+  def self.allocate(vm, storage_volumes, distinct_storage_devices: false, gpu_count: 0, gpu_device: nil, allocation_state_filter: ["accepting"], host_filter: [], host_exclusion_filter: [], location_filter: [], location_preference: [], server_model_preference: [], family_filter: [], data_center_exclusion_filter: [], os_filter: nil, vnuma: false)
     requires_track_written = storage_volumes.any? { it["track_written"] }
     uses_machine_image = storage_volumes.any? { it["machine_image_version_id"] }
     uses_remote_storage_server = storage_volumes.any? { it["remote_storage_server_id"] }
@@ -47,6 +47,7 @@ module Scheduling::Allocator
       os_filter,
       vm.project_id,
       server_model_preference,
+      vnuma,
     )
     allocations = Allocation.ranked_allocations(request)
     fail NoSpaceLeft, "#{vm} no space left on any eligible host" if allocations.empty?
@@ -87,12 +88,14 @@ module Scheduling::Allocator
     :os_filter,
     :project_id,
     :server_model_preference,
+    :vnuma,
   ) do
     def initialize(*args)
       super
       self.require_shared_slice ||= false
       self.diagnostics ||= false
       self.server_model_preference ||= []
+      self.vnuma ||= false
     end
 
     # Computes the amount of memory needed for a slice
@@ -322,7 +325,7 @@ module Scheduling::Allocator
         if request.os_filter
           apply_filter(:os) { ds = ds.where(Sequel[:vm_host][:os_version] => request.os_filter) }
         end
-        unless request.gpu_count > 0 || request.host_filter.any? || request.single_ubicloud_location?
+        if request.gpu_count == 0 && request.host_filter.empty? && (request.vnuma || !request.single_ubicloud_location?)
           apply_filter(:non_gpu) { ds = ds.exclude { Sequel.function(:coalesce, num_gpus, 0) > 0 } }
         end
 
@@ -616,7 +619,11 @@ module Scheduling::Allocator
           threads_per_core = vm_host.total_cpus / vm_host.total_cores
           request_cores = @request.cores_for_vcpus(threads_per_core)
           slice_cpus = request_cores * threads_per_core
-          cpus = select_cpuset(vm_host.id, slice_cpus, numa_node: @gpu_allocation&.numa_node, threads_per_core:)
+          cpus = if @gpu_allocation && @request.vnuma
+            select_cpuset_on_numa_nodes(vm_host.id, cpus_per_gpu_numa_node(request_cores, threads_per_core), threads_per_core:)
+          else
+            select_cpuset(vm_host.id, slice_cpus, numa_node: @gpu_allocation&.numa_node, threads_per_core:)
+          end
 
           st = Prog::Vm::VmHostSliceNexus.assemble_with_host(
             "#{vm.family}_#{vm.inhost_name}",
@@ -663,6 +670,29 @@ module Scheduling::Allocator
       fail "failed to allocate cpus" unless selected
 
       selected
+    end
+
+    def cpus_per_gpu_numa_node(request_cores, threads_per_core)
+      gpus_per_numa_node = @gpu_allocation.gpus_per_numa_node
+      gpu_count = gpus_per_numa_node.values.sum
+      gpus_per_numa_node.to_h do |numa_node, gpus|
+        cores, rest = (request_cores * gpus).divmod(gpu_count)
+        fail "BUG: #{request_cores} cores don't split by the gpus of numa node #{numa_node}" unless rest.zero?
+        [numa_node, cores * threads_per_core]
+      end
+    end
+
+    def select_cpuset_on_numa_nodes(vm_host_id, cpus_per_numa_node, threads_per_core:)
+      free_cpus = VmHostCpu.where(vm_host_id:, io: false, vm_host_slice_id: nil)
+      cpus = free_cpus.where(numa_node: cpus_per_numa_node.keys).select_map([:numa_node, :cpu_number, :core_number])
+      free_threads = cpus.map { |_, _, core_number| core_number }.tally
+
+      cpus_per_numa_node.flat_map do |numa_node, n|
+        whole_core_cpus = cpus.filter_map { |node, cpu_number, core_number| cpu_number if node == numa_node && core_number && free_threads[core_number] == threads_per_core }
+        selected = lock_cpuset(free_cpus.where(cpu_number: whole_core_cpus), n)
+        fail "failed to allocate cpus" unless selected.size == n
+        selected
+      end
     end
 
     def pick_cpuset(free_cpus, cpus, n, numa_node)
@@ -715,6 +745,7 @@ module Scheduling::Allocator
       @total = candidate_host[:num_gpus]
       @requested = request.gpu_count
       @use_partition = candidate_host[:use_gpu_partition]
+      @vnuma = request.vnuma
 
       if @use_partition
         @partition = select_partition(candidate_host[:vm_host_id], @requested)
@@ -725,12 +756,22 @@ module Scheduling::Allocator
     end
 
     def is_valid
-      @used < @total && (!@use_partition || @partition)
+      @used < @total && (!@use_partition || @partition) && (!@vnuma || vnuma_capable?)
+    end
+
+    def vnuma_capable?
+      !gpus_per_numa_node.key?(nil) && (gpus_per_numa_node.size == 1 || @requested == @total)
+    end
+
+    def gpus_per_numa_node
+      @gpus_per_numa_node ||= PciDevice
+        .where(vm_host_id: @vm_host_id, iommu_group: @iommu_groups, device_class: PciDevice::GPU_CLASSES)
+        .group_and_count(:numa_node)
+        .as_hash(:numa_node, :count)
     end
 
     def numa_node
-      numa_nodes = PciDevice.where(vm_host_id: @vm_host_id, iommu_group: @iommu_groups).distinct.select_map(:numa_node)
-      numa_nodes.first if numa_nodes.one?
+      gpus_per_numa_node.keys.first if gpus_per_numa_node.size == 1
     end
 
     def utilization
