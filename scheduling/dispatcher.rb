@@ -254,7 +254,7 @@ class Scheduling::Dispatcher
   # not too to burdensome on the logging infrastructure, while still being helpful.
   def metrics_thread(metrics_queue)
     array = []
-    t = Time.now
+    t = clock_time
     while (metric = metrics_queue.pop)
       next unless metric.complete?
 
@@ -271,13 +271,17 @@ class Scheduling::Dispatcher
       )
       array << metric
       if array.size == METRICS_EVERY
-        new_t = Time.now
+        new_t = clock_time
         Clog.emit("respirate metrics", {respirate_metrics: metrics_hash(array, new_t - t)})
         ControlPlaneMetrics.set_respirate_current_strand_delay(@current_strand_delay)
         t = new_t
         array.clear
       end
     end
+  end
+
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   METRIC_TYPES = %i[scan_delay queue_delay lease_delay total_delay queue_size available_workers].freeze
@@ -532,7 +536,7 @@ class Scheduling::Dispatcher
     # Provide information for the apoptosis deadline to other timeout
     # code that takes places during consecutive strand invocations
     # within `STRAND_RUNTIME`.
-    Thread.current[:apoptosis_at] = Time.now + @apoptosis_timeout
+    Thread.current[:apoptosis_at] = clock_time + @apoptosis_timeout
 
     start_queue.push(strand_ubid)
     strand.run(STRAND_RUNTIME)
