@@ -1,4 +1,4 @@
-<% @page_title = "Job Metrics" %>
+<% @page_title = "Analytics" %>
 
 <%== render("github/tabbar") %>
 
@@ -22,13 +22,11 @@
 
 <div class="grid grid-cols-1 gap-6">
   <div>
-    <h3 class="text-2xl font-bold leading-7 text-gray-900 sm:truncate sm:tracking-tight">
-      <%= @repository.name %>
-    </h3>
+    <%== part("github/repository_picker", path: "#{path(@installation)}/analytics") %>
 
     <% if count > 0 %>
       <p id="job-metrics-scope" class="mt-2 text-sm text-gray-500">
-        Metrics for <%= scope_text %>, grouped by workflow
+        Metrics for <%= scope_text %>, grouped by <%= @repository ? "workflow" : "repository and workflow" %>
       </p>
     <% end %>
   </div>
@@ -111,6 +109,12 @@
                       <span class="italic text-gray-500">Unnamed workflow</span>
                     <% end %>
                   </div>
+
+                  <% if !@repository && (repository_name = @repository_names[row[:repository_id]]) %>
+                    <div class="mt-1 truncate text-xs font-normal text-gray-500">
+                      <%= repository_name.delete_prefix("#{@installation.name}/") %>
+                    </div>
+                  <% end %>
                 </td>
 
                 <td class="<%= td_class %>"><%= row[:count] %></td>

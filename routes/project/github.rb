@@ -250,6 +250,33 @@ class Clover
         view "github/runs"
       end
 
+      r.get web?, "analytics" do
+        load_github_repository_filter
+        today = Time.now.utc.to_date
+        @metrics = (@repository || installation).completed_workflow_jobs_dataset
+          .where(workflow_run_create_date: (today - 6)..today)
+          .reverse(:completed_at)
+          .limit(1000)
+          .from_self
+          .select_group(*(:repository_id unless @repository), :workflow_name)
+          .select_append {
+            [
+              it.count.function.*.as(:count),
+              it.count.function.*.filter(conclusion: "success").as(:success_count),
+              it.sum(:duration).as(:total),
+              it.max(:duration).as(:max),
+              it.percentile_disc(0.5).within_group(:duration).as(:p50),
+              it.percentile_disc(0.9).within_group(:duration).as(:p90),
+              it.percentile_disc(0.99).within_group(:duration).as(:p99),
+            ]
+          }
+          .order(Sequel.desc(:total), :workflow_name)
+          .all
+        @repository_names = installation.repositories_dataset.where(id: @metrics.map { it[:repository_id] }.uniq).select_hash(:id, :name) unless @repository
+
+        view "github/analytics"
+      end
+
       r.on "repository" do
         r.get api? do
           paginated_result(installation.repositories_dataset.with_runners.order(:name), Serializers::GithubRepository, installation:)
@@ -274,28 +301,7 @@ class Clover
           end
 
           r.get web?, "job-metrics" do
-            today = Time.now.utc.to_date
-            @metrics = repository
-              .completed_workflow_jobs_dataset
-              .where(workflow_run_create_date: (today - 6)..today)
-              .limit(1000)
-              .from_self
-              .select_group(:workflow_name)
-              .select_append {
-                [
-                  it.count.function.*.as(:count),
-                  it.count.function.*.filter(conclusion: "success").as(:success_count),
-                  it.sum(:duration).as(:total),
-                  it.max(:duration).as(:max),
-                  it.percentile_disc(0.5).within_group(:duration).as(:p50),
-                  it.percentile_disc(0.9).within_group(:duration).as(:p90),
-                  it.percentile_disc(0.99).within_group(:duration).as(:p99),
-                ]
-              }
-              .order(Sequel.desc(:total), :workflow_name)
-              .all
-
-            view "github/job-metrics"
+            r.redirect installation, "/analytics?repository=#{repository.ubid}"
           end
 
           r.get web?, "runs" do

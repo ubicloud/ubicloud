@@ -225,8 +225,8 @@ RSpec.describe Clover, "github" do
 
       visit "#{project.path}/github/test-user/repository/#{repository.ubid}/job-metrics"
       click_link "test-org"
-      expect(page).to have_current_path("#{project.path}/github/#{ins2.ubid}/repository")
-      expect(page.title).to eq("Ubicloud - Repositories")
+      expect(page).to have_current_path("#{project.path}/github/#{ins2.ubid}/analytics")
+      expect(page.title).to eq("Ubicloud - Analytics")
     end
 
     it "toggles premium runners for installation" do
@@ -790,9 +790,9 @@ RSpec.describe Clover, "github" do
 
       click_link "Repositories"
       within("#repository-#{repository.ubid}") { click_link "Job Metrics" }
-      expect(page).to have_current_path("#{repositories_path}/#{repository.ubid}/job-metrics")
-      expect(page.title).to eq "Ubicloud - Job Metrics"
-      expect(active_tab).to eq []
+      expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/analytics?repository=#{repository.ubid}")
+      expect(page.title).to eq "Ubicloud - Analytics"
+      expect(active_tab).to eq ["Analytics"]
 
       click_link "Caches"
       expect(active_tab).to eq ["Caches"]
@@ -1074,8 +1074,8 @@ RSpec.describe Clover, "github" do
       end
     end
 
-    describe "job-metrics" do
-      let(:job_metrics_path) { "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/job-metrics" }
+    describe "analytics" do
+      let(:job_metrics_path) { "#{project.path}/github/#{installation.ubid}/analytics?repository=#{repository.ubid}" }
 
       def job_metrics_stats
         page.all("#job-metrics-stats div").to_h { [it.find("dt").text, it.find("dd").text] }
@@ -1094,7 +1094,7 @@ RSpec.describe Clover, "github" do
 
         visit job_metrics_path
         expect(page.status_code).to eq(200)
-        expect(page.title).to eq "Ubicloud - Job Metrics"
+        expect(page.title).to eq "Ubicloud - Analytics"
         expect(page).to have_content "No job metrics"
         expect(page).to have_content "No completed jobs are available from the last 7 days."
         expect(page).to have_no_css "#job-metrics-scope"
@@ -1136,7 +1136,7 @@ RSpec.describe Clover, "github" do
 
       it "shows metrics for the last 1000 jobs" do
         today = Time.now.utc.to_date
-        create_completed_job(1, duration: 5000, create_date: today - 1)
+        create_completed_job(1, duration: 5000, create_date: today - 1, completed_at: Time.now - 24 * 60 * 60)
         now = Time.now
         GithubCompletedWorkflowJob.import(
           %i[repository_id job_id workflow_run_create_date installation_id runner_id runner_vm_id completed_at run_id run_attempt workflow_name job_name job_created_at job_started_at ready_at status conclusion label actual_label billed_vm_size vm_family duration],
@@ -1151,6 +1151,36 @@ RSpec.describe Clover, "github" do
           "Workflows" => "1",
         )
         expect(job_metrics_rows).to eq [["CI", "1000", "0.0%", "8m 21s", "15m 1s", "16m 31s", "16m 41s", "139h 18m 20s", ""]]
+      end
+
+      it "redirects the job metrics page of a repository to the analytics page with the repository selected" do
+        visit "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/job-metrics"
+        expect(page).to have_current_path(job_metrics_path)
+        expect(page.title).to eq "Ubicloud - Analytics"
+        expect(page.find("#repository-picker button").text).to eq repository.name
+      end
+
+      it "shows metrics of all repositories grouped by repository and workflow" do
+        other_repository = GithubRepository.create(name: "test-user/other-repo", installation_id: installation.id, last_job_at: Time.now)
+        create_completed_job(301, duration: 60)
+        create_completed_job(302, duration: 120)
+        create_completed_job(303, duration: 600, repository_id: other_repository.id)
+        create_completed_job(304, duration: 300, repository_id: other_repository.id, workflow_name: "Deploy", conclusion: "success")
+
+        visit "#{project.path}/github/#{installation.ubid}/runner"
+        click_link "Analytics"
+        expect(page).to have_current_path("#{project.path}/github/#{installation.ubid}/analytics")
+        expect(page.title).to eq "Ubicloud - Analytics"
+        expect(active_tab).to eq ["Analytics"]
+        expect(breadcrumbs).to eq [["GitHub Runners", "#{project.path}/github"], ["Analytics", "#"]]
+        expect(page.find("#repository-picker button").text).to eq "All repositories"
+        expect(page.find_by_id("job-metrics-scope").text).to eq "Metrics for all jobs in the last 7 days, grouped by repository and workflow"
+        expect(job_metrics_stats).to eq("Jobs" => "4", "Success Rate" => "25.0%", "Workflows" => "3", "Runner Time" => "18m")
+        expect(job_metrics_rows).to eq [
+          ["CI\nother-repo", "1", "0.0%", "10m", "10m", "10m", "10m", "10m", ""],
+          ["Deploy\nother-repo", "1", "100.0%", "5m", "5m", "5m", "5m", "5m", ""],
+          ["CI\ntest-repo", "2", "0.0%", "1m", "2m", "2m", "2m", "3m", ""],
+        ]
       end
     end
 
