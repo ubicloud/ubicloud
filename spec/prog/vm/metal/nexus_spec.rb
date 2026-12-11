@@ -542,6 +542,24 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       end
     end
 
+    [false, true].each do |is_shared|
+      it "#{is_shared ? "leaves a shared slice to its own strand" : "sets up a dedicated slice in the prep unit"} if prep command is not started yet" do
+        slice = VmHostSlice.create(vm_host_id: vm_host.id, is_shared:, name: "standard_#{vm.inhost_name}", family: "standard", cores: 1, total_cpu_percent: 200, used_cpu_percent: 200, total_memory_gib: 8, used_memory_gib: 8)
+        (2..3).each { |cpu_number| VmHostCpu.create(vm_host_id: vm_host.id, cpu_number:, io: false, vm_host_slice_id: slice.id) }
+        vm.update(vm_host_slice_id: slice.id)
+        expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check prep_#{nx.vm_name}").and_return("Failed")
+        expect(nx).to receive(:write_params_json)
+        prep_command = if is_shared
+          ["host/bin/setup-vm", "prep", nx.vm_name]
+        else
+          ["sh", "-c", 'host/bin/setup-slice prep "$1" "$2" & slice=$!; host/bin/setup-vm prep "$3" && wait "$slice"', "sh", "standard_#{vm.inhost_name}.slice", "2-3", nx.vm_name]
+        end
+        expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run prep_#{nx.vm_name} #{Shellwords.shelljoin(["sudo", "timeout", "--kill-after=60", "300", *prep_command])}", {stdin: String, log: :on_error})
+
+        expect { nx.prep }.to nap(1)
+      end
+    end
+
     it "naps if prep command is in progress" do
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check prep_#{nx.vm_name}").and_return("InProgress")
       expect { nx.prep }.to nap(1)
@@ -1900,8 +1918,26 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(vm.exists?).to be(false)
     end
 
-    it "#destroy_slice with a slice" do
-      vm_host_slice = VmHostSlice.create(vm_host_id: vm_host.id, enabled: true, name: "standard", family: "standard", cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 8, used_memory_gib: 0)
+    [false, true].each do |has_strand|
+      it "deletes a dedicated slice on the host and in the database#{", and signals its strand to exit" if has_strand}" do
+        vm_host_slice = VmHostSlice.create(vm_host_id: vm_host.id, enabled: true, name: "standard_#{vm.inhost_name}", family: "standard", cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 8, used_memory_gib: 0)
+        Strand.create_with_id(vm_host_slice, prog: "Vm::VmHostSliceNexus", label: "wait") if has_strand
+        cpu = VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: 2, io: false, vm_host_slice_id: vm_host_slice.id)
+        vm.update(vm_host_slice_id: vm_host_slice.id)
+
+        expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-slice delete standard_#{vm.inhost_name}.slice", log: :on_error)
+        expect { nx.destroy_slice }.to exit({"msg" => "vm deleted"})
+          .and change { VmHost[vm_host.id].used_cores }.from(2).to(1)
+          .and change { VmHost[vm_host.id].used_hugepages_1g }.from(16).to(8)
+        expect(vm_host_slice.exists?).to be(false)
+        expect(cpu.reload.vm_host_slice_id).to be_nil
+        expect(Semaphore.where(strand_id: vm_host_slice.id, name: "destroy").count).to eq(has_strand ? 1 : 0)
+        expect(vm.exists?).to be(false)
+      end
+    end
+
+    it "#destroy_slice with a shared slice" do
+      vm_host_slice = VmHostSlice.create(vm_host_id: vm_host.id, enabled: true, is_shared: true, name: "burstable", family: "burstable", cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 8, used_memory_gib: 0)
       Strand.create_with_id(vm_host_slice, prog: "Vm::VmHostSliceNexus", label: "prep")
       vm.update(vm_host_slice_id: vm_host_slice.id)
 
@@ -1911,8 +1947,8 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(vm.exists?).to be(false)
     end
 
-    it "skips destroy slice when slice already disabled" do
-      vm_host_slice = VmHostSlice.create(vm_host_id: vm_host.id, enabled: false, name: "standard", family: "standard", cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 8, used_memory_gib: 0)
+    it "skips destroy slice when shared slice already disabled" do
+      vm_host_slice = VmHostSlice.create(vm_host_id: vm_host.id, enabled: false, is_shared: true, name: "burstable", family: "burstable", cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 8, used_memory_gib: 0)
       Strand.create_with_id(vm_host_slice, prog: "Vm::VmHostSliceNexus", label: "prep")
       vm.update(vm_host_slice_id: vm_host_slice.id)
 

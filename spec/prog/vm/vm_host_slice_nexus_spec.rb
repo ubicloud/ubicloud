@@ -2,7 +2,6 @@
 
 require "spec_helper"
 require_relative "../../../prog/vm/vm_host_slice_nexus"
-require_relative "../../../prog/vm/host_nexus"
 
 RSpec.describe Prog::Vm::VmHostSliceNexus do
   subject(:nx) { described_class.new(strand) }
@@ -53,36 +52,13 @@ RSpec.describe Prog::Vm::VmHostSliceNexus do
     end
   end
 
-  describe ".assemble_with_host" do
-    it "creates vm host slice" do
-      # prepare the host for the test
-      st_vh = Prog::Vm::HostNexus.assemble("1.2.3.4")
-      host = st_vh.subject
-      expect(host).not_to be_nil
-      host.update(total_cpus: 8, total_cores: 4)
-
-      (0..15).each { |i|
-        VmHostCpu.create(vm_host_id: host.id, cpu_number: i, io: i < 2)
-      }
-
-      # run the assemble test
-      st_rg = described_class.assemble_with_host("standard", host, family: "standard", allowed_cpus: [2, 3], memory_gib: 4)
-      rg = st_rg.subject
-      expect(rg).not_to be_nil
-      expect(rg.name).to eq("standard")
-      expect(rg.allowed_cpus_cgroup).to eq("2-3")
-      expect(rg.cores).to eq(1)
-      expect(rg.total_cpu_percent).to eq(200)
-      expect(rg.used_cpu_percent).to eq(0)
-      expect(rg.total_memory_gib).to eq(4)
-      expect(rg.used_memory_gib).to eq(0)
-      expect(rg.enabled).to be(false)
-      expect(rg.is_shared).to be(false)
-      expect(rg.id).to eq(st_rg.id)
-      expect(rg.ubid).to eq(st_rg.ubid)
-      expect(rg.ubid[..1] == "vs").to be true
-      expect(rg.vm_host).not_to be_nil
-      expect(rg.vm_host.id).to eq(host.id)
+  describe ".assemble" do
+    it "gives a slice a strand that sets it up" do
+      slice = VmHostSlice.create(vm_host:, name: "burstable", family: "burstable", is_shared: true, cores: 1, total_cpu_percent: 200, used_cpu_percent: 0, total_memory_gib: 4, used_memory_gib: 0)
+      st = described_class.assemble(slice.id)
+      expect(st.id).to eq(slice.id)
+      expect(st.prog).to eq("Vm::VmHostSliceNexus")
+      expect(st.label).to eq("prep")
     end
   end
 
@@ -144,7 +120,13 @@ RSpec.describe Prog::Vm::VmHostSliceNexus do
     it "deletes resources and exits" do
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-slice delete standard.slice", log: :on_error)
       expect { nx.destroy }.to exit({"msg" => "vm_host_slice destroyed"})
+        .and change { VmHost[vm_host.id].used_cores }.from(1).to(0)
       expect(vm_host_slice.exists?).to be false
+    end
+
+    it "exits without touching the host if its vm already deleted the slice" do
+      vm_host_slice.return_resources_and_destroy
+      expect { nx.destroy }.to exit({"msg" => "vm_host_slice destroyed by its vm"})
     end
   end
 

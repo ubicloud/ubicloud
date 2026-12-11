@@ -618,7 +618,7 @@ module Scheduling::Allocator
           slice_cpus = request_cores * threads_per_core
           cpus = select_cpuset(vm_host.id, slice_cpus, numa_node: @gpu_allocation&.numa_node, threads_per_core:)
 
-          st = Prog::Vm::VmHostSliceNexus.assemble_with_host(
+          slice = VmHostSlice.create_with_allowed_cpus(
             "#{vm.family}_#{vm.inhost_name}",
             vm_host,
             family: vm.family,
@@ -626,9 +626,10 @@ module Scheduling::Allocator
             memory_gib: [@request.memory_gib_for_vcpus(cpus.count), @request.memory_gib].max,
             is_shared: @request.require_shared_slice,
           )
+          Prog::Vm::VmHostSliceNexus.assemble(slice.id) if slice.is_shared
 
           # update the VM
-          vm.update(vm_host_slice_id: st.subject.id)
+          vm.update(vm_host_slice_id: slice.id)
 
           # Update the allocation on the VM. We also set enabled to true
           # to mark it as allocatable and not scheduled for destruction.
@@ -643,8 +644,8 @@ module Scheduling::Allocator
           # as that is what we are taking away from the host when reserving a slice
           # Slice destruction will return those to the host
           VmHost.dataset.where(id: vm_host.id).update(
-            used_cores: Sequel[:used_cores] + st.subject.cores,
-            used_hugepages_1g: Sequel[:used_hugepages_1g] + st.subject.total_memory_gib,
+            used_cores: Sequel[:used_cores] + slice.cores,
+            used_hugepages_1g: Sequel[:used_hugepages_1g] + slice.total_memory_gib,
           )
         end
       end

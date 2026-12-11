@@ -206,7 +206,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
       # The secrets hold the storage KEKs. daemonizer2 keeps them off disk and
       # deletes them as soon as setup-vm has read them.
-      host.sshable.d_run(prep_unit_name, "sudo", "timeout", "--kill-after=60", "300", "host/bin/setup-vm", "prep", vm_name, stdin: secrets_json, log: :on_error)
+      host.sshable.d_run(prep_unit_name, "sudo", "timeout", "--kill-after=60", "300", *prep_command, stdin: secrets_json, log: :on_error)
     end
 
     nap 1
@@ -214,6 +214,13 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
   def prep_unit_name
     "prep_#{vm_name}"
+  end
+
+  def prep_command
+    slice = vm.vm_host_slice
+    return ["host/bin/setup-vm", "prep", vm_name] if slice.nil? || slice.is_shared
+
+    ["sh", "-c", 'host/bin/setup-slice prep "$1" "$2" & slice=$!; host/bin/setup-vm prep "$3" && wait "$slice"', "sh", slice.inhost_name, slice.allowed_cpus_cgroup, vm_name]
   end
 
   def write_params_json
@@ -662,6 +669,10 @@ class Prog::Vm::Metal::Nexus < Prog::Base
   label def destroy_slice
     slice = vm.vm_host_slice
 
+    if slice && !slice.is_shared
+      host.sshable.cmd("sudo host/bin/setup-slice delete :inhost_name", inhost_name: slice.inhost_name, log: :on_error)
+    end
+
     # Remove the VM before we destroy the slice
     final_clean_up
 
@@ -674,7 +685,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     # while it is being destroyed and we check if
     # the operation succeeded in case some other
     # transaction took over this slice.
-    if slice
+    if slice&.is_shared
       updated = slice.this
         .where(enabled: true, used_cpu_percent: 0, used_memory_gib: 0)
         .update(enabled: false)
@@ -682,6 +693,9 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       if updated == 1
         slice.incr_destroy
       end
+    elsif slice
+      slice.incr_destroy
+      slice.return_resources_and_destroy
     end
 
     pop "vm deleted"

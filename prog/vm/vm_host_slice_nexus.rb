@@ -3,25 +3,8 @@
 class Prog::Vm::VmHostSliceNexus < Prog::Base
   subject_is :vm_host_slice
 
-  def self.assemble_with_host(name, vm_host, family:, allowed_cpus:, memory_gib:, is_shared: false)
-    DB.transaction do
-      vm_host_slice = VmHostSlice.create(
-        name:,
-        is_shared:,
-        family:,
-        cores: 0,
-        total_cpu_percent: 0,
-        used_cpu_percent: 0,
-        total_memory_gib: memory_gib,
-        used_memory_gib: 0,
-        vm_host_id: vm_host.id,
-      )
-
-      # This will update the CPU allocation as well as total_cpu_percent and cores values
-      vm_host_slice.set_allowed_cpus(allowed_cpus)
-
-      Strand.create_with_id(vm_host_slice, prog: "Vm::VmHostSliceNexus", label: "prep")
-    end
+  def self.assemble(vm_host_slice_id)
+    Strand.create_with_id(vm_host_slice_id, prog: "Vm::VmHostSliceNexus", label: "prep")
   end
 
   def host
@@ -82,15 +65,12 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
   label def destroy
     decr_destroy
 
+    pop "vm_host_slice destroyed by its vm" unless vm_host_slice
+
     host.sshable.cmd("sudo host/bin/setup-slice delete :inhost_name", inhost_name:, log: :on_error)
 
     start_transaction do
-      VmHost.dataset.where(id: host.id).update(
-        used_cores: Sequel[:used_cores] - vm_host_slice.cores,
-        used_hugepages_1g: Sequel[:used_hugepages_1g] - vm_host_slice.total_memory_gib,
-      )
-
-      vm_host_slice.destroy
+      vm_host_slice.return_resources_and_destroy
 
       pop "vm_host_slice destroyed"
     end
