@@ -41,8 +41,6 @@ Strand.dataset.insert_conflict.import(
   workers.map { [UBID.parse(it[:ubid]).to_uuid, it[:prog], it[:label] || "wait", (it[:stack] || [{}]).to_json] },
 )
 
-SSH_SESSION_LOCK_NAME = "respirate"
-
 clover_freeze
 
 metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "respirate", project_id: Config.control_plane_metrics_service_project_id, interval: 30).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
