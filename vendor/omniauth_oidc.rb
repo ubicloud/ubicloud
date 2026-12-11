@@ -244,11 +244,11 @@ module OmniAuth
           host: uri.host,
           identifier: provider.client_id,
           secret: provider.client_secret,
-          redirect_uri: provider.callback_url,
+          redirect_uri: request.env["clover.oidc_callback_url"] || provider.callback_url,
           authorization_endpoint: provider.authorization_endpoint,
           token_endpoint: provider.token_endpoint,
           userinfo_endpoint: provider.userinfo_endpoint,
-          need_groups: provider.group_prefix && provider.groups_claim,
+          need_groups: (request.env["clover.oidc_need_groups"] || provider.group_prefix) && provider.groups_claim,
           groups_claim: provider.groups_claim,
           pkce_supported: provider.pkce_supported
         )

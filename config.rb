@@ -59,6 +59,9 @@ module Config
   override :clover_allow_account_creation, true, bool
   override :clover_admin_development_no_webauthn, false, bool
   override :clover_admin_links_to_clover, false, bool
+  optional :clover_admin_oidc_provider_id, uuid
+  override :clover_admin_oidc_groups, "", array(string)
+  override :clover_admin_oidc_viewer_groups, "", array(string)
   optional :clover_runtime_token_secret, base64, clear: true
   optional :kms_decrypt_clover_column_encryption_key_with_arn, string
   optional :kms_decrypt_clover_column_encryption_key_with_gcp_kms_key, string
