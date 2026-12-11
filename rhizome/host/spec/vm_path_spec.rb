@@ -34,6 +34,11 @@ RSpec.describe VmPath do
     end
   end
 
+  it "writes the vcpu pin service" do
+    expect(File).to receive(:write).with("/etc/systemd/system/vm123456-vcpu-pin.service", "[Unit]\n")
+    vp.write_vcpu_pin_service("[Unit]")
+  end
+
   describe "#systemd_service" do
     it "returns systemd service path" do
       expect(vp.systemd_service).to eq("/etc/systemd/system/vm123456.service")

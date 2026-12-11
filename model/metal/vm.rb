@@ -137,11 +137,19 @@ class Vm < Sequel::Model
 
       nodes = devices.group_by(&:numa_node).sort_by(&:first)
       fail "BUG: #{nodes.size} NUMA nodes for #{topo.packages} sockets" unless nodes.size == topo.packages
+      fail "BUG: guest NUMA nodes need a slice" unless vm_host_slice
+
+      cpus_by_node = vm_host_slice.cpus.group_by(&:numa_node)
+      vcpus_per_node = topo.max_vcpus / topo.packages
 
       nodes.map do |numa_node, node_devices|
         mem_gib, rest = (memory_gib * node_devices.count(&:is_gpu)).divmod(gpu_count)
         fail "BUG: #{memory_gib} GiB don't split by the gpus of NUMA node #{numa_node}" unless rest.zero?
-        {host_node: numa_node, mem_gib:, pci_devices: node_devices.map(&:slot)}
+
+        cpus = cpus_by_node.fetch(numa_node, []).sort_by { [it.core_number, it.cpu_number] }.map(&:cpu_number)
+        fail "BUG: #{cpus.size} cpus on NUMA node #{numa_node} for #{vcpus_per_node} vCPUs" unless cpus.size == vcpus_per_node
+
+        {host_node: numa_node, mem_gib:, cpus:, pci_devices: node_devices.map(&:slot)}
       end
     end
 

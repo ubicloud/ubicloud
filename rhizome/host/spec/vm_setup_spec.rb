@@ -323,6 +323,7 @@ RSpec.describe VmSetup do
       expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test.service.d")
       expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test-dnsmasq.service")
       expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test-metrics.service")
+      expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test-vcpu-pin.service")
       expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
       expect(FileUtils).to receive(:rm_r).with("/var/lib/runner-metrics/test.raw")
       expect(vs).to receive(:purge_storage)
@@ -925,6 +926,7 @@ NFTABLES_CONF
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test.service.d")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-dnsmasq.service")
       expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-metrics.service")
+      expect(vs).to receive(:rm_if_exists).with("/etc/systemd/system/test-vcpu-pin.service")
       expect(vs).to receive(:_run_command).with("systemctl daemon-reload")
       expect(vs).to receive(:rm_if_exists).with("/var/lib/runner-metrics/test.raw")
       expect(vs).to receive(:purge_storage)
@@ -1806,8 +1808,8 @@ NFTABLES_CONF
 
     it "binds the memory of each guest node to its host node, and puts the devices of each behind an expander bridge on that node" do
       setup = qemu_setup([
-        {"host_node" => 0, "mem_gib" => 2, "pci_devices" => ["1c:00.0"]},
-        {"host_node" => 1, "mem_gib" => 2, "pci_devices" => ["9d:00.0"]},
+        {"host_node" => 0, "mem_gib" => 2, "cpus" => [2], "pci_devices" => ["1c:00.0"]},
+        {"host_node" => 1, "mem_gib" => 2, "cpus" => [64], "pci_devices" => ["9d:00.0"]},
       ], ib_devices: [["9a:00.0", 214, 217]])
       allow(File).to receive(:read).and_call_original
       expect(File).to receive(:read).with("/sys/devices/system/node/node0/distance").and_return("10 21\n")
@@ -1837,11 +1839,16 @@ NFTABLES_CONF
           -device vfio-pci,host=0000:9d:00.0,bus=rp2,addr=0x0.0,multifunction=on
           -device vfio-pci,host=0000:9a:00.0,bus=rp2,addr=0x0.1
         QEMU
+        expect(content).to include("Wants=test-vcpu-pin.service")
+      }
+      expect(vps).to have_received(:write_vcpu_pin_service) { |content|
+        expect(content).to include("After=test.service", "BindsTo=test.service", "PartOf=test.service", "Type=oneshot", "RemainAfterExit=yes")
+        expect(content).to match(%r{^ExecStart=/\S+/host/bin/pin-vm-vcpus test 2,64$})
       }
     end
 
     it "makes a single guest node of the host node of the gpus" do
-      setup = qemu_setup([{"host_node" => 1, "mem_gib" => 2, "pci_devices" => ["9d:00.0"]}])
+      setup = qemu_setup([{"host_node" => 1, "mem_gib" => 2, "cpus" => [64, 192], "pci_devices" => ["9d:00.0"]}])
       expect(setup).to receive(:_run_command).with("systemctl daemon-reload")
 
       setup.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [["9d:00.0", 217]], "system.slice", 0, "ubuntu-noble")
@@ -1863,7 +1870,7 @@ NFTABLES_CONF
     end
 
     it "fails for guest NUMA nodes without hugepages" do
-      setup = qemu_setup([{"host_node" => 1, "mem_gib" => 2, "pci_devices" => ["9d:00.0"]}], hugepages: false)
+      setup = qemu_setup([{"host_node" => 1, "mem_gib" => 2, "cpus" => [64, 192], "pci_devices" => ["9d:00.0"]}], hugepages: false)
       expect {
         setup.send(:install_systemd_unit, 2, "1:1:1:2", 2, [], [], [["9d:00.0", 217]], "system.slice", 0, "ubuntu-noble")
       }.to raise_error RuntimeError, "BUG: guest NUMA nodes need hugepages"

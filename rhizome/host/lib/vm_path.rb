@@ -43,6 +43,14 @@ class VmPath
     write(runner_metrics_service, s)
   end
 
+  def vcpu_pin_service
+    "/etc/systemd/system/#{@vm_name}-vcpu-pin.service"
+  end
+
+  def write_vcpu_pin_service(s)
+    write(vcpu_pin_service, s)
+  end
+
   # In a root-owned directory, so the VM user can't replace it.
   def runner_metrics_disk
     "/var/lib/runner-metrics/#{@vm_name}.raw"

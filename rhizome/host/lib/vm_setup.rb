@@ -186,6 +186,7 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
     rm_if_exists(service + ".d")
     rm_if_exists(vp.dnsmasq_service)
     rm_if_exists(vp.runner_metrics_service)
+    rm_if_exists(vp.vcpu_pin_service)
     r "systemctl daemon-reload"
     rm_if_exists(vp.runner_metrics_disk)
 
@@ -783,6 +784,11 @@ DNSMASQ_SERVICE
       "Wants=#{@vm_name}-metrics.service"
     end
 
+    vcpu_pin_wants = unless @numa_nodes.empty?
+      install_vcpu_pin_service
+      "Wants=#{@vm_name}-vcpu-pin.service"
+    end
+
     vm_header = <<~VM_HEADER
       [Unit]
       Description=#{@vm_name}
@@ -794,6 +800,7 @@ DNSMASQ_SERVICE
       #{vhost_user_block_requires}
       Wants=#{@vm_name}-dnsmasq.service
       #{runner_metrics_wants}
+      #{vcpu_pin_wants}
     VM_HEADER
 
     vm_footer = <<~VM_FOOTER
@@ -883,6 +890,25 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RUNNER_METRICS_SERVICE
+  end
+
+  def install_vcpu_pin_service
+    cpus = @numa_nodes.flat_map { |node| node.fetch("cpus") }
+    bin = File.expand_path("../bin/pin-vm-vcpus", __dir__)
+
+    vp.write_vcpu_pin_service <<VCPU_PIN_SERVICE
+[Unit]
+Description=Pin the vCPUs of #{@vm_name} to their host cpus
+After=#{@vm_name}.service
+BindsTo=#{@vm_name}.service
+PartOf=#{@vm_name}.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=10min
+ExecStart=#{bin} #{@vm_name} #{cpus.join(",")}
+VCPU_PIN_SERVICE
   end
 
   def enable_bursting(slice_name, cpu_burst_percent_limit)

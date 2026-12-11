@@ -13,6 +13,16 @@ class Qmp
   end
 
   def system_powerdown
+    run("system_powerdown")
+  end
+
+  def query_cpus_fast
+    run("query-cpus-fast")
+  end
+
+  private
+
+  def run(command)
     UNIXSocket.open(@socket_path) do |sock|
       sock.timeout = @timeout
       @sock = sock
@@ -21,13 +31,11 @@ class Qmp
       raise Error, "unexpected QMP greeting: #{greeting.inspect}" unless greeting.key?("QMP")
 
       execute("qmp_capabilities")
-      execute("system_powerdown")
+      execute(command)
     end
   rescue IO::TimeoutError
     raise Error, "QMP timed out after #{@timeout} seconds"
   end
-
-  private
 
   def execute(command)
     @sock.write(JSON.generate({execute: command}) + "\n")

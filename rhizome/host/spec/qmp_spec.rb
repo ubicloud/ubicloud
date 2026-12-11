@@ -37,6 +37,14 @@ RSpec.describe Qmp, skip: (Gem::Version.new(RUBY_VERSION) < Gem::Version.new("3.
     expect(received).to eq([{"execute" => "qmp_capabilities"}, {"execute" => "system_powerdown"}])
   end
 
+  it "queries the vCPUs after negotiating capabilities" do
+    vcpus = [{"cpu-index" => 0, "thread-id" => 4242}]
+    thread, received = serve([{"return" => {}}], [{"return" => vcpus}])
+    expect(qmp.query_cpus_fast).to eq(vcpus)
+    thread.join
+    expect(received).to eq([{"execute" => "qmp_capabilities"}, {"execute" => "query-cpus-fast"}])
+  end
+
   it "raises when a command fails" do
     thread, _ = serve([{"error" => {"class" => "CommandNotFound"}}])
     expect { qmp.system_powerdown }.to raise_error(Qmp::Error, /qmp_capabilities failed/)
