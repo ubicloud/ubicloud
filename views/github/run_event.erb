@@ -1,0 +1,12 @@
+<%# locals: (run:) %>
+
+<span class="inline-flex items-center gap-x-1.5">
+  <span class="rounded bg-gray-100 px-1.5 text-xs font-medium leading-5 text-gray-600"><%= run.event %></span> by
+  <a href="https://github.com/<%= run.actor_login %>" class="inline-flex items-center gap-x-1 hover:underline">
+    <% unless run.actor_login.end_with?("[bot]") %>
+      <img src="https://github.com/<%= run.actor_login %>.png?size=32" alt="" class="size-4 rounded-full">
+    <% end %>
+
+    <%= run.actor_login %>
+  </a>
+</span>

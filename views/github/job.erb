@@ -49,15 +49,12 @@
 
             <span class="font-medium text-gray-700"><%= repository_name %></span>
 
-            <span>
-              <%= run.event %> by
-              <a href="https://github.com/<%= run.actor_login %>" class="hover:underline"><%= run.actor_login %></a>
-            </span>
+            <%== part("github/run_event", run:) %>
           </div>
 
           <% if run.head_branch || run.commit_hash %>
-            <div class="mt-1 text-gray-500 text-xs truncate">
-              <%== part("github/run_branch", run:, repository_name:, compact: true) %>
+            <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
+              <%== part("github/run_branch", run:, repository_name:) %>
             </div>
           <% end %>
         </div>
