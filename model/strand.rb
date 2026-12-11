@@ -17,7 +17,7 @@ class Strand < Sequel::Model
   one_to_many :semaphores
 
   plugin ResourceMethods
-  plugin :update_refresh, columns: :schedule
+  plugin :update_refresh, columns: [:schedule, :lease]
 
   dataset_module do
     order :by_schedule, :schedule
@@ -139,23 +139,28 @@ RETURNING *",
     lease_checked!(affected)
     return false unless affected
 
-    lease_time = affected.fetch(:lease)
+    @lease_time = lease_time = affected.fetch(:lease)
 
     # Also operate as reload query
     _refresh_set_values(affected)
     _clear_changed_columns(:refresh)
     @subject = :reload
+    @lease_released = nil
 
     begin
       yield
     ensure
+      @lease_time = nil
+
       if @deleted
         if exists?
           raise InternalError, "BUG: strand with @deleted set still exists in the database"
         end
       else
         begin
-          unless RELEASE_LEASE.get(id, lease_time) == id
+          @lease_released = RELEASE_LEASE.get(id, lease_time) == id if @lease_released.nil?
+
+          unless @lease_released
             Clog.emit("lease violated data", {lease_clear_debug_snapshot: this.all})
             raise InternalError, "BUG: lease violated"
           end
@@ -322,7 +327,9 @@ RETURNING *",
           modified!(:schedule)
 
           self.try = 0
-          save_changes(validate: false, transaction: false)
+          unsynchronized_run_release_lease(prog_action) do
+            save_changes(validate: false, transaction: false)
+          end
         when Prog::Base::Hop
           hp = prog_action
           label_duration = Time.now - Time.new(top_frame["last_label_changed_at"])
@@ -336,7 +343,9 @@ RETURNING *",
 
           values[:schedule] = hp.schedule
           modified!(:schedule)
-          save_changes(validate: false, transaction: false)
+          unsynchronized_run_release_lease(prog_action) do
+            save_changes(validate: false, transaction: false)
+          end
         when Prog::Base::Exit
           ext = prog_action
           label_duration = Time.now - Time.new(top_frame["last_label_changed_at"])
@@ -350,7 +359,9 @@ RETURNING *",
             raise validation_failed_error unless valid?
             values[:schedule] = Sequel::CURRENT_TIMESTAMP
             modified!(:schedule)
-            save_changes(validate: false, transaction: false)
+            unsynchronized_run_release_lease(prog_action) do
+              save_changes(validate: false, transaction: false)
+            end
             @exited = true
           else
             save_changes
@@ -381,6 +392,34 @@ RETURNING *",
     duration = Time.now - start_time
     ControlPlaneMetrics.observe_strand_run(prog: run_prog, label: run_label, duration:)
     Clog.emit("finished strand", {strand_finished: {strand: ubid, try:, duration:, prog_label:}}) if duration > 1
+  end
+
+  LEASE_RELEASE_VALUE = Sequel.lit("now() - '1000 years'::interval").freeze
+
+  def unsynchronized_run_release_lease(ret)
+    return yield if ret.allow_another_run? || @lease_time.nil?
+
+    begin
+      values[:lease] = LEASE_RELEASE_VALUE
+      modified!(:lease)
+      yield
+    rescue Sequel::NoExistingObject
+      @lease_released = false
+    ensure
+      if values[:lease].equal?(LEASE_RELEASE_VALUE) && Thread.current.status != "aborting"
+        values[:lease] = @lease_time
+      else
+        @lease_released = true
+      end
+    end
+  end
+
+  def _update_dataset
+    if @lease_time
+      super.where(lease: @lease_time)
+    else
+      super
+    end
   end
 
   def run(seconds = 0)

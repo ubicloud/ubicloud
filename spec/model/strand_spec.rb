@@ -102,6 +102,92 @@ RSpec.describe Strand do
       expect(Clog).to receive(:emit).with("lease violated data", instance_of(Hash)).and_call_original
       expect { st.run }.to raise_error RuntimeError, "BUG: lease violated"
     end
+
+    # Uses a DB logger to count queries, which is not possible when DB is frozen
+    context "when releasing the lease", if: Config.unfrozen_test? do
+      def release_lease_query_count
+        io = StringIO.new
+        logger = Logger.new(io)
+        DB.loggers << logger
+        yield
+        io.string.scan(/lease = now\(\) - '1000 years'::interval WHERE id = \S+ AND lease = \S+ RETURNING id\b/).size
+      ensure
+        DB.loggers.delete(logger)
+      end
+
+      it "releases the lease in the same query that saves the final nap" do
+        st.label = "napper"
+        st.save_changes
+        expect(release_lease_query_count { expect(st.run).to be_a(Prog::Base::Nap) }).to eq 0
+        expect(st.lease).to be < Time.utc(1100)
+        expect(st.this.get(:lease)).to eq st.lease
+      end
+
+      it "keeps the lease between runs, releasing it when saving the final exit" do
+        parent = described_class.create(prog: "Test", label: "reaper")
+        st = described_class.create(parent_id: parent.id, prog: "Test", label: "hop_entry")
+        leases = []
+        expect(st).to receive(:unsynchronized_run).twice.and_wrap_original do |m|
+          leases << st.this.get(:lease)
+          m.call
+        end
+        expect(release_lease_query_count { expect(st.run(10)).to be_a(Prog::Base::Exit) }).to eq 0
+        expect(leases.uniq.length).to eq 1
+        expect(leases.first).to be > Time.now
+        expect(st.this.get(:lease)).to be < Time.utc(1100)
+        expect(st.exitval).to eq({msg: "hop finished"})
+      end
+
+      it "releases the lease in a separate query if the deadline passes when another run is allowed" do
+        st.label = "hop_entry"
+        st.save_changes
+        expect(release_lease_query_count { expect(st.run).to be_a(Prog::Base::Hop) }).to eq 1
+        expect(st.this.get(:lease)).to be < Time.utc(1100)
+      end
+
+      it "does not save and reports a lease violation if the lease changed before the final save" do
+        st.label = "napper"
+        st.save_changes
+        expect(st).to receive(:unsynchronized_run).and_wrap_original do |m|
+          st.this.update(lease: Sequel[:lease] + Sequel.cast("1 second", :interval))
+          m.call
+        end
+        expect(Clog).not_to receive(:emit).with("exception terminates strand run", anything)
+        expect(Clog).to receive(:emit).with("lease violated data", instance_of(Hash)).and_call_original
+        allow(Clog).to receive(:emit).and_call_original
+        expect(release_lease_query_count { expect { st.run }.to raise_error RuntimeError, "BUG: lease violated" }).to eq 0
+        expect(st.this.get([:label, :try])).to eq ["napper", 1]
+        expect(st.this.get(:lease)).to be > Time.now
+      end
+
+      it "releases the lease in a separate query if the final save raises" do
+        st.label = "napper"
+        st.save_changes
+        expect(st).to receive(:save_changes).and_raise("save failed")
+        expect(release_lease_query_count { expect { st.run }.to raise_error described_class::RunError }).to eq 1
+        expect(st.values[:lease]).to be_a(Time)
+        expect(st.values[:lease]).to be > Time.now
+        expect(st.this.get(:lease)).to be < Time.utc(1100)
+      end
+
+      it "releases the lease in a separate query if unwound without an exception before the final save" do
+        st.label = "napper"
+        st.save_changes
+        expect(st).to receive(:save_changes) { throw :unwind }
+        expect(release_lease_query_count { catch(:unwind) { st.run } }).to eq 1
+        expect(st.this.get(:lease)).to be < Time.utc(1100)
+      end
+
+      it "assumes the lease was released if the thread is aborting during the final save" do
+        st.label = "napper"
+        st.save_changes
+        expect(st).to receive(:save_changes) { throw :unwind }
+        allow(Thread.current).to receive(:status).and_return("aborting")
+        expect(release_lease_query_count { catch(:unwind) { st.run } }).to eq 0
+        # The final save did not run, so the lease is left to expire
+        expect(st.this.get(:lease)).to be > Time.now
+      end
+    end
   end
 
   it "can load a prog" do
