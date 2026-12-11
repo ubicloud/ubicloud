@@ -1092,8 +1092,8 @@ RSpec.describe Clover, "github" do
         now = Time.now
         today = Time.now.utc.to_date
         create_active_run(1005, run_attempt: 2, status: "in_progress", run_started_at: now - 125, head_branch: "feature", commit_hash: "a" * 40, commit_message: "Active 1005-2", event: "pull_request", actor_login: "alice")
-        create_runner(30, workflow_name: "CI", status: "in_progress", job_created_at: now - 90, job_started_at: now - 80, label: "ubicloud-arm")
-        create_runner(31, status: "completed", conclusion: "success", job_created_at: now - 90, job_started_at: now - 80, completed_at: now - 20)
+        create_runner(30, workflow_name: "CI", status: "in_progress", job_created_at: now - 90, ready_at: now - 85, job_started_at: now - 80, label: "ubicloud-arm")
+        create_runner(31, status: "completed", conclusion: "success", job_created_at: now - 90, ready_at: now - 85, job_started_at: now - 80, completed_at: now - 20)
         create_runner(32, status: "queued", job_created_at: now - 70)
         create_runner(33, status: "queued")
         create_completed_job(20)
