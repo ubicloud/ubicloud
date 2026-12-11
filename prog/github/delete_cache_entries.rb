@@ -21,14 +21,19 @@ class Prog::Github::DeleteCacheEntries < Prog::Base
   end
 
   label def delete_entries
-    if (cache_entry = next_entry)
+    deadline = clock_time + 30
+    while (cache_entry = next_entry)
       cache_entry.use_transactions = false
       cache_entry.delete_blob_storage
       cache_entry.destroy
-      nap 0
+      nap 0 unless clock_time < deadline
     end
 
     pop "all cache entries deleted"
+  end
+
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   def next_entry

@@ -456,12 +456,13 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       allow(CloudflareClient).to receive(:new).and_return(cloudflare_client)
     end
 
-    it "destroys cache entries one at a time, then the blob storage, creates a new one, and hops to wait" do
+    it "destroys cache entries, napping if past the deadline, then the blob storage, creates a new one, and hops to wait" do
       installation.update(allocator_preferences: {"location_filter" => [Location::LEASEWEB_WDC02_ID]})
       repository.update(access_key: "access-key")
       nx.incr_reset_blob_storage
       entry = GithubCacheEntry.create(repository_id: repository.id, key: "k1", version: "v1", scope: "main", upload_id: "upload-1", committed_at: Time.now, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b")
       expect(blob_storage_client).to receive(:delete_object).with(bucket: repository.bucket_name, key: entry.blob_key)
+      expect(nx).to receive(:clock_time).and_return(0, 21, 0)
       expect { nx.recreate_blob_storage }.to nap(0)
       expect(entry.exists?).to be(false)
 
@@ -566,7 +567,7 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       expect(repository).to exist
     end
 
-    it "destroys cache entries one at a time, then blob storage if has one" do
+    it "naps after destroying a cache entry if past the deadline, then destroys blob storage if has one" do
       repository.update(access_key: "access_key")
       entries = Array.new(2) do
         GithubCacheEntry.create(repository_id: repository.id, key: "k#{it}", version: "v#{it}", scope: "main", upload_id: "upload-#{it}", committed_at: Time.now, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b")
@@ -578,11 +579,30 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       end
       expect(nx.github_repository).to receive(:destroy_blob_storage)
 
+      expect(nx).to receive(:clock_time).and_return(0, 21, 0, 21, 0)
       expect { nx.destroy_cache_entries }.to nap(0)
       expect(repository.cache_entries_dataset.count).to eq 1
       expect { nx.destroy_cache_entries }.to nap(0)
       expect(repository.cache_entries_dataset.count).to eq 0
       expect { nx.destroy_cache_entries }.to exit({"msg" => "github repository destroyed"})
+      expect(repository).not_to exist
+    end
+
+    it "destroys all cache entries, blob storage, and repository in a single run if under the deadline" do
+      repository.update(access_key: "access_key")
+      entries = Array.new(2) do
+        GithubCacheEntry.create(repository_id: repository.id, key: "k#{it}", version: "v#{it}", scope: "main", upload_id: "upload-#{it}", committed_at: Time.now, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b")
+      end
+      blob_storage_client = instance_double(Aws::S3::Client)
+      allow(Aws::S3::Client).to receive(:new).and_return(blob_storage_client)
+      entries.each do |entry|
+        expect(blob_storage_client).to receive(:delete_object).with(bucket: repository.bucket_name, key: entry.blob_key)
+      end
+      expect(nx.github_repository).to receive(:destroy_blob_storage)
+
+      expect { nx.destroy_cache_entries }.to exit({"msg" => "github repository destroyed"})
+      expect(entries[0]).not_to exist
+      expect(entries[1]).not_to exist
       expect(repository).not_to exist
     end
 
@@ -618,11 +638,8 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
         m.call(**kwargs)
       end
 
-      expect(st.unsynchronized_run).to be_a Prog::Base::Nap
-      expect(entry).not_to exist
-      expect(repository).to exist
-
       st.unsynchronized_run
+      expect(entry).not_to exist
       expect(repository).not_to exist
       expect(destroyed).to eq [["GithubCacheEntry", false], ["GithubRepository", true]]
     end

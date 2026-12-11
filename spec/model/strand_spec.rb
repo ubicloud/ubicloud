@@ -212,6 +212,14 @@ RSpec.describe Strand do
     end
   end
 
+  it "does not adjust a zero second nap for unnotified deadlines" do
+    st.update(label: "zero_napper", schedule: Time.now - 100, stack: [{"deadline_at" => Time.now + 1000}])
+    st.take_lease_and_reload do
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Nap)
+    end
+    expect(st.reload.schedule).to be <= Time.now
+  end
+
   it "raises if the strand is not valid when napping" do
     st.update(label: "napper")
     st.lease = nil
