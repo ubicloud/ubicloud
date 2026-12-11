@@ -16,3 +16,4 @@
 - { name: kubernetes_firewall,       images: ["ubuntu-resolute", "ubuntu-noble"] }
 - { name: machine_image_vm_capture,  images: ["ubuntu-noble"] }
 - { name: move_vm,                   images: ["ubuntu-noble"] }
+- { name: vm_reused_name,            images: ["ubuntu-noble"] }

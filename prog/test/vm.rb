@@ -7,6 +7,11 @@ class Prog::Test::Vm < Prog::Test::Base
   frame_reader :first_boot
 
   label def start
+    hop_verify_systemd_units
+  end
+
+  label def verify_systemd_units
+    verify_vm_systemd_units(vm)
     hop_verify_dd
   end
 
