@@ -54,13 +54,13 @@ RSpec.describe Prog::MoveIoCpusToWholeCores do
 
   describe "#move_io_cpus" do
     it "waits while a slice uses a cpu of the io core" do
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vm_host, family: "standard", allowed_cpus: [4], memory_gib: 4)
+      VmHostSlice.create_with_allowed_cpus("sl1", vm_host, family: "standard", allowed_cpus: [4], memory_gib: 4)
       expect { nx.move_io_cpus }.to nap(30)
       expect(vm_host.cpus_dataset.where(io: true).select_order_map(:cpu_number)).to eq [0, 1]
     end
 
     it "waits while a VM in a slice is being created" do
-      slice = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl2", vm_host, family: "standard", allowed_cpus: [2, 6], memory_gib: 4).subject
+      slice = VmHostSlice.create_with_allowed_cpus("sl2", vm_host, family: "standard", allowed_cpus: [2, 6], memory_gib: 4)
       create_vm(vm_host_id: vm_host.id, vm_host_slice_id: slice.id, display_state: "creating")
       expect { nx.move_io_cpus }.to nap(30)
       expect(vm_host.cpus_dataset.where(io: true).select_order_map(:cpu_number)).to eq [0, 1]
@@ -81,7 +81,7 @@ RSpec.describe Prog::MoveIoCpusToWholeCores do
     let(:backend) { VhostBlockBackend.create(vm_host_id: vm_host.id, allocation_weight: 100, version_code: 1) }
 
     def create_vm_on_host(cpus, **)
-      slice = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl#{cpus.first}", vm_host, family: "standard", allowed_cpus: cpus, memory_gib: 4).subject if cpus
+      slice = VmHostSlice.create_with_allowed_cpus("sl#{cpus.first}", vm_host, family: "standard", allowed_cpus: cpus, memory_gib: 4) if cpus
       vm = create_vm(vm_host_id: vm_host.id, vm_host_slice_id: slice&.id, **)
       VmStorageVolume.create(vm_id: vm.id, boot: true, size_gib: 20, disk_index: 0, vhost_block_backend_id: backend.id, vring_workers: 1)
       VmStorageVolume.create(vm_id: vm.id, boot: false, size_gib: 0, disk_index: 1)

@@ -1628,8 +1628,8 @@ RSpec.describe Scheduling::Allocator do
 
     it "slice allocation fails on overbooked host" do
       vh = VmHost.first
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: (2..7), memory_gib: 24)
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl2", vh, family: "standard", allowed_cpus: (8..15), memory_gib: 32)
+      VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: (2..7), memory_gib: 24)
+      VmHostSlice.create_with_allowed_cpus("sl2", vh, family: "standard", allowed_cpus: (8..15), memory_gib: 32)
 
       vh.update(used_cores: 8, used_hugepages_1g: 24)
 
@@ -1655,6 +1655,7 @@ RSpec.describe Scheduling::Allocator do
       slice = vmh.slices.first
       expect(vm.vm_host_slice).not_to be_nil
       expect(vm.vm_host_slice.id).to eq(slice.id)
+      expect(slice.strand).to be_nil
 
       # Create a real nic to generate params_json so we can check the slice_name
       ps = PrivateSubnet.create(name: "test-ps", location_id: Location::HETZNER_FSN1_ID, net6: "2001:db8::/64", net4: "10.0.0.0/24", project_id: vm.project.id)
@@ -1696,8 +1697,8 @@ RSpec.describe Scheduling::Allocator do
 
     it "finds a disjoined cpuset" do
       vh = VmHost.first
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: (2..5), memory_gib: 16)
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl2", vh, family: "standard", allowed_cpus: (8..11), memory_gib: 16)
+      VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: (2..5), memory_gib: 16)
+      VmHostSlice.create_with_allowed_cpus("sl2", vh, family: "standard", allowed_cpus: (8..11), memory_gib: 16)
 
       vm = create_vm(vcpus: 4, memory_gib: 16, cpu_percent_limit: 400)
       al = Al::Allocation.ranked_allocations(create_req(vm, vol, use_slices: true)).first
@@ -1711,7 +1712,7 @@ RSpec.describe Scheduling::Allocator do
 
     it "places a burstable vm in an new slice" do
       vh = VmHost.first
-      first_slice = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "burstable", allowed_cpus: (2..3), memory_gib: 8, is_shared: true).subject
+      first_slice = VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "burstable", allowed_cpus: (2..3), memory_gib: 8, is_shared: true)
       first_slice.update(used_cpu_percent: 200, used_memory_gib: 8, enabled: true)
       vh.update(total_cores: 4, total_cpus: 8, used_cores: 2, total_hugepages_1g: 27, used_hugepages_1g: 10)
       vh.reload
@@ -1733,6 +1734,7 @@ RSpec.describe Scheduling::Allocator do
       expect(slice).not_to be_nil
       expect(slice.id).not_to eq(first_slice.id)
       expect(slice.allowed_cpus_cgroup).to eq("4-5")
+      expect(slice.strand.label).to eq("prep")
       expect(slice.cores).to eq(1)
       expect(slice.total_cpu_percent).to eq(200)
       expect(slice.used_cpu_percent).to eq(50)
@@ -1745,8 +1747,8 @@ RSpec.describe Scheduling::Allocator do
 
     it "places a burstable vm in an existing slice" do
       vh = VmHost.first
-      slice1 = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: (2..5), memory_gib: 16, is_shared: false).subject
-      slice2 = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl2", vh, family: "burstable", allowed_cpus: (6..7), memory_gib: 8, is_shared: true).subject
+      slice1 = VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: (2..5), memory_gib: 16, is_shared: false)
+      slice2 = VmHostSlice.create_with_allowed_cpus("sl2", vh, family: "burstable", allowed_cpus: (6..7), memory_gib: 8, is_shared: true)
       slice1.update(used_cpu_percent: 400, used_memory_gib: 16, enabled: true)
       slice2.update(used_cpu_percent: 100, used_memory_gib: 4, enabled: true)
       vh.update(total_cores: 4, total_cpus: 8, used_cores: 4, total_hugepages_1g: 27, used_hugepages_1g: 26)
@@ -1775,11 +1777,9 @@ RSpec.describe Scheduling::Allocator do
 
     it "prefers a host with available slice for burstables" do
       vh1 = VmHost.first
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh1, family: "standard", allowed_cpus: (2..5), memory_gib: 16, is_shared: false)
-        .subject
+      VmHostSlice.create_with_allowed_cpus("sl1", vh1, family: "standard", allowed_cpus: (2..5), memory_gib: 16, is_shared: false)
         .update(used_cpu_percent: 400, used_memory_gib: 16, enabled: true) # Full
-      Prog::Vm::VmHostSliceNexus.assemble_with_host("sl2", vh1, family: "burstable", allowed_cpus: (6..7), memory_gib: 8, is_shared: true)
-        .subject
+      VmHostSlice.create_with_allowed_cpus("sl2", vh1, family: "burstable", allowed_cpus: (6..7), memory_gib: 8, is_shared: true)
         .update(used_cpu_percent: 100, used_memory_gib: 4, enabled: true)  # Partially filled in
       vh1.update(total_cores: 4, total_cpus: 8, used_cores: 4, total_hugepages_1g: 27, used_hugepages_1g: 26)
       vh1.reload
@@ -1807,8 +1807,8 @@ RSpec.describe Scheduling::Allocator do
 
     it "fails if slice is not enabled" do
       vh = VmHost.first
-      slice1 = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: (2..5), memory_gib: 16, is_shared: false).subject
-      slice2 = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl2", vh, family: "burstable", allowed_cpus: (6..7), memory_gib: 8, is_shared: true).subject
+      slice1 = VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: (2..5), memory_gib: 16, is_shared: false)
+      slice2 = VmHostSlice.create_with_allowed_cpus("sl2", vh, family: "burstable", allowed_cpus: (6..7), memory_gib: 8, is_shared: true)
       slice1.update(used_cpu_percent: 400, used_memory_gib: 16, enabled: true)
       slice2.update(used_cpu_percent: 100, used_memory_gib: 4, enabled: true)
       vh.update(total_cores: 4, total_cpus: 8, used_cores: 4, total_hugepages_1g: 27, used_hugepages_1g: 26)
@@ -2047,12 +2047,12 @@ RSpec.describe Scheduling::Allocator do
       end
 
       it "select_cpuset skips cores that a slice already uses" do
-        Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: [2], memory_gib: 4)
+        VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: [2], memory_gib: 4)
         expect(al.select_cpuset(vh.id, 2, threads_per_core: 2)).to eq([3, 11])
       end
 
       it "select_cpuset falls back to free cpus of partly used cores when no whole core is free" do
-        Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: [2, 3, 4, 5, 6, 7, 16], memory_gib: 4)
+        VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: [2, 3, 4, 5, 6, 7, 16], memory_gib: 4)
         expect(al.select_cpuset(vh.id, 2, threads_per_core: 2)).to eq([8, 9])
       end
 
@@ -2131,7 +2131,7 @@ RSpec.describe Scheduling::Allocator do
       end
 
       def take_cpus(*cpus)
-        Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: cpus, memory_gib: 4)
+        VmHostSlice.create_with_allowed_cpus("sl1", vh, family: "standard", allowed_cpus: cpus, memory_gib: 4)
       end
 
       it "takes the same number of whole cores from each numa node of the gpus of a vm with all gpus of the host" do

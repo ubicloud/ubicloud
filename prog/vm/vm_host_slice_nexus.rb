@@ -3,25 +3,8 @@
 class Prog::Vm::VmHostSliceNexus < Prog::Base
   subject_is :vm_host_slice
 
-  def self.assemble_with_host(name, vm_host, family:, allowed_cpus:, memory_gib:, is_shared: false)
-    DB.transaction do
-      vm_host_slice = VmHostSlice.create(
-        name:,
-        is_shared:,
-        family:,
-        cores: 0,
-        total_cpu_percent: 0,
-        used_cpu_percent: 0,
-        total_memory_gib: memory_gib,
-        used_memory_gib: 0,
-        vm_host_id: vm_host.id,
-      )
-
-      # This will update the CPU allocation as well as total_cpu_percent and cores values
-      vm_host_slice.set_allowed_cpus(allowed_cpus)
-
-      Strand.create_with_id(vm_host_slice, prog: "Vm::VmHostSliceNexus", label: "prep")
-    end
+  def self.assemble(vm_host_slice_id)
+    Strand.create_with_id(vm_host_slice_id, prog: "Vm::VmHostSliceNexus", label: "prep")
   end
 
   def host
