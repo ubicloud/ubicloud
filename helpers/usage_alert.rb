@@ -14,7 +14,9 @@ class Clover
 
   def update_spending_cutoff(limit)
     DB.transaction do
-      ua = UsageAlert.find_or_new({project_id: @project.id, cutoff: true}, user_id: current_account_id, name: "-")
+      ua = @project.usage_alerts_dataset.for_update.first(cutoff: true) || UsageAlert.new(project_id: @project.id, cutoff: true)
+      ua.set(user_id: current_account_id, name: "-")
+      @project.refresh
       old_limit = ua.limit
       ua.limit = limit
       is_new = ua.new?

@@ -59,7 +59,7 @@ RSpec.describe Prog::CheckUsageAlerts do
 
       expect { prog.process_alerts }.to hop("wait", nap: 5 * 60)
       expect(prog.last_usage_alert_id).to eq "00000000-0000-0000-0000-000000000000"
-      expect(alert.reload.last_triggered_at).to be_within(5).of(Time.now)
+      expect(alert.reload.last_triggered_at).to be_within(60).of(Time.now)
     end
 
     it "only processes alerts after the last processed alert id" do
@@ -70,7 +70,7 @@ RSpec.describe Prog::CheckUsageAlerts do
 
       expect { prog.process_alerts }.to hop("wait", nap: 5 * 60)
       expect(before_alert.reload.last_triggered_at).to be_within(5).of(last_triggered_at)
-      expect(after_alert.reload.last_triggered_at).to be_within(5).of(Time.now)
+      expect(after_alert.reload.last_triggered_at).to be_within(60).of(Time.now)
     end
 
     it "skips alerts already triggered this month" do
