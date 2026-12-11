@@ -386,13 +386,12 @@ RETURNING *",
   def run(seconds = 0)
     raise InternalError, "already deleted" if @deleted
 
-    deadline = Time.now + seconds
+    deadline = clock_time + seconds
     take_lease_and_reload do
       loop do
         ret = unsynchronized_run
 
-        now = Time.now
-        if now > deadline || !ret.allow_another_run?
+        if clock_time > deadline || !ret.allow_another_run?
           return ret
         end
       end
@@ -424,6 +423,10 @@ RETURNING *",
 
   def time_string(time)
     time.strftime("%F %T.%6N %z")
+  end
+
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   PROGS_WITHOUT_DELETED_RECORD = [

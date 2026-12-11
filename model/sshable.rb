@@ -95,12 +95,16 @@ class Sshable < Sequel::Model
     cmd(cmd_str, **args)
   end
 
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
   def cmd_json(cmd, **args)
     JSON.parse(cmd(cmd, **args))
   end
 
   def cmd(cmd, stdin: nil, log: true, timeout: :default, session: nil, observe: true, max_output: nil)
-    start = Time.now
+    start = clock_time
     stdout = StringIO.new
     stderr = StringIO.new
     exit_code = nil
@@ -122,9 +126,9 @@ class Sshable < Sequel::Model
     command_start = nil
     begin
       sess = session || connect
-      command_start = Time.now
+      command_start = clock_time
       ch = sess.open_channel do |ch|
-        channel_duration = Time.now - start
+        channel_duration = clock_time - start
         ch.exec(cmd) do |ch, success|
           ch.on_data do |ch, data|
             $stderr.write(data) if repl?
@@ -154,14 +158,14 @@ class Sshable < Sequel::Model
       # A caller-supplied session is not in the thread-local cache and its
       # lifecycle is owned by the caller, so leave the cache alone.
       invalidate_cache_entry unless session
-      observe_ssh_command("error", Time.now - command_start) if observe && command_start
+      observe_ssh_command("error", clock_time - command_start) if observe && command_start
       raise
     end
 
     stdout_str = stdout.string.freeze
     stderr_str = stderr.string.freeze
     success = exit_code&.zero?
-    finish = Time.now
+    finish = clock_time
     duration = finish - start
     outcome = if success
       "success"
@@ -175,7 +179,7 @@ class Sshable < Sequel::Model
     observe_ssh_command(outcome, finish - command_start) if observe
 
     if log == true || (log == :on_error && !success)
-      embed = {ubid:, start:, finish:, timeout:, duration:,
+      embed = {ubid:, timeout:, duration:,
                cmd:, exit_code:, exit_signal:}
 
       # Suppress large outputs to avoid annoyance in duplication
@@ -258,10 +262,10 @@ class Sshable < Sequel::Model
     end
 
     # Cache miss.
-    start = Time.now
+    start = clock_time
     begin
       sess = start_fresh_session
-      @connect_duration = Time.now - start
+      @connect_duration = clock_time - start
       Thread.current[:clover_ssh_cache][[host, unix_user]] = sess
 
       if (lock_name = maybe_ssh_session_lock_name)
@@ -278,10 +282,10 @@ LOCK
         end
       end
     rescue
-      ControlPlaneMetrics.observe_ssh_connect(outcome: "error", duration: Time.now - start)
+      ControlPlaneMetrics.observe_ssh_connect(outcome: "error", duration: clock_time - start)
       raise
     end
-    ControlPlaneMetrics.observe_ssh_connect(outcome: "success", duration: Time.now - start)
+    ControlPlaneMetrics.observe_ssh_connect(outcome: "success", duration: clock_time - start)
 
     sess
   end
@@ -453,7 +457,7 @@ LOCK
   def channel_wait(ch, wait_deadline)
     if wait_deadline
       ch.connection.loop do
-        ch.active? && Time.now < wait_deadline
+        ch.active? && clock_time < wait_deadline
       end
       ch.close
     else
