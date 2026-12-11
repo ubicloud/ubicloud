@@ -1690,6 +1690,42 @@ RSpec.describe PostgresResource do
     end
   end
 
+  describe "#upgrade_failed_at" do
+    it "returns nil if there's no upgrade" do
+      expect(postgres_resource.upgrade_failed_at).to be_nil
+    end
+
+    it "returns nil if the upgrade has not failed" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_standby", parent_id: postgres_resource.strand.id, stack: [{"upgrade_failed_at" => "2026-11-19 10:00:00.000000 +0000"}])
+      expect(postgres_resource.upgrade_failed_at).to be_nil
+    end
+
+    it "returns nil if the failure time was not recorded" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
+      expect(postgres_resource.upgrade_failed_at).to be_nil
+    end
+
+    it "returns the failure time of a failed upgrade" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id, stack: [{"upgrade_failed_at" => "2026-11-19 10:00:00.000000 +0000"}])
+      expect(postgres_resource.upgrade_failed_at).to eq(Time.utc(2026, 11, 19, 10))
+    end
+  end
+
+  describe "#upgrade_failure_logs_params" do
+    it "covers the hour before the failure" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id, stack: [{"upgrade_failed_at" => "2026-11-19 10:00:00.000000 +0000"}])
+      expect(postgres_resource.upgrade_failure_logs_params).to eq(
+        stream_name: "upgrade", server_role: "", max_log_lines: 500,
+        start: "2026-11-19T09:00:00Z", end: "2026-11-19T10:01:00Z",
+      )
+    end
+
+    it "leaves out the time range if the failure time is unknown" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
+      expect(postgres_resource.upgrade_failure_logs_params).to eq(stream_name: "upgrade", server_role: "", max_log_lines: 500)
+    end
+  end
+
   describe "#upgrade_status" do
     it "returns failed if the postgres resource upgrade failed" do
       Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
@@ -1790,10 +1826,40 @@ RSpec.describe PostgresResource do
       expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
     end
 
+    it "rejects a retry while a cancel is pending" do
+      Semaphore.incr(failed_workflow.id, :cancel_upgrade)
+      expect(postgres_resource.upgrade_failure).to eq({})
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+      expect(failed_workflow.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
+    end
+
+    it "does not request a cancel while a retry is pending" do
+      postgres_resource.retry_upgrade
+      postgres_resource.request_upgrade_cancel
+      expect(failed_workflow.semaphores_dataset.where(name: "cancel_upgrade")).to be_empty
+    end
+
     it "does not queue duplicate retries" do
       postgres_resource.retry_upgrade
       expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
       expect(failed_workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+    end
+  end
+
+  describe "#default_upgrade_target_version" do
+    before do
+      vm = create_hosted_vm(project, private_subnet, "pg-vm-default-target")
+      PostgresServer.create(timeline:, resource_id: postgres_resource.id, vm_id: vm.id,
+        is_representative: true, synchronization_status: "ready", timeline_access: "push", version: "16")
+    end
+
+    it "returns the default version for new databases" do
+      expect(postgres_resource.default_upgrade_target_version).to eq(PostgresResource::DEFAULT_VERSION)
+    end
+
+    it "returns the next version when the database is at the default version" do
+      postgres_resource.representative_server.update(version: PostgresResource::DEFAULT_VERSION)
+      expect(postgres_resource.reload.default_upgrade_target_version).to eq((PostgresResource::DEFAULT_VERSION.to_i + 1).to_s)
     end
   end
 

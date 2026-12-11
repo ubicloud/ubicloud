@@ -2,8 +2,8 @@
 
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
-  semaphore :retry_upgrade
-  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step
+  semaphore :retry_upgrade, :cancel_upgrade
+  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :upgrade_failed_at
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
@@ -109,9 +109,10 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       upgrade_candidate.vm.sshable.d_clean("upgrade_postgres")
       hop_update_metadata
     when "Failed"
-      fail_upgrade("Database upgrade failed. We have reverted the database to the previous version, and it is now available again.")
+      message, details = upgrade_failure_report
+      fail_upgrade(message, details:)
     when "NotStarted"
-      upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, stdin: JSON.generate(upgrade_candidate.configure_hash))
+      upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, postgres_resource.version, stdin: JSON.generate(upgrade_candidate.configure_hash))
     end
 
     nap 5
@@ -153,7 +154,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       nap 5 if upgrade_retryable && !postgres_resource.ready_for_upgrade_retry?
       decr_retry_upgrade
       if upgrade_retryable
-        delete_from_stack("upgrade_error", "upgrade_error_details", "upgrade_retryable", "deadline_notified")
+        delete_from_stack("upgrade_error", "upgrade_error_details", "upgrade_retryable", "upgrade_failed_at", "deadline_notified")
         unregister_deadline(deadline_target)
         Page.from_tag_parts("PostgresUpgradeFailed", postgres_resource.id)&.incr_resolve
         hop_start
@@ -167,7 +168,34 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       postgres_resource.representative_server.incr_unfence
     end
 
+    when_cancel_upgrade_set? do
+      hop_wait_cancel_upgrade
+    end
+
     nap 6 * 60 * 60
+  end
+
+  label def wait_cancel_upgrade
+    nap 5 if postgres_resource.representative_server.strand.label == "wait_in_fence"
+    hop_cancel_upgrade
+  end
+
+  # A retryable failure happens before the fence, so the candidate is still a
+  # healthy standby and stays. Otherwise the candidate promoted itself during
+  # the failed run and cannot rejoin as a standby, so destroy it. An operator
+  # may have destroyed it already.
+  label def cancel_upgrade
+    decr_cancel_upgrade
+    register_deadline(nil, 10 * 60, message: "destroy the server of the canceled upgrade")
+    candidate = upgrade_candidate unless upgrade_retryable
+    candidate&.incr_destroy
+    self.servers_to_destroy = Array(candidate&.id)
+
+    postgres_resource.update(target_version: postgres_resource.version)
+    postgres_resource.read_replicas_dataset.update(target_version: postgres_resource.version)
+    Page.from_tag_parts("PostgresUpgradeFailed", postgres_resource.id)&.incr_resolve
+
+    hop_wait_prune_servers
   end
 
   label def recycle_representative_server
@@ -290,10 +318,23 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       details: invalid_slots.values.flat_map { |slots| slots.map { |name, reason| {"Slot" => name, "Reason" => reason} } }.uniq, retryable: true)
   end
 
+  UPGRADE_REVERTED_MESSAGE = "We have reverted the database to the previous version, and it is now available again."
+
+  # Rhizome writes the report on failure, but not when bin/upgrade fails before
+  # it starts the upgrade or when writing the report fails. The primary is
+  # fenced here, so fall back to a generic message rather than fail the label.
+  def upgrade_failure_report
+    report = JSON.parse(upgrade_candidate.vm.sshable.cmd("sudo cat /dat/upgrade/:version/failure.json", version: postgres_resource.target_version))
+    ["Database upgrade failed at the step \"#{report["step"]}\". #{UPGRADE_REVERTED_MESSAGE}", report["details"]]
+  rescue Sshable::SshError, JSON::ParserError
+    ["Database upgrade failed. #{UPGRADE_REVERTED_MESSAGE}", []]
+  end
+
   def fail_upgrade(message, details: [], retryable: false)
     self.upgrade_error = message
     self.upgrade_error_details = details
     self.upgrade_retryable = retryable
+    self.upgrade_failed_at = time_string(Time.now)
     Prog::PageNexus.assemble("#{postgres_resource.ubid} upgrade failed", ["PostgresUpgradeFailed", postgres_resource.id], postgres_resource.ubid,
       resource_id: postgres_resource.id, extra_data: {upgrade_error: message, upgrade_error_details: details})
     hop_upgrade_failed

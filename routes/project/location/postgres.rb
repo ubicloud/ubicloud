@@ -1011,44 +1011,76 @@ class Clover
         end
       end
 
-      r.is "upgrade" do
-        r.get api? do
-          # api-only route, web GET upgrade route handled by r.show_object call earlier in route
-          authorize("Postgres:view", pg)
+      r.on "upgrade" do
+        r.is do
+          r.get api? do
+            # api-only route, web GET upgrade route handled by r.show_object call earlier in route
+            authorize("Postgres:view", pg)
 
-          if pg.target_version == pg.version
-            raise CloverError.new(400, "InvalidRequest", "Database is not upgrading")
+            if pg.target_version == pg.version
+              raise CloverError.new(400, "InvalidRequest", "Database is not upgrading")
+            end
+
+            Serializers::PostgresUpgrade.serialize(pg)
           end
 
-          Serializers::PostgresUpgrade.serialize(pg)
+          r.post do
+            authorize("Postgres:edit", pg)
+            handle_validation_failure("postgres/show") { @page = "upgrade" }
+
+            retrying = pg.upgrade_retryable?
+            if retrying
+              requested_version = typecast_params.nonempty_str("target_version")
+              if requested_version && requested_version != pg.target_version
+                fail Validation::ValidationFailed.new({target_version: "The failed upgrade can only be retried at version #{pg.target_version}. Cancel it first to choose another version."})
+              end
+            else
+              fail Validation::ValidationFailed.new({upgrade: "Cancel the failed upgrade before you start a new one"}) if pg.upgrade_status == "failed"
+              target_version = typecast_params.nonempty_str("target_version") || pg.default_upgrade_target_version
+              Validation.validate_postgres_upgrade(pg, target_version)
+              validate_postgres_config(target_version, pg.user_config, pg.pgbouncer_user_config, memory_gib: Option::POSTGRES_SIZE_OPTIONS[pg.target_vm_size].memory_gib)
+            end
+
+            read_replica_count = DB.transaction do
+              if retrying
+                pg.retry_upgrade
+                count = pg.read_replicas_dataset.count
+              else
+                pg.update(target_version:)
+                count = pg.read_replicas_dataset.update(target_version: pg.target_version)
+              end
+              audit_log(pg, "upgrade")
+              count
+            end
+
+            postgres_action_log(pg, :postgres_upgrade,
+              current_version: pg.version, target_version: pg.target_version, read_replica_count:)
+
+            if api?
+              Serializers::PostgresUpgrade.serialize(pg)
+            else
+              flash["notice"] = retrying ? "Database upgrade retry requested" : "Database upgrade started successfully"
+              r.redirect pg, "/upgrade"
+            end
+          end
         end
 
-        r.post do
+        r.post "cancel" do
           authorize("Postgres:edit", pg)
-          handle_validation_failure("postgres/show") { @page = "upgrade" }
 
-          retrying = pg.upgrade_retryable?
-          Validation.validate_postgres_upgrade(pg) unless retrying
-
-          read_replica_count = DB.transaction do
-            if retrying
-              pg.retry_upgrade
-              count = pg.read_replicas_dataset.count
-            else
-              pg.update(target_version: pg.version.to_i + 1)
-              count = pg.read_replicas_dataset.update(target_version: pg.target_version)
-            end
-            audit_log(pg, "upgrade")
-            count
+          unless pg.upgrade_status == "failed"
+            raise CloverError.new(400, "InvalidRequest", "Only a failed upgrade can be canceled")
           end
 
-          postgres_action_log(pg, :postgres_upgrade,
-            current_version: pg.version, target_version: pg.target_version, read_replica_count:)
+          DB.transaction do
+            pg.request_upgrade_cancel
+            audit_log(pg, "cancel_upgrade")
+          end
 
           if api?
             Serializers::PostgresUpgrade.serialize(pg)
           else
-            flash["notice"] = retrying ? "Database upgrade retry requested" : "Database upgrade started successfully"
+            flash["notice"] = "The failed upgrade will be canceled in a few seconds"
             r.redirect pg, "/upgrade"
           end
         end
