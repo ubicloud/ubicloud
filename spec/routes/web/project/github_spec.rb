@@ -1106,7 +1106,7 @@ RSpec.describe Clover, "github" do
         expect(job_ids).to eq %w[job-30 job-31 job-32 job-33 job-20]
 
         row = find_by_id("job-30")
-        expect(row).to have_link "Runner job 30", href: "https://github.com/#{repository.name}/actions/runs/1005/job/30"
+        expect(row).to have_link "Runner job 30", href: "#{run_path_prefix}/#{today}/1005/2/30"
         expect(row).to have_content "In progress"
         expect(row).to have_content "ubicloud-arm"
         expect(row).to have_content(/Running for 1m \d+s/)
@@ -1309,14 +1309,115 @@ RSpec.describe Clover, "github" do
           expect_runner_load_average_json("#{run_path_prefix}/#{today}/1005/2/20", UBID.to_ubid(runner_id))
         end
 
+        it "shows details of an active job" do
+          now = Time.now
+          today = now.utc.to_date
+          create_active_run(1005, run_attempt: 2, status: "in_progress", run_started_at: now - 125)
+          vm = create_vm(project_id: project.id, name: "runner-vm", family: "premium", location_id: Location::GITHUB_RUNNERS_ID)
+          runner = create_runner(30, workflow_name: "CI", status: "in_progress", label: "ubicloud-standard-2", vm_id: vm.id, location_id: vm.location_id, ready_at: now - 90, job_created_at: now - 95, job_started_at: now - 85)
+
+          visit "#{run_path_prefix}/#{today}/1005/2"
+          click_link "Runner job 30"
+          expect(page).to have_current_path("#{run_path_prefix}/#{today}/1005/2/30")
+
+          expect(page.status_code).to eq(200)
+          expect(page.title).to eq "Ubicloud - Workflow Job"
+          expect(page).to have_css ".auto-refresh"
+          expect(page).to have_css "h3", text: "Runner job 30"
+          expect(page).to have_content "In progress"
+          expect(page).to have_link "View on GitHub", href: "https://github.com/#{repository.name}/actions/runs/1005/job/30"
+
+          rows = page.all("dl > div").to_h { [it.find("dt").text, it.find("dd").text] }
+          time_format = "%Y-%m-%d %H:%M:%S UTC"
+          expect(rows["Duration"]).to match(/\A1m 2\ds\z/)
+          expect(rows.except("Duration")).to eq(
+            "Started In" => "10s",
+            "Cost" => "- (pending)",
+            "Workflow Run" => "1005",
+            "Workflow Name" => "CI",
+            "Label" => "ubicloud-standard-2",
+            "Runner" => "2 vCPU\npremium\nx64\nubuntu-24",
+            "Runner ID" => runner.ubid,
+            "Job ID" => "30",
+            "Created At" => (now - 95).getutc.strftime(time_format),
+            "Started At" => (now - 85).getutc.strftime(time_format),
+            "Completed At" => "-",
+          )
+
+          runner.update(status: "completed", conclusion: "success", completed_at: now - 5, job_completed_at: now - 6)
+          visit "#{run_path_prefix}/#{today}/1005/2/30"
+          rows = page.all("dl > div").to_h { [it.find("dt").text, it.find("dd").text] }
+          expect(rows).to include("Duration" => "1m 20s", "Completed At" => (now - 6).getutc.strftime(time_format))
+        end
+
+        it "shows details of an active job that has not started" do
+          today = Time.now.utc.to_date
+          create_active_run(1005, run_attempt: 2)
+          create_runner(30, status: "queued", label: "ubicloud-standard-4-arm")
+
+          visit "#{run_path_prefix}/#{today}/1005/2/30"
+          expect(page.status_code).to eq(200)
+          expect(page).to have_content "Queued"
+
+          rows = page.all("dl > div").to_h { [it.find("dt").text, it.find("dd").text] }
+          expect(rows).to include(
+            "Started In" => "-",
+            "Duration" => "-",
+            "Runner" => "4 vCPU\nstandard\narm64\nubuntu-24",
+            "Created At" => "-",
+            "Started At" => "-",
+          )
+        end
+
+        it "shows metrics of an active job since it started when the project enables runner metrics" do
+          project.set_ff_github_runner_metrics(true)
+          now = Time.now
+          today = now.utc.to_date
+          create_active_run(1005, run_attempt: 2, status: "in_progress")
+          create_runner(30, status: "in_progress", label: "ubicloud-standard-2", ready_at: now - 1205, job_created_at: now - 1210, job_started_at: now - 1200)
+
+          visit "#{run_path_prefix}/#{today}/1005/2/30"
+          expect(page).to have_css ".auto-refresh"
+          within("#job-submenu") { click_link "Metrics" }
+          expect(page).to have_current_path("#{run_path_prefix}/#{today}/1005/2/30/charts")
+          expect(page).to have_no_css ".auto-refresh"
+          container = page.find_by_id("metrics-container")
+          expect(container["data-start"]).to eq((now - 1200).utc.iso8601)
+          expect(container["data-end"]).to be_nil
+          expect(page.all("#time-range option").map(&:text)).to eq(["Whole job", "Last 5 minutes", "Last 15 minutes"])
+        end
+
+        it "shows an active job that has not started without the sidebar" do
+          project.set_ff_github_runner_metrics(true)
+          create_active_run(1005, run_attempt: 2)
+          create_runner(30, status: "queued", label: "ubicloud-standard-2")
+
+          visit "#{run_path_prefix}/#{Time.now.utc.to_date}/1005/2/30"
+          expect(page.status_code).to eq(200)
+          expect(page).to have_no_css "#job-submenu"
+        end
+
+        it "returns the metrics of an active job's runner as JSON" do
+          project.set_ff_github_runner_metrics(true)
+          create_active_run(1005, run_attempt: 2)
+          runner = create_runner(30, status: "in_progress")
+
+          expect_runner_load_average_json("#{run_path_prefix}/#{Time.now.utc.to_date}/1005/2/30", runner.ubid)
+        end
+
         it "returns 404 for missing job" do
           today = Time.now.utc.to_date
           create_active_run(1005, run_attempt: 2)
-          create_runner(30, status: "in_progress")
+          create_runner(30, status: "in_progress", run_attempt: 1)
           create_completed_job(20)
           create_completed_job(21, run_attempt: 1)
+          create_completed_run(1006)
+          create_runner(40, status: "in_progress", run_id: 1006, run_attempt: 1)
 
           visit "#{run_path_prefix}/#{today}/1005/2/30"
+          expect(page.status_code).to eq(404)
+
+          visit "#{run_path_prefix}/#{today}/1006/1/40"
           expect(page.status_code).to eq(404)
 
           visit "#{run_path_prefix}/#{today}/1005/2/21"

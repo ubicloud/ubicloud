@@ -108,11 +108,7 @@
             <% @jobs.each do |job| %>
               <% status_text, status_color = github_workflow_run_status_label(job)
                  started_at = job.job_started_at
-                 job_link = if job.completed?
-                   "#{run_path}/#{job.job_id}"
-                 else
-                   "https://github.com/#{repository_name}/actions/runs/#{job.run_id}/job/#{job.job_id}"
-                 end
+                 job_link = "#{run_path}/#{job.job_id}"
                  duration = if job.completed?
                    job.duration
                  elsif job.completed_at && started_at

@@ -8,8 +8,9 @@
    job_path = "#{run_path}/#{job.job_id}"
    job_url = "https://github.com/#{repository_name}/actions/runs/#{job.run_id}/job/#{job.job_id}"
    status_text, status_color = github_workflow_run_status_label(job)
+   started_at = job.job_started_at
    # Metrics are kept for 7 days, and jobs are kept for longer.
-   show_metrics = @project.get_ff_github_runner_metrics && job.job_started_at > Time.now - 7 * 24 * 60 * 60 + 60 %>
+   show_metrics = @project.get_ff_github_runner_metrics && started_at && started_at > Time.now - 7 * 24 * 60 * 60 + 60 %>
 
 <%== part(
   "github/tabbar",
