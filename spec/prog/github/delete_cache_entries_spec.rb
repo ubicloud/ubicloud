@@ -44,13 +44,26 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
 
     before { allow(Aws::S3::Client).to receive(:new).and_return(client) }
 
-    it "deletes cache entry and naps until no cache entries are left" do
+    it "deletes all cache entries in a single run if under the deadline" do
       entries = self.entries
       entries.each do |entry|
         expect(client).to receive(:abort_multipart_upload).with(bucket: repository.bucket_name, key: entry.blob_key, upload_id: entry.upload_id)
         expect(client).to receive(:delete_object).with(bucket: repository.bucket_name, key: entry.blob_key)
       end
 
+      expect { dce.delete_entries }.to exit({"msg" => "all cache entries deleted"})
+      expect(entries[0]).not_to exist
+      expect(entries[1]).not_to exist
+    end
+
+    it "naps after deleting a cache entry if past the deadline" do
+      entries = self.entries
+      entries.each do |entry|
+        expect(client).to receive(:abort_multipart_upload).with(bucket: repository.bucket_name, key: entry.blob_key, upload_id: entry.upload_id)
+        expect(client).to receive(:delete_object).with(bucket: repository.bucket_name, key: entry.blob_key)
+      end
+
+      expect(dce).to receive(:clock_time).and_return(0, 31, 0, 31, 0)
       expect { dce.delete_entries }.to nap(0)
       expect(entries[0]).not_to exist
       expect(entries[1]).to exist
@@ -62,8 +75,19 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
       expect { dce.delete_entries }.to exit({"msg" => "all cache entries deleted"})
     end
 
-    it "deletes blob storage and destroys the cache entry without using a transaction" do
-      entry = entries[0]
+    it "deletes specific cache entries in a single run if under the deadline" do
+      entries = self.entries
+      dce = described_class.new(described_class.assemble(repository.id, cache_entry_ids: entries.map(&:id)))
+      allow(client).to receive(:abort_multipart_upload)
+      allow(client).to receive(:delete_object)
+
+      expect { dce.delete_entries }.to exit({"msg" => "all cache entries deleted"})
+      expect(entries[0]).not_to exist
+      expect(entries[1]).not_to exist
+    end
+
+    it "deletes blob storage and destroys the cache entries without using a transaction" do
+      entries = self.entries
       st = described_class.assemble(repository.id)
       in_transaction = false
       allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
@@ -72,18 +96,21 @@ RSpec.describe Prog::Github::DeleteCacheEntries do
       ensure
         in_transaction = false
       end
-      expect(client).to receive(:abort_multipart_upload) do
+      expect(client).to receive(:abort_multipart_upload).twice do
         expect(in_transaction).to be false
       end
-      expect(client).to receive(:delete_object) do
+      expect(client).to receive(:delete_object).twice do
         expect(in_transaction).to be false
       end
-      expect(DeletedRecord).to receive(:new).and_wrap_original do |m, **kwargs|
-        expect(in_transaction).to be false
+      destroyed = []
+      expect(DeletedRecord).to receive(:new).exactly(3).times.and_wrap_original do |m, **kwargs|
+        destroyed << [kwargs[:model_name], in_transaction]
         m.call(**kwargs)
       end
-      expect(st.unsynchronized_run).to be_a Prog::Base::Nap
-      expect(entry).not_to exist
+      expect(st.unsynchronized_run).to be_a Prog::Base::Exit
+      expect(entries[0]).not_to exist
+      expect(entries[1]).not_to exist
+      expect(destroyed).to eq [["GithubCacheEntry", false], ["GithubCacheEntry", false], ["Strand", true]]
     end
   end
 
