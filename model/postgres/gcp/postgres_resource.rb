@@ -74,7 +74,11 @@ class PostgresResource < Sequel::Model
       !project.get_ff_postgres_gcp_ssh_ipv6
     end
 
+    # use_single_nic takes priority over use_dual_nic and the flags, so the
+    # rollout can leave selected resources single-NIC.
     def _gcp_dual_nic_enabled?
+      return false if use_single_nic_set?
+
       Config.gcp_postgres_dual_nic || project.get_ff_postgres_gcp_dual_nic || use_dual_nic_set?
     end
 
