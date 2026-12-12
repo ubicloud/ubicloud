@@ -189,6 +189,9 @@ module Config
   override :api_metrics_report_enabled, false, bool
   override :control_plane_metrics_report_enabled, false, bool
   override :api_metrics_store_dir, File.join(Dir.pwd, "var", "api_metrics"), string
+  # For each API version, the share of requests to refuse for using a name that
+  # version removes, as comma-separated version:share pairs (e.g. "2:0.05").
+  override :api_deprecation_brownout, "", ->(v) { v.split(",").to_h { it.split(":").then { |version, share| [Integer(version), Float(share)] } }.freeze }
 
   # Object growth reports (memory leak checking) (0 disables)
   override :object_growth_report_interval, 0, int

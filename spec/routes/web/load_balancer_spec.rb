@@ -161,6 +161,27 @@ RSpec.describe Clover, "load balancer" do
         expect(page).to have_content "Private subnet not found"
       end
 
+      it "can not create load balancer with a private subnet in a location closed to new resources" do
+        ps = Prog::Vnet::SubnetNexus.assemble(project.id, name: "dummy-ps-1", location_id: Location::HETZNER_FSN1_ID).subject
+        visit "#{project.path}/load-balancer/create"
+
+        fill_in "Name", with: "dummy-lb-1"
+        fill_in "Load Balancer Port", with: 80
+        fill_in "Application Port", with: 8000
+        select "Round Robin", from: "algorithm"
+        fill_in "HTTP Health Check Endpoint", with: "/up"
+        select ps.name, from: "private_subnet_id"
+        select "HTTP", from: "health_check_protocol"
+
+        ps.update(location_id: Location::HETZNER_HEL1_ID)
+
+        click_button "Create"
+
+        expect(page.title).to eq("Ubicloud - Create Load Balancer")
+        expect(page).to have_content "Private subnet is in location \"eu-north-h1\", which does not accept new resources"
+        expect(LoadBalancer.count).to eq(0)
+      end
+
       it "only offers private subnets in locations open to new resources" do
         Prog::Vnet::SubnetNexus.assemble(project.id, name: "fsn1-ps", location_id: Location::HETZNER_FSN1_ID)
         Prog::Vnet::SubnetNexus.assemble(project.id, name: "hel1-ps", location_id: Location::HETZNER_HEL1_ID)
