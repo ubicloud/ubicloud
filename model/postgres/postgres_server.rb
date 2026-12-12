@@ -874,12 +874,16 @@ class PostgresServer < Sequel::Model
         resource.incr_check_disk_usage
       end
     elsif disk_usage_percent >= 95
-      Prog::PageNexus.assemble("High disk usage on non-primary PG server (#{disk_usage_percent}%)", ["PGDiskUsageHigh", id], ubid, resource_id: id, severity: "warning", extra_data: {disk_usage_percent:})
+      page_high_disk_usage(disk_usage_percent)
     else
       Page.from_tag_parts("PGDiskUsageHigh", id)&.incr_resolve
     end
   rescue => ex
     Clog.emit("Failed to observe data disk usage", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+  end
+
+  def page_high_disk_usage(disk_usage_percent)
+    Prog::PageNexus.assemble("High disk usage on non-primary PG server (#{disk_usage_percent}%)", ["PGDiskUsageHigh", id], ubid, resource_id: id, severity: "warning", extra_data: {disk_usage_percent:})
   end
 
   def observe_root_disk_usage(session)

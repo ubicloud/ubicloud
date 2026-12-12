@@ -648,12 +648,16 @@ class PostgresResource < Sequel::Model
     if storage_auto_scale_canceled_set?
       :canceled_previously
     elsif next_option.nil?
-      Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. No further auto-scaling possible.", ["PGStorageAutoScaleMaxSize", id], ubid, resource_id: id, severity: "info")
+      page_storage_auto_scale_blocked("PGStorageAutoScaleMaxSize", "No further auto-scaling possible.", disk_usage_percent)
       :at_max_size
     elsif !project.quota_available?("PostgresVCpu", vcpu_delta(next_option))
-      Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. Quota insufficient for auto-scale.", ["PGStorageAutoScaleQuotaInsufficient", id], ubid, resource_id: id, severity: "info")
+      page_storage_auto_scale_blocked("PGStorageAutoScaleQuotaInsufficient", "Quota insufficient for auto-scale.", disk_usage_percent)
       :quota_insufficient
     end
+  end
+
+  def page_storage_auto_scale_blocked(tag, reason, disk_usage_percent)
+    Prog::PageNexus.assemble("#{ubid} high disk usage #{disk_usage_percent}%. #{reason}", [tag, id], ubid, resource_id: id, severity: "info")
   end
 
   def apply_storage_auto_scale(next_option)
