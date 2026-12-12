@@ -316,6 +316,18 @@ RSpec.describe PostgresResource do
         expect(gcp_resource.reload.use_separate_management_nic?).to be true
       end
 
+      it "is false with the use_single_nic semaphore even when dual NIC is enabled" do
+        create_management_subnet
+        Strand.create_with_id(gcp_resource, prog: "Postgres::PostgresResourceNexus", label: "wait")
+        allow(Config).to receive(:gcp_postgres_dual_nic).and_return(true)
+        gcp_resource.project.set_ff_postgres_gcp_dual_nic(true)
+        gcp_resource.incr_use_dual_nic
+        expect(gcp_resource.reload.use_separate_management_nic?).to be true
+
+        gcp_resource.incr_use_single_nic
+        expect(gcp_resource.reload.use_separate_management_nic?).to be false
+      end
+
       it "is false while the management subnet is missing or not ready" do
         project.set_ff_postgres_gcp_dual_nic(true)
         expect(gcp_resource.use_separate_management_nic?).to be false
@@ -355,6 +367,14 @@ RSpec.describe PostgresResource do
         gcp_resource.incr_use_dual_nic
         gcp_resource.ensure_management_subnet
         expect(PrivateSubnet.gcp_management_subnet(gcp_location).strand.label).to eq("start")
+      end
+
+      it "does not create the management subnet under the use_single_nic semaphore" do
+        Strand.create_with_id(gcp_resource, prog: "Postgres::PostgresResourceNexus", label: "wait")
+        gcp_resource.project.set_ff_postgres_gcp_dual_nic(true)
+        gcp_resource.incr_use_single_nic
+        gcp_resource.ensure_management_subnet
+        expect(PrivateSubnet.gcp_management_subnet(gcp_location)).to be_nil
       end
     end
 
