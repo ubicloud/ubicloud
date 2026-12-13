@@ -22,6 +22,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     "GRUB_FORCE_PARTUUID set, attempting initrdless boot\\.\\s*$",
     "EFI stub: WARNING: Decompression failed: ZSTD-compressed data is corrupt",
     "EFI stub: ERROR: Failed to decompress kernel",
+    "Failed to start cloud-init-main\\.service",
   ].freeze
 
   def self.assemble(installation, repository_name:, label:, actual_label: nil, default_branch: nil, schedule: nil)
