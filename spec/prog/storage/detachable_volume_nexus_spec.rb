@@ -17,6 +17,12 @@ RSpec.describe Prog::Storage::DetachableVolumeNexus do
     Sshable::SshError.new("sudo host/bin/detachable-volume", "", "down", 1, nil)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(nx.transaction_around_run?).to be false
+    end
+  end
+
   describe ".assemble" do
     it "creates a new volume with keys of its own and a strand" do
       project = Project.create(name: "volume-owner")
