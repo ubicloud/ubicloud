@@ -26,7 +26,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
   let(:client) { instance_double(Octokit::Client) }
   let(:now) { Time.utc(2026, 2, 5, 19, 0) }
   let(:gcp_location) { Location.create(name: "gcp-europe-west3", provider: "gcp", project_id: vm.project_id, display_name: "gcp-europe-west3", ui_name: "GCP Frankfurt", visible: false) }
-  let(:boot_bug_grep) { "sudo grep -qszE EXT4-fs\\ error.\\*ext4_mb_generate_buddy.\\*block\\ bitmap\\ and\\ bg\\ descriptor\\ inconsistent\\|kernel\\ BUG\\ at\\ arch/x86/kernel/alternative.c:\\[0-9\\]+\\|GRUB_FORCE_PARTUUID\\ set,\\ attempting\\ initrdless\\ boot\\\\.\\\\s\\*\\$\\|EFI\\ stub:\\ WARNING:\\ Decompression\\ failed:\\ ZSTD-compressed\\ data\\ is\\ corrupt\\|EFI\\ stub:\\ ERROR:\\ Failed\\ to\\ decompress\\ kernel /vm/#{vm.inhost_name}/serial.log && echo match || true" }
+  let(:boot_bug_grep) { "sudo grep -qszE EXT4-fs\\ error.\\*ext4_mb_generate_buddy.\\*block\\ bitmap\\ and\\ bg\\ descriptor\\ inconsistent\\|kernel\\ BUG\\ at\\ arch/x86/kernel/alternative.c:\\[0-9\\]+\\|GRUB_FORCE_PARTUUID\\ set,\\ attempting\\ initrdless\\ boot\\\\.\\\\s\\*\\$\\|EFI\\ stub:\\ WARNING:\\ Decompression\\ failed:\\ ZSTD-compressed\\ data\\ is\\ corrupt\\|EFI\\ stub:\\ ERROR:\\ Failed\\ to\\ decompress\\ kernel\\|Failed\\ to\\ start\\ cloud-init-main\\\\.service /vm/#{vm.inhost_name}/serial.log && echo match || true" }
 
   let(:gcp_runner_subnet) {
     PrivateSubnet.create(name: PrivateSubnet::GCP_GITHUB_RUNNER_SUBNET_NAME, location_id: gcp_location.id, net4: "10.20.0.0/16", net6: "fd30:1:2:3::/64", state: "waiting", project_id: vm.project_id)
@@ -1806,6 +1806,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(re).to match("[    4.070436] kernel BUG at arch/x86/kernel/alternative.c:2564!")
       expect(re).to match("EFI stub: WARNING: Decompression failed: ZSTD-compressed data is corrupt")
       expect(re).to match("EFI stub: ERROR: Failed to decompress kernel")
+      expect(re).to match("[FAILED] Failed to start cloud-init-main.service - Cloud-init: Single Process.")
     end
 
     it "matches the GRUB initrdless boot line only when it is the last line of the serial log" do
