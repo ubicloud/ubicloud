@@ -19,10 +19,6 @@ class Prog::Storage::DetachableVolumeNexus < Prog::Base
   end
 
   label def wait
-    when_destroy_set? do
-      hop_destroy
-    end
-
     when_catch_up_set? do
       decr_catch_up
       hop_wait_catch_up

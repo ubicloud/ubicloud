@@ -40,11 +40,6 @@ RSpec.describe Prog::Storage::DetachableVolumeNexus do
       expect { nx.wait }.to nap(30 * 24 * 60 * 60)
     end
 
-    it "hops to destroy when asked" do
-      volume.incr_destroy
-      expect { nx.wait }.to hop("destroy")
-    end
-
     it "waits for a volume that is still fetching" do
       volume.incr_catch_up
       expect { nx.wait }.to hop("wait_catch_up")
