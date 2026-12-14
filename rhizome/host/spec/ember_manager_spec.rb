@@ -127,6 +127,7 @@ RSpec.describe EmberManager do
     end
 
     it "starts the build as a unit of its own, so the command returns at once" do
+      build_unit(active: false)
       expect(manager).to receive(:_run_command) { |*cmd|
         expect(cmd.first(5)).to eq(["systemd-run", "--unit", "ember-template-ct1", "--collect", "--quiet"])
         expect(cmd.last(3)).to eq([File.expand_path("../bin/ember", __dir__), "run-template-build", "ct1"])
@@ -136,6 +137,21 @@ RSpec.describe EmberManager do
       expect(JSON.parse(File.read(described_class.template_payload_file("ct1"))))
         .to eq({"root_image" => "root", "memory_mib" => 384, "vcpus" => 1, "ch_version" => "53.0",
           "host" => {"max_slots" => 3, "ip6_block" => "2a01:4f8:120:9208:2::/79", "ch_version" => "53.0"}})
+    end
+
+    it "does not start a build that is running or done again" do
+      manager.send(:write_template_state, "ct1", {"state" => "building"})
+      build_unit(active: true)
+      expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
+      manager.send(:write_template_state, "ct1", {"state" => "ready"})
+      expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "ready"})
+    end
+
+    it "refuses an image name or template id that is not a plain name" do
+      expect { manager.build_template("ct1", root_image: "root,readonly=off", memory_mib: 384, vcpus: 1, ch_version: "53.0") }
+        .to raise_error(RuntimeError, 'bad name "root,readonly=off"')
+      expect { manager.delete_template("../ct1") }.to raise_error(RuntimeError, 'bad name "../ct1"')
+      expect { described_class.template_payload_file(nil) }.to raise_error(RuntimeError, "bad name nil")
     end
 
     it "records a build that finished, and drops its payload" do
@@ -170,9 +186,18 @@ RSpec.describe EmberManager do
 
     it "deletes a template and forgets its state" do
       manager.send(:write_template_state, "ct1", {"state" => "ready"})
+      build_unit(active: false)
       expect(manager.delete_template("ct1")).to eq({"deleted" => true})
       build_unit(active: false)
       expect(manager.template_status("ct1")).to eq({"state" => "absent"})
+    end
+
+    it "stops a build still running before deleting what it made" do
+      manager.send(:write_template_state, "ct1", {"state" => "building"})
+      build_unit(active: true)
+      expect(manager).to receive(:_run_command).with("systemctl", "stop", "ember-template-ct1.service")
+      expect(manager.delete_template("ct1")).to eq({"deleted" => true})
+      expect(File.exist?(manager.send(:template_state_file, "ct1"))).to be false
     end
 
     it "builds in a slot past the ones embers use" do

@@ -13,6 +13,13 @@ module EmberConfig
   RUN_DIR = "/run/ember"
   GROUP = "ember"
 
+  # Template ids and image names end up in paths and in cloud-hypervisor's
+  # arguments.
+  def self.check_name(name)
+    fail "bad name #{name.inspect}" unless name.is_a?(String) && name.match?(/\A[a-z0-9][a-z0-9.-]*\z/)
+    name
+  end
+
   def self.slot_name(index)
     format("emslot%04d", index)
   end
@@ -22,6 +29,6 @@ module EmberConfig
   end
 
   def self.template_dir(template_id)
-    File.join(TEMPLATE_ROOT, template_id)
+    File.join(TEMPLATE_ROOT, check_name(template_id))
   end
 end
