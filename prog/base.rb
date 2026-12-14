@@ -158,7 +158,7 @@ end
       end
 
       if skip_transaction
-        @snap.apply
+        check_snap_empty!
         yield prog_return
       else
         self.class.transaction do
@@ -227,12 +227,21 @@ end
       end
     end)
 
+    def check_snap_empty!
+      if @snap.changes_to_apply?
+        raise InvalidTransactionUse, "sem_snap has semaphore decrements to apply, start a transaction before decrementing semaphores"
+      end
+    end
+
     def start_transaction(&block)
       DB.allow_transactions!
       throw :prog_return, block
     end
     # simplecov:disable
   else
+    def check_snap_empty!
+    end
+
     def start_transaction(&block)
       throw :prog_return, block
     end

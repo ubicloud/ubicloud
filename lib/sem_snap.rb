@@ -57,8 +57,12 @@ class SemSnap
     end
   end
 
+  def changes_to_apply?
+    !@defer_delete.empty?
+  end
+
   def apply
-    return if @defer_delete.empty?
+    return unless changes_to_apply?
 
     Semaphore.where(strand_id: @strand_id, id: @defer_delete).delete
     @defer_delete.clear
