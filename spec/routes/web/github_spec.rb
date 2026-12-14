@@ -18,6 +18,16 @@ RSpec.describe Clover, "github" do
     allow(Octokit::Client).to receive(:new).and_return(adhoc_client)
   end
 
+  it "fails if code or installation_id parameters are missing or invalid" do
+    expect(oauth_client).not_to receive(:exchange_code_for_token)
+
+    ["/github/callback", "/github/callback?code=123123", "/github/callback?installation_id=345", "/github/callback?code=123123&installation_id=abc", "/github/callback?code=123123&installation_id=0"].each do |path|
+      visit path
+      expect(page.title).to eq("Ubicloud - Projects")
+      expect(page).to have_flash_error("Invalid parameters submitted in GitHub callback")
+    end
+  end
+
   it "redirects to github page if already installed" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
 
@@ -65,7 +75,7 @@ RSpec.describe Clover, "github" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123&setup_action=request"
+    visit "/github/callback?code=123123&installation_id=345&setup_action=request"
 
     expect(page.title).to eq("Ubicloud - #{project.name} - Users")
     expect(page).to have_flash_notice(/.*awaiting approval from the GitHub organization's administrator.*/)
@@ -74,7 +84,7 @@ RSpec.describe Clover, "github" do
   it "fails if there is a connection failure when exchanging the oauth code" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_raise(Faraday::ConnectionFailed, "Connection reset by peer")
     expect(Clog).to receive(:emit).with("GitHub callback failed due to failure when attempting to contact GitHub", instance_of(Hash)).and_wrap_original do |m, msg, hash|
-      expect(hash[:installation_failed]).to eq({id: "345", account_ubid: user.ubid})
+      expect(hash[:installation_failed]).to eq({id: 345, account_ubid: user.ubid})
       expect(hash[:exception]).to include(message: "Connection reset by peer", class: "Faraday::ConnectionFailed")
       m.call(msg, hash)
     end
@@ -89,7 +99,7 @@ RSpec.describe Clover, "github" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("invalid").and_return({})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=invalid"
+    visit "/github/callback?code=invalid&installation_id=345"
 
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
     expect(page).to have_flash_error(/^GitHub App installation failed.*/)
@@ -100,7 +110,7 @@ RSpec.describe Clover, "github" do
     expect(adhoc_client).to receive(:get).with("/user/installations").and_return({installations: []})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123"
+    visit "/github/callback?code=123123&installation_id=345"
 
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
     expect(page).to have_flash_error(/^GitHub App installation failed.*/)
@@ -111,7 +121,7 @@ RSpec.describe Clover, "github" do
     expect(adhoc_client).to receive(:get).with("/user/installations").and_raise(Octokit::Unauthorized)
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123"
+    visit "/github/callback?code=123123&installation_id=345"
 
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
     expect(page).to have_flash_error(/^GitHub App installation failed.*/)
