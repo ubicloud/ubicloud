@@ -19,8 +19,8 @@ manager = EmberManager.new(max_slots: host.fetch("max_slots"), ip6_block: host.f
 result = case command
 when "setup" then manager.setup
 when "build-template"
-  manager.build_template(ARGV.fetch(0), root_image: params.fetch("root_image"), memory_mib: params.fetch("memory_mib"),
-    vcpus: params.fetch("vcpus"), ch_version: params.fetch("ch_version"))
+  manager.build_template(ARGV.fetch(0), root_image: params.fetch("root_image"), data_image: params.fetch("data_image"),
+    memory_mib: params.fetch("memory_mib"), vcpus: params.fetch("vcpus"), ch_version: params.fetch("ch_version"))
 when "template-status" then manager.template_status(ARGV.fetch(0))
 when "delete-template" then manager.delete_template(ARGV.fetch(0))
 else

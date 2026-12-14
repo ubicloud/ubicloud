@@ -90,6 +90,9 @@ RSpec.describe EmberManager do
     before do
       stub_const("EmberConfig::STATE_DIR", File.join(@root, "state"))
       stub_const("EmberConfig::TEMPLATE_ROOT", File.join(@root, "templates"))
+      stub_const("EmberConfig::IMAGE_ROOT", File.join(@root, "images"))
+      FileUtils.mkdir_p(EmberConfig::IMAGE_ROOT)
+      %w[root pgdata].each { |image| File.write(File.join(EmberConfig::IMAGE_ROOT, "#{image}.raw"), "") }
       allow(EmberVm).to receive(:new).and_return(vm)
     end
 
@@ -132,7 +135,7 @@ RSpec.describe EmberManager do
         expect(cmd.first(5)).to eq(["systemd-run", "--unit", "ember-template-ct1", "--collect", "--quiet"])
         expect(cmd.last(3)).to eq([File.expand_path("../bin/ember", __dir__), "run-template-build", "ct1"])
       }
-      expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
+      expect(manager.build_template("ct1", root_image: "root", data_image: "pgdata", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
       expect(manager.send(:read_template_state, "ct1")).to eq({"state" => "building"})
       expect(JSON.parse(File.read(described_class.template_payload_file("ct1"))))
         .to eq({"root_image" => "root", "memory_mib" => 384, "vcpus" => 1, "ch_version" => "53.0",
@@ -142,13 +145,23 @@ RSpec.describe EmberManager do
     it "does not start a build that is running or done again" do
       manager.send(:write_template_state, "ct1", {"state" => "building"})
       build_unit(active: true)
-      expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
+      expect(manager.build_template("ct1", root_image: "root", data_image: "pgdata", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
       manager.send(:write_template_state, "ct1", {"state" => "ready"})
-      expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "ready"})
+      expect(manager.build_template("ct1", root_image: "root", data_image: "pgdata", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "ready"})
+    end
+
+    it "fails a build at once on a host without both images" do
+      File.unlink(File.join(EmberConfig::IMAGE_ROOT, "pgdata.raw"))
+      build_unit(active: false)
+      expect(manager.build_template("ct1", root_image: "root", data_image: "pgdata", memory_mib: 384, vcpus: 1, ch_version: "53.0"))
+        .to eq({"state" => "failed", "detail" => "missing images: pgdata"})
+      build_unit(active: false)
+      expect(manager.template_status("ct1")).to eq({"state" => "failed", "detail" => "missing images: pgdata"})
     end
 
     it "refuses an image name or template id that is not a plain name" do
-      expect { manager.build_template("ct1", root_image: "root,readonly=off", memory_mib: 384, vcpus: 1, ch_version: "53.0") }
+      build_unit(active: false)
+      expect { manager.build_template("ct1", root_image: "root,readonly=off", data_image: "pgdata", memory_mib: 384, vcpus: 1, ch_version: "53.0") }
         .to raise_error(RuntimeError, 'bad name "root,readonly=off"')
       expect { manager.delete_template("../ct1") }.to raise_error(RuntimeError, 'bad name "../ct1"')
       expect { described_class.template_payload_file(nil) }.to raise_error(RuntimeError, "bad name nil")
@@ -192,6 +205,23 @@ RSpec.describe EmberManager do
       expect(manager.template_status("ct1")).to eq({"state" => "absent"})
     end
 
+    it "deletes what a build left behind" do
+      manager.send(:write_template_state, "ct1", {"state" => "failed"})
+      File.write(described_class.template_payload_file("ct1"), "{}")
+      FileUtils.mkdir_p(File.join(EmberConfig.template_dir("ct1"), "sub"))
+      build_unit(active: false)
+      manager.delete_template("ct1")
+      expect(Dir.children(EmberConfig::STATE_DIR)).not_to include("template-ct1.json", "template-ct1-payload.json")
+      expect(File.exist?(EmberConfig.template_dir("ct1"))).to be false
+    end
+
+    it "says so when it cannot delete a template" do
+      FileUtils.mkdir_p(EmberConfig.template_dir("ct1"))
+      build_unit(active: false)
+      expect(FileUtils).to receive(:rm_r).and_raise(Errno::EROFS)
+      expect { manager.delete_template("ct1") }.to raise_error(Errno::EROFS)
+    end
+
     it "stops a build still running before deleting what it made" do
       manager.send(:write_template_state, "ct1", {"state" => "building"})
       build_unit(active: true)
@@ -216,8 +246,9 @@ RSpec.describe EmberManager do
         allow(manager).to receive(:sleep)
       end
 
-      it "boots cold, waits for the guest to say it has settled, snapshots, shuts the VM down, and saves the snapshot" do
-        expect(vm).to receive(:boot).with(root_image: "/var/storage/images/root.raw", memory_mib: 384, vcpus: 1).ordered
+      it "clears the slot, boots cold, waits for the guest to say it has settled, snapshots, shuts the VM down, and saves the snapshot" do
+        expect(vm).to receive(:shutdown).ordered
+        expect(vm).to receive(:boot).with(root_image: File.join(EmberConfig::IMAGE_ROOT, "root.raw"), memory_mib: 384, vcpus: 1).ordered
         expect(vm).to receive(:wait_serial).with("CELL-TEMPLATE-READY", timeout: 300).ordered
         expect(vm).to receive(:pause_vm).ordered
         expect(vm).to receive(:snapshot).with(no_args).ordered
@@ -234,7 +265,7 @@ RSpec.describe EmberManager do
 
       it "shuts the VM down even when the build fails" do
         expect(vm).to receive(:boot).and_raise("no such image")
-        expect(vm).to receive(:shutdown)
+        expect(vm).to receive(:shutdown).twice
         expect(vm).not_to receive(:save_snapshot)
         expect { manager.send(:build_template_snapshot, "ct1", root_image: "r", memory_mib: 1, vcpus: 1, ch_version: "53.0") }
           .to raise_error(RuntimeError, /no such image/)
