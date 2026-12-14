@@ -16,3 +16,22 @@
     end
   ) %>
 <% end %>
+
+<% if obj.tag.start_with?("HostPacketLoss-") %>
+  <% affected = obj.details["hosts"]
+  unaffected = obj.details.fetch("unaffected", [])
+  uuids = [*affected, *unaffected].to_h { [it["ubid"], UBID.to_uuid(it["ubid"])] }
+  identities = Sshable
+    .where(Sequel[:sshable][:id] => uuids.values)
+    .left_join(:host_provider, id: :id)
+    .select_hash(Sequel[:sshable][:id], [:host, :provider_name, :server_identifier])
+  host_rows = lambda do |entries|
+    entries.map do |entry|
+      ip, provider, server = identities[uuids[entry["ubid"]]]
+      {"Host" => entry["ubid"], "Loss %" => entry["loss_percent"], "Bystander" => ("yes" if entry["bystander"]), "IP" => ip, "Provider" => provider, "Server Number" => server}
+    end
+  end %>
+
+  <%== part("components/table", title: "Affected Hosts", table_class: "page-affected-hosts-table", data: host_rows.call(affected), use_admin_label: false) %>
+  <%== part("components/table", title: "Unaffected Hosts", table_class: "page-unaffected-hosts-table", data: host_rows.call(unaffected).map { it.except("Bystander") }, use_admin_label: false) %>
+<% end %>
