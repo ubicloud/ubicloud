@@ -211,8 +211,8 @@ class Clover
                   action_id = nil if action_id == ""
                   object_id = nil if object_id == ""
 
-                  next unless subject_id
-                  check_ace_subject(UBID.to_uuid(subject_id)) unless deleted
+                  next unless subject_id && (subject_uuid = UBID.to_uuid(subject_id))
+                  check_ace_subject(subject_uuid) unless deleted
 
                   if ubid == "template"
                     next if deleted == "true"
