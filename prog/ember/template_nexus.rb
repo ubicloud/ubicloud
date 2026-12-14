@@ -32,47 +32,54 @@ class Prog::Ember::TemplateNexus < Prog::Base
     end
   end
 
+  def before_run
+    when_destroy_set? do
+      hop_destroy unless strand.label == "destroy"
+    end
+
+    when_retire_set? do
+      decr_retire
+      ember_template.update(state: "retired")
+    end
+  end
+
   label def start
     register_deadline("wait", 60 * 60, message: "finish building")
     hop_build
   end
 
   # Every host that could place embers from this template builds its own copy.
-  # Hosts that already have a row are building, done, or failed at it.
   label def build
-    peers.each do |host|
-      next if EmberTemplateHost[ember_template_id: ember_template.id, vm_host_id: host.id]
-
-      begin
-        host.ember.cmd_json("sudo host/bin/ember build-template :template", template: ember_template.ubid, stdin: build_payload)
-        EmberTemplateHost.create(ember_template_id: ember_template.id, vm_host_id: host.id)
-      rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
-        Clog.emit("template build failed to start",
-          {template: ember_template.ubid, host: host.ubid, error: e.message})
-      end
+    started = hosts_without_copy.eager(:sshable).all.count do |host|
+      host.ember.cmd_json("sudo host/bin/ember build-template :template", template: ember_template.ubid, stdin: build_payload)
+      EmberTemplateHost.create(ember_template_id: ember_template.id, vm_host_id: host.id)
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
+      Clog.emit("template build failed to start",
+        {template: ember_template.ubid, host: host.ubid, error: e.message})
+      false
     end
 
-    # Nothing in this location has started one yet; a host will appear, or
-    # come back.
-    nap 60 if ember_template.ember_template_hosts_dataset.empty?
+    # No host could start one; a host will appear, or come back.
+    nap 60 if started.zero? && building.empty?
     hop_wait_builds
   end
 
   label def wait_builds
-    building = EmberTemplateHost.where(ember_template_id: ember_template.id, state: "building").all
-    building.each do |row|
+    building.eager(vm_host: :sshable).all.each do |row|
       status = begin
-        row.vm_host.ember.cmd_json("sudo host/bin/ember template-status :template", template: ember_template.ubid)
+        VmHostEmber.new(row.vm_host).cmd_json("sudo host/bin/ember template-status :template", template: ember_template.ubid)
       rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
         Clog.emit("template build poll failed", {template: ember_template.ubid, host: row.vm_host.ubid, error: e.message})
         next
       end
 
       case status["state"]
+      when "building"
+        nil
       when "ready"
         row.update(state: "ready")
-      when "failed"
-        Clog.emit("template build failed", {template: ember_template.ubid, host: row.vm_host.ubid, detail: status["detail"]})
+      else
+        Clog.emit("template build failed", {template: ember_template.ubid, host: row.vm_host.ubid, status:})
         row.update(state: "failed")
       end
     end
@@ -88,49 +95,45 @@ class Prog::Ember::TemplateNexus < Prog::Base
       end
     end
 
-    hop_wait if rows.where(state: "building").empty?
+    hop_wait if building.empty?
     nap BUILD_POLL_SECONDS
   end
 
   label def wait
-    when_destroy_set? do
-      hop_destroy
-    end
-
-    when_retire_set? do
-      decr_retire
-      ember_template.update(state: "retired")
-      hop_wait
-    end
-
     # A host added after the build still needs its own.
-    hop_build if ember_template.ready? && peers.any? { |host|
-      EmberTemplateHost[ember_template_id: ember_template.id, vm_host_id: host.id].nil?
-    }
+    hop_build if ember_template.ready? && !hosts_without_copy.empty?
 
     nap WAIT_SECONDS
   end
 
+  # A host's row goes only once its copy is gone, so a host that cannot be
+  # reached keeps the template until it can. A host that is destroyed takes
+  # its rows with it.
   label def destroy
     decr_destroy
 
-    EmberTemplateHost.where(ember_template_id: ember_template.id).all.each do |row|
-      row.vm_host.ember.cmd_json("sudo host/bin/ember delete-template :template", template: ember_template.ubid)
+    ember_template.ember_template_hosts_dataset.eager(vm_host: :sshable).all.each do |row|
+      VmHostEmber.new(row.vm_host).cmd_json("sudo host/bin/ember delete-template :template", template: ember_template.ubid)
+      row.destroy
     rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
-      Clog.emit("template delete failed", {template: ember_template.ubid, error: e.message})
+      Clog.emit("template delete failed", {template: ember_template.ubid, host: row.vm_host.ubid, error: e.message})
     end
 
-    DB.transaction do
-      EmberTemplateHost.where(ember_template_id: ember_template.id).destroy
-      ember_template.destroy
-    end
+    nap 60 unless ember_template.ember_template_hosts_dataset.empty?
+    ember_template.destroy
     pop "ember template destroyed"
   end
 
-  # Hosts that could build this template: same location, same CPU class.
-  def peers
+  # Hosts that could build this template, same location and CPU class, and
+  # have not tried yet.
+  def hosts_without_copy
     VmHost.where(accepts_embers: true, location_id: ember_template.location_id,
-      ember_restore_signature: ember_template.restore_signature).all
+      ember_restore_signature: ember_template.restore_signature)
+      .exclude(id: ember_template.ember_template_hosts_dataset.select(:vm_host_id))
+  end
+
+  def building
+    ember_template.ember_template_hosts_dataset.where(state: "building")
   end
 
   def build_payload
