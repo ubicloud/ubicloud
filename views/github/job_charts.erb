@@ -11,5 +11,5 @@
   available: true,
   start_time: @job.job_started_at,
   end_time: @job.job_completed_at || @job.completed_at,
-  window_name: "Whole job"
+  window_name: @job.completed? ? "Whole job" : "Since the job started"
 ) %>

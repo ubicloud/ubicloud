@@ -577,70 +577,35 @@ RSpec.describe Clover, "github" do
       expect(page).to have_link "updating your account email", href: "/account/change-login"
     end
 
-    it "shows the metrics of an active runner" do
+    it "links the metrics of an active runner to its job page" do
       project.set_ff_github_runner_metrics(true)
-      vm = create_vm(project_id: project.id, name: "runner-vm", location_id: Location::GITHUB_RUNNERS_ID)
-      runner = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: "my-repo").subject
-      runner.update(vm_id: vm.id, location_id: vm.location_id, run_id: 456, job_id: 123, workflow_name: "test-workflow", job_name: "test-job", job_created_at: Time.now, job_started_at: Time.now)
+      now = Time.now
+      today = now.utc.to_date
+      runner_with_job = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name).subject
+      runner_with_job.update(run_id: 456, run_attempt: 2, job_id: 789, workflow_name: "CI", job_name: "test", status: "in_progress", ready_at: now - 40, job_created_at: now - 60, job_started_at: now - 30)
+      runner_without_job = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name).subject
+      GithubActiveWorkflowRun.create(installation_id: installation.id, repository_id: repository.id, repository_name: repository.name, create_date: today, run_id: 456, run_attempt: 2, event: "push", status: "in_progress", run_started_at: now - 60, display_title: "Fix bug", actor_login: "octocat", cache_scope: "main")
+      job_path = "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/run/#{today}/456/2/789"
 
       visit "#{project.path}/github/#{installation.ubid}/runner"
       expect(page.all("th").map(&:text)).to eq ["Repository", "Runner", "Workflow Job", "", "", ""]
-      within("#runner-#{runner.ubid}") { click_link "Metrics" }
+      within("#runner-#{runner_without_job.ubid}") { expect(page).to have_no_link "Metrics" }
+      within("#runner-#{runner_with_job.ubid}") { click_link "Metrics" }
 
+      expect(page).to have_current_path("#{job_path}/charts")
       expect(page.status_code).to eq(200)
-      expect(page.title).to eq("Ubicloud - Runner #{runner.ubid}")
-      expect(page).to have_content "my-repo | test-workflow / test-job"
-      expect(page).to have_link "View on GitHub", href: "http://github.com/my-repo/actions/runs/456/job/123"
-      expect(page.find_by_id("metrics-container")["data-metrics-url"]).to eq("#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}")
+      expect(page.title).to eq "Ubicloud - Job #789"
+      expect(active_tab).to eq ["Workflow Runs"]
+      expect(page.find_by_id("metrics-container")["data-metrics-url"]).to eq(job_path)
       expect(page.all("#time-range option").map(&:text)).to eq(["Since the job started"])
-      expect(page.all(".metric-chart").map { it["data-metric-key"] }).to eq(Metrics::GITHUB_RUNNER_METRICS.keys.map(&:to_s))
     end
 
-    it "returns the metrics of a runner as JSON" do
-      project.set_ff_github_runner_metrics(true)
-      runner = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: "my-repo").subject
+    it "shows no metrics links for active runners when the project does not enable runner metrics" do
+      Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name)
 
-      expect_runner_load_average_json("#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}", runner.ubid)
-    end
-
-    it "bounds the charts of a runner without a job to the runner's lifetime" do
-      project.set_ff_github_runner_metrics(true)
-      vm = create_vm(project_id: project.id, name: "runner-vm", location_id: Location::GITHUB_RUNNERS_ID)
-      runner = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: "my-repo").subject
-      runner.update(vm_id: vm.id, location_id: vm.location_id, created_at: Time.now - 3600, allocated_at: Time.now - 1000)
-
-      visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
-
-      expect(page.find_by_id("metrics-container")["data-start"]).to eq(runner.allocated_at.utc.iso8601)
-      expect(page.all("#time-range option").map(&:text)).to eq(["Since the runner started", "Last 5 minutes", "Last 15 minutes"])
-    end
-
-    it "shows no charts for a runner without a vm" do
-      project.set_ff_github_runner_metrics(true)
-      runner = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: "my-repo").subject
-
-      visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
-
-      expect(page.status_code).to eq(200)
-      expect(page).to have_content "Metrics will be available once the runner is running."
-    end
-
-    it "raises not found for a runner of another installation" do
-      project.set_ff_github_runner_metrics(true)
-      other = GithubInstallation.create(installation_id: 456, name: "other-user", type: "User", project_id: project.id)
-      runner = Prog::Github::GithubRunnerNexus.assemble(other, label: "ubicloud", repository_name: "my-repo").subject
-
-      visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
-
-      expect(page.status_code).to eq(404)
-    end
-
-    it "raises not found for runner metrics when the project does not enable them" do
-      runner = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: "my-repo").subject
-
-      visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
-
-      expect(page.status_code).to eq(404)
+      visit "#{project.path}/github/#{installation.ubid}/runner"
+      expect(page.all("th").map(&:text)).to eq ["Repository", "Runner", "Workflow Job", "", ""]
+      expect(page).to have_no_link "Metrics"
     end
   end
 
@@ -1481,7 +1446,7 @@ RSpec.describe Clover, "github" do
           container = page.find_by_id("metrics-container")
           expect(container["data-start"]).to eq((now - 1200).utc.iso8601)
           expect(container["data-end"]).to be_nil
-          expect(page.all("#time-range option").map(&:text)).to eq(["Whole job", "Last 5 minutes", "Last 15 minutes"])
+          expect(page.all("#time-range option").map(&:text)).to eq(["Since the job started", "Last 5 minutes", "Last 15 minutes"])
         end
 
         it "shows an active job that has not started without the sidebar" do

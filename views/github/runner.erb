@@ -132,7 +132,7 @@
             else
               ""
             end,
-            *([["Metrics", {link: "#{path(@installation)}/runner/#{runner.ubid}"}]] if @project.get_ff_github_runner_metrics),
+            *([job_link ? ["Metrics", {link: "#{job_link}/charts"}] : ""] if @project.get_ff_github_runner_metrics),
             [
               "delete_button",
               {
