@@ -20,6 +20,8 @@ class Prog::Kubernetes::BuildNodeImage < Prog::Base
       name = "kubernetes-#{kubernetes_version.tr(".", "_")}"
       machine_image = MachineImage.first(project_id: image_project.id, location_id:, name:) ||
         MachineImage.create(project_id: image_project.id, location_id:, name:, arch: "x64")
+      fail "image version #{image_version} already exists for #{name}" unless machine_image.versions_dataset.where(version: image_version).empty?
+
       vm_id = Prog::Vm::Nexus.assemble_with_sshable(Config.kubernetes_service_project_id, sshable_unix_user: "ubi", location_id:, size: "standard-2", storage_volumes: [{encrypted: true, size_gib: 10}], boot_image: "ubuntu-resolute", enable_ip4: true).id
 
       Strand.create(prog: "Kubernetes::BuildNodeImage", label: "wait_vm", stack: [{
@@ -91,6 +93,11 @@ class Prog::Kubernetes::BuildNodeImage < Prog::Base
   end
 
   label def capture
+    unless machine_image.versions_dataset.where(version: image_version).empty?
+      vm.incr_destroy
+      pop "image version #{image_version} already exists for #{machine_image.name}"
+    end
+
     self.machine_image_version_id = Prog::MachineImage::VersionMetalNexus.assemble_from_vm(machine_image, image_version, vm, machine_image_store, destroy_source_after: true, set_as_latest: false).id
     hop_wait_capture
   end

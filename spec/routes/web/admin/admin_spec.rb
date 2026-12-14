@@ -3480,6 +3480,22 @@ RSpec.describe CloverAdmin do
       expect(page).to have_flash_error("invalid image version")
       expect(Strand.first(prog: "Kubernetes::BuildNodeImage")).to be_nil
     end
+
+    it "shows error for an image version that already exists" do
+      kubernetes_version = Option.kubernetes_versions.first
+      location = Option.kubernetes_locations.first
+      name = "kubernetes-#{kubernetes_version.tr(".", "_")}"
+      machine_image = MachineImage.create(project_id: Config.machine_images_service_project_id, location_id: location.id, name:, arch: "x64")
+      MachineImageVersion.create(machine_image_id: machine_image.id, version: "20260730.1.0")
+
+      select kubernetes_version, from: "Kubernetes Version"
+      select location.display_name, from: "Location"
+      fill_in "Image Version", with: "20260730.1.0"
+      click_button "Start Node Image Build"
+
+      expect(page).to have_flash_error("image version 20260730.1.0 already exists for #{name}")
+      expect(Strand.first(prog: "Kubernetes::BuildNodeImage")).to be_nil
+    end
   end
 
   describe "remove boot images" do
