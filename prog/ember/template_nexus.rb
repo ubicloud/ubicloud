@@ -12,6 +12,7 @@ class Prog::Ember::TemplateNexus < Prog::Base
 
   BUILD_POLL_SECONDS = 15
   WAIT_SECONDS = 120
+  START_BATCH = 4
 
   def self.assemble(location_id:, restore_signature:, root_image:, data_image:,
     workload:, version:, arch: "x64", memory_mib: nil, vcpus: 1)
@@ -48,23 +49,17 @@ class Prog::Ember::TemplateNexus < Prog::Base
     hop_build
   end
 
-  # Every host that could place embers from this template builds its own copy.
   label def build
-    started = hosts_without_copy.eager(:sshable).all.count do |host|
-      host.ember.cmd_json("sudo host/bin/ember build-template :template", template: ember_template.ubid, stdin: build_payload)
-      EmberTemplateHost.create(ember_template_id: ember_template.id, vm_host_id: host.id)
-    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
-      Clog.emit("template build failed to start",
-        {template: ember_template.ubid, host: host.ubid, error: e.message})
-      false
-    end
+    start_builds
 
-    # No host could start one; a host will appear, or come back.
-    nap 60 if started.zero? && building.empty?
+    # No host can build it yet; one will appear.
+    nap 60 if ember_template.ember_template_hosts_dataset.empty?
     hop_wait_builds
   end
 
   label def wait_builds
+    start_builds
+
     building.eager(vm_host: :sshable).all.each do |row|
       status = begin
         VmHostEmber.new(row.vm_host).cmd_json("sudo host/bin/ember template-status :template", template: ember_template.ubid)
@@ -78,6 +73,8 @@ class Prog::Ember::TemplateNexus < Prog::Base
         nil
       when "ready"
         row.update(state: "ready")
+      when "absent"
+        ask_to_build(row.vm_host)
       else
         Clog.emit("template build failed", {template: ember_template.ubid, host: row.vm_host.ubid, status:})
         row.update(state: "failed")
@@ -87,12 +84,10 @@ class Prog::Ember::TemplateNexus < Prog::Base
     # One host is enough to start placing embers on; the rest join as they
     # finish.
     rows = ember_template.ember_template_hosts_dataset
-    if ember_template.state == "building"
-      if !rows.where(state: "ready").empty?
-        ember_template.update(state: "ready")
-      elsif rows.exclude(state: "failed").empty?
-        ember_template.update(state: "failed")
-      end
+    if %w[building failed].include?(ember_template.state) && !rows.where(state: "ready").empty?
+      ember_template.update(state: "ready")
+    elsif ember_template.state == "building" && rows.exclude(state: "failed").empty?
+      ember_template.update(state: "failed")
     end
 
     hop_wait if building.empty?
@@ -100,8 +95,8 @@ class Prog::Ember::TemplateNexus < Prog::Base
   end
 
   label def wait
-    # A host added after the build still needs its own.
-    hop_build if ember_template.ready? && !hosts_without_copy.empty?
+    # A host added later, or one that never got to try, still needs its own.
+    hop_build unless hosts_without_copy.empty?
 
     nap WAIT_SECONDS
   end
@@ -124,10 +119,31 @@ class Prog::Ember::TemplateNexus < Prog::Base
     pop "ember template destroyed"
   end
 
-  # Hosts that could build this template, same location and CPU class, and
-  # have not tried yet.
+  # Every host that could place embers from this template builds its own
+  # copy. A host's row is written before the host is asked, so a build whose
+  # answer was lost is still tracked: polling finds out what happened, and
+  # asks again if the host never got the request. A few hosts are asked per
+  # pass, so a slow fleet does not hold up the strand.
+  def start_builds
+    hosts_without_copy.limit(START_BATCH).eager(:sshable).all.each do |host|
+      EmberTemplateHost.create(ember_template_id: ember_template.id, vm_host_id: host.id)
+      ask_to_build(host)
+    end
+  end
+
+  def ask_to_build(host)
+    VmHostEmber.new(host).cmd_json("sudo host/bin/ember build-template :template", template: ember_template.ubid, stdin: build_payload)
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => e
+    Clog.emit("template build failed to start", {template: ember_template.ubid, host: host.ubid, error: e.message})
+  end
+
+  # Hosts that could build this template, same location, architecture and
+  # CPU class, and have not been asked yet. A retired template gets no new
+  # copies.
   def hosts_without_copy
-    VmHost.where(accepts_embers: true, location_id: ember_template.location_id,
+    return VmHost.where(false) if ember_template.state == "retired"
+
+    VmHost.where(accepts_embers: true, location_id: ember_template.location_id, arch: ember_template.arch,
       ember_restore_signature: ember_template.restore_signature)
       .exclude(id: ember_template.ember_template_hosts_dataset.select(:vm_host_id))
   end

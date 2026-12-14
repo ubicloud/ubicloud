@@ -65,55 +65,55 @@ RSpec.describe Prog::Ember::TemplateNexus do
     end
   end
 
+  def row(host) = EmberTemplateHost[ember_template_id: template.id, vm_host_id: host.id]
+
   describe "#build" do
-    it "asks every peer without a copy to build its own" do
+    it "asks every peer without a copy to build its own, recording it first" do
       peer = create_ember_host(ember_restore_signature: template.restore_signature)
       EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id, state: "ready")
       asked = []
       on_ember_command { |cmd, template_ubid, payload, sshable|
+        expect(row(peer).state).to eq("building")
         asked << [cmd, template_ubid, sshable.id]
         expect(payload["root_image"]).to eq(template.root_image)
+        expect(payload["data_image"]).to eq(template.data_image)
         expect(payload["memory_mib"]).to eq(template.memory_mib)
         {"state" => "building"}
       }
 
       expect { nx.build }.to hop("wait_builds")
       expect(asked).to eq([["build-template", template.ubid, peer.id]])
-      expect(EmberTemplateHost[ember_template_id: template.id, vm_host_id: peer.id].state).to eq("building")
+    end
+
+    it "asks only a few hosts per pass" do
+      stub_const("#{described_class}::START_BATCH", 1)
+      2.times { create_ember_host(ember_restore_signature: template.restore_signature) }
+      on_ember_command { {"state" => "building"} }
+      expect { nx.build }.to hop("wait_builds")
+      expect(template.ember_template_hosts_dataset.count).to eq(1)
     end
 
     it "waits when the location has no host that could build it" do
       expect { nx.build }.to nap(60)
     end
 
-    it "does not use a host with a different CPU" do
+    it "does not use a host with a different CPU or architecture" do
       create_ember_host(ember_restore_signature: "GenuineIntel-6-143-8/53.0")
+      create_ember_host(ember_restore_signature: template.restore_signature).update(arch: "arm64")
       expect { nx.build }.to nap(60)
     end
 
-    it "records nothing for a host that will not start the build, and retries when none would" do
+    it "does not start builds for a retired template" do
       builder
-      on_ember_command { raise ember_command_crash("busy") }
-
-      expect { nx.build }.to nap(60)
-      expect(EmberTemplateHost[ember_template_id: template.id, vm_host_id: builder.id]).to be_nil
-    end
-
-    it "waits, rather than going round again at once, when a ready template's new host will not start the build" do
-      template.update(state: "ready")
-      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id, state: "ready")
-      create_ember_host(ember_restore_signature: template.restore_signature)
-      on_ember_command { raise ember_command_crash("down") }
-
+      template.update(state: "retired")
       expect { nx.build }.to nap(60)
     end
 
-    it "polls the builds already running when a new host will not start one" do
-      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id)
-      create_ember_host(ember_restore_signature: template.restore_signature)
+    it "keeps the row of a host that did not answer, so polling can find out what happened" do
+      builder
       on_ember_command { raise ember_command_crash("down") }
-
       expect { nx.build }.to hop("wait_builds")
+      expect(row(builder).state).to eq("building")
     end
   end
 
@@ -131,8 +131,6 @@ RSpec.describe Prog::Ember::TemplateNexus do
         states.fetch(sshable.id)
       }
     end
-
-    def row(host) = EmberTemplateHost[ember_template_id: template.id, vm_host_id: host.id]
 
     it "makes the template ready as soon as one host has built it" do
       EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: other.id)
@@ -158,6 +156,13 @@ RSpec.describe Prog::Ember::TemplateNexus do
       expect(template.reload.state).to eq("failed")
     end
 
+    it "makes a failed template ready once a host builds it after all" do
+      template.update(state: "failed")
+      builds(builder.id => {"state" => "ready"})
+      expect { nx.wait_builds }.to hop("wait")
+      expect(template.reload.state).to eq("ready")
+    end
+
     it "keeps the template building while a host still is" do
       EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: other.id, state: "failed")
       builds(builder.id => {"state" => "building"})
@@ -165,13 +170,29 @@ RSpec.describe Prog::Ember::TemplateNexus do
       expect(template.reload.state).to eq("building")
     end
 
-    it "calls a build failed when its host has forgotten it" do
-      builds(builder.id => {"state" => "absent"})
-      expect { nx.wait_builds }.to hop("wait")
-      expect(row(builder).state).to eq("failed")
+    it "asks again a host that never got the request, or lost it" do
+      asked = []
+      on_ember_command { |cmd|
+        asked << cmd
+        {"state" => (cmd == "template-status") ? "absent" : "building"}
+      }
+      expect { nx.wait_builds }.to nap(described_class::BUILD_POLL_SECONDS)
+      expect(asked).to eq(["template-status", "build-template"])
+      expect(row(builder).state).to eq("building")
     end
 
-    it "keeps polling a host that no longer accepts embers" do
+    it "asks a host that appeared while others still build" do
+      asked = []
+      other
+      on_ember_command { |cmd, _, _, sshable|
+        asked << [cmd, sshable.id]
+        {"state" => "building"}
+      }
+      expect { nx.wait_builds }.to nap(described_class::BUILD_POLL_SECONDS)
+      expect(asked).to include(["build-template", other.id])
+    end
+
+    it "polls a host that no longer accepts embers" do
       builder.update(accepts_embers: false)
       builds(builder.id => {"state" => "building"})
       expect { nx.wait_builds }.to nap(described_class::BUILD_POLL_SECONDS)
@@ -197,10 +218,10 @@ RSpec.describe Prog::Ember::TemplateNexus do
       expect { nx.wait }.to hop("build")
     end
 
-    it "naps when the template never built" do
+    it "retries a failed template on a host that has not tried" do
       template.update(state: "failed")
       builder
-      expect { nx.wait }.to nap(described_class::WAIT_SECONDS)
+      expect { nx.wait }.to hop("build")
     end
   end
 
