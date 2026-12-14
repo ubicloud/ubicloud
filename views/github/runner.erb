@@ -83,8 +83,8 @@
             ], {}],
             if runner.has_workflow_job_info?
               [[
-                [runner.workflow_name, {link: run_link || runner.run_url}],
                 [runner.job_name, {link: job_link || runner.job_url}],
+                [runner.workflow_name, {link: run_link || runner.run_url}],
               ], {}]
             elsif runner.ready_at
               [
