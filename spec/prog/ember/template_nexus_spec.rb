@@ -39,6 +39,26 @@ RSpec.describe Prog::Ember::TemplateNexus do
     end
   end
 
+  describe "#before_run" do
+    it "destroys the template from any label" do
+      template.incr_destroy
+      expect { nx.before_run }.to hop("destroy")
+    end
+
+    it "does not hop again once destroying" do
+      strand.update(label: "destroy")
+      template.incr_destroy
+      expect { nx.before_run }.not_to hop
+    end
+
+    it "retires the template without deleting anything" do
+      template.incr_retire
+      nx.before_run
+      expect(template.reload.state).to eq("retired")
+      expect(template.retire_set?).to be false
+    end
+  end
+
   describe "#start" do
     it "goes straight to building" do
       expect { nx.start }.to hop("build")
@@ -77,6 +97,23 @@ RSpec.describe Prog::Ember::TemplateNexus do
 
       expect { nx.build }.to nap(60)
       expect(EmberTemplateHost[ember_template_id: template.id, vm_host_id: builder.id]).to be_nil
+    end
+
+    it "waits, rather than going round again at once, when a ready template's new host will not start the build" do
+      template.update(state: "ready")
+      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id, state: "ready")
+      create_ember_host(ember_restore_signature: template.restore_signature)
+      on_ember_command { raise ember_command_crash("down") }
+
+      expect { nx.build }.to nap(60)
+    end
+
+    it "polls the builds already running when a new host will not start one" do
+      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id)
+      create_ember_host(ember_restore_signature: template.restore_signature)
+      on_ember_command { raise ember_command_crash("down") }
+
+      expect { nx.build }.to hop("wait_builds")
     end
   end
 
@@ -128,6 +165,18 @@ RSpec.describe Prog::Ember::TemplateNexus do
       expect(template.reload.state).to eq("building")
     end
 
+    it "calls a build failed when its host has forgotten it" do
+      builds(builder.id => {"state" => "absent"})
+      expect { nx.wait_builds }.to hop("wait")
+      expect(row(builder).state).to eq("failed")
+    end
+
+    it "keeps polling a host that no longer accepts embers" do
+      builder.update(accepts_embers: false)
+      builds(builder.id => {"state" => "building"})
+      expect { nx.wait_builds }.to nap(described_class::BUILD_POLL_SECONDS)
+    end
+
     it "keeps polling when a host cannot be reached" do
       on_ember_command { raise ember_command_crash("down") }
       expect { nx.wait_builds }.to nap(described_class::BUILD_POLL_SECONDS)
@@ -153,17 +202,6 @@ RSpec.describe Prog::Ember::TemplateNexus do
       builder
       expect { nx.wait }.to nap(described_class::WAIT_SECONDS)
     end
-
-    it "retires when asked, without deleting anything" do
-      template.incr_retire
-      expect { nx.wait }.to hop("wait")
-      expect(template.reload.state).to eq("retired")
-    end
-
-    it "hops to destroy when asked" do
-      template.incr_destroy
-      expect { nx.wait }.to hop("destroy")
-    end
   end
 
   describe "#destroy" do
@@ -180,12 +218,23 @@ RSpec.describe Prog::Ember::TemplateNexus do
       expect(EmberTemplate[template.id]).to be_nil
     end
 
-    it "carries on when a host will not delete its copy" do
+    it "keeps the template, and the host's row, until the host has deleted its copy" do
+      other = create_ember_host(ember_restore_signature: template.restore_signature)
       EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id, state: "ready")
-      on_ember_command { raise ember_command_crash("down") }
+      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: other.id, state: "building")
+      on_ember_command { |_, _, _, sshable|
+        raise ember_command_crash("down") if sshable.id == builder.id
+        {"deleted" => true}
+      }
 
+      expect { nx.destroy }.to nap(60)
+      expect(template.ember_template_hosts_dataset.select_map(:vm_host_id)).to eq([builder.id])
+    end
+
+    it "forgets the copies of a host that was destroyed" do
+      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: builder.id, state: "ready")
+      builder.destroy
       expect { nx.destroy }.to exit({"msg" => "ember template destroyed"})
-      expect(EmberTemplate[template.id]).to be_nil
     end
   end
 end

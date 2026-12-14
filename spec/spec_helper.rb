@@ -415,7 +415,7 @@ RSpec.configure do |config|
           allow(sshable).to receive(:_cmd) do |command, stdin: nil, **|
             subcommand, argument = command.delete_prefix("sudo host/bin/ember ").split(" ", 2)
             payload = JSON.parse(stdin)
-            expect(payload.delete("host")).to eq(VmHost[sshable.id].ember.host_config)
+            expect(payload.delete("host")).to eq(VmHostEmber.new(VmHost[sshable.id]).host_config)
             yield(subcommand, argument, payload, sshable).to_json
           end
         end
