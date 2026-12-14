@@ -2142,8 +2142,13 @@ class CloverAdmin < Roda
             r.redirect
           end
 
-          st = Prog::Kubernetes::BuildNodeImage.assemble(kubernetes_version:, location_id:, image_version:)
-          flash["notice"] = "Started kubernetes node image build strand: #{st.ubid}"
+          begin
+            st = Prog::Kubernetes::BuildNodeImage.assemble(kubernetes_version:, location_id:, image_version:)
+          rescue RuntimeError => e
+            flash["error"] = e.message
+          else
+            flash["notice"] = "Started kubernetes node image build strand: #{st.ubid}"
+          end
           r.redirect
         end
       end
