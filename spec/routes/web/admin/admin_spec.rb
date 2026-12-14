@@ -1161,6 +1161,18 @@ RSpec.describe CloverAdmin do
     expect(page).to have_content "clover.rb:2"
   end
 
+  it "omits the probed links from the details of active pages on index page" do
+    page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil, extra_data: {"hosts" => [{"loss_percent" => 0.2, "probed_links" => ["0.2% to a peer"]}]}).subject
+    visit "/"
+    expect(page_data).to eq [
+      ["", "some problem", "[]", "{\"hosts\" => [{\"loss_percent\" => 0.2}]}"],
+    ]
+    expect(page).to have_no_content "0.2% to a peer"
+
+    click_link page1.summary
+    expect(page).to have_content "0.2% to a peer"
+  end
+
   it "hides snoozed pages on index page and shows a note about them" do
     page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil).subject
     page2 = Prog::PageNexus.assemble("another problem", %w[b].freeze, nil, resource_id: nil).subject
