@@ -7,6 +7,8 @@ module EmberConfig
   GUEST_ROUTER_IP4 = "10.255.255.1"
 
   VM_ROOT = "/vm"
+  TEMPLATE_ROOT = "/var/storage/ember/templates"
+  IMAGE_ROOT = "/var/storage/images"
   STATE_DIR = "/var/lib/ember"
   RUN_DIR = "/run/ember"
   GROUP = "ember"
@@ -17,5 +19,9 @@ module EmberConfig
 
   def self.slot_dir(index)
     File.join(VM_ROOT, slot_name(index))
+  end
+
+  def self.template_dir(template_id)
+    File.join(TEMPLATE_ROOT, template_id)
   end
 end

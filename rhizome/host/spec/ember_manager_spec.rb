@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../lib/ember_manager"
+require "tmpdir"
 
 RSpec.describe EmberManager do
   subject(:manager) {
@@ -16,7 +17,7 @@ RSpec.describe EmberManager do
     expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/cloud-hypervisor").and_return(true)
     expect(File).to receive(:exist?).with("/opt/cloud-hypervisor/v53.0/ch-remote").and_return(true)
     expect(File).to receive(:exist?).with("/dev/userfaultfd").and_return(true)
-    expect(FileUtils).to receive(:mkdir_p).with([EmberConfig::VM_ROOT, EmberConfig::STATE_DIR])
+    expect(FileUtils).to receive(:mkdir_p).with([EmberConfig::VM_ROOT, EmberConfig::STATE_DIR, EmberConfig::TEMPLATE_ROOT])
     expect(manager).to receive(:_run_command).with("groupadd", "--force", "--system", "ember")
     expect(manager).to receive(:safe_write_to_file).with("/etc/udev/rules.d/90-ember-userfaultfd.rules", %(KERNEL=="userfaultfd", GROUP="ember", MODE="0660"\n))
     expect(manager).to receive(:_run_command).with("udevadm", "control", "--reload")
@@ -73,6 +74,112 @@ RSpec.describe EmberManager do
     it "fails when the device is open to others" do
       expect_userfaultfd(gid: 990, mode: 0o20666)
       expect { manager.restrict_userfaultfd }.to raise_error(RuntimeError, "/dev/userfaultfd is not group ember with mode 0660")
+    end
+  end
+
+  describe "templates" do
+    let(:vm) { instance_double(EmberVm) }
+
+    around do |example|
+      Dir.mktmpdir do |dir|
+        @root = dir
+        example.run
+      end
+    end
+
+    before do
+      stub_const("EmberConfig::STATE_DIR", File.join(@root, "state"))
+      stub_const("EmberConfig::TEMPLATE_ROOT", File.join(@root, "templates"))
+      allow(EmberVm).to receive(:new).and_return(vm)
+    end
+
+    describe ".for_template_build" do
+      it "is a manager for the host that asked for the build" do
+        FileUtils.mkdir_p(EmberConfig::STATE_DIR)
+        host = {max_slots: 3, ip6_block: "2a01:4f8:120:9208:2::/79", ch_version: "53.0"}
+        File.write(described_class.template_payload_file("ct1"), JSON.generate({host: host}))
+        expect(described_class).to receive(:new).with(max_slots: 3, ip6_block: "2a01:4f8:120:9208:2::/79",
+          ch_version: "53.0").and_return(manager)
+        expect(described_class.for_template_build("ct1")).to eq(manager)
+      end
+    end
+
+    it "is absent before anything has been built" do
+      expect(manager.template_status("ct1")).to eq({"state" => "absent"})
+    end
+
+    it "starts the build as a unit of its own, so the command returns at once" do
+      expect(manager).to receive(:_run_command) { |*cmd|
+        expect(cmd.first(5)).to eq(["systemd-run", "--unit", "ember-template-ct1", "--collect", "--quiet"])
+        expect(cmd.last(3)).to eq([File.expand_path("../bin/ember", __dir__), "run-template-build", "ct1"])
+      }
+      expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
+      expect(manager.template_status("ct1")).to eq({"state" => "building"})
+      expect(JSON.parse(File.read(described_class.template_payload_file("ct1"))))
+        .to eq({"root_image" => "root", "memory_mib" => 384, "vcpus" => 1, "ch_version" => "53.0",
+          "host" => {"max_slots" => 3, "ip6_block" => "2a01:4f8:120:9208:2::/79", "ch_version" => "53.0"}})
+    end
+
+    it "records a build that finished, and drops its payload" do
+      manager.send(:write_template_state, "ct1", {"state" => "building"})
+      File.write(described_class.template_payload_file("ct1"), JSON.generate({root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0", host: {}}))
+      expect(manager).to receive(:build_template_snapshot).with("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")
+      manager.run_template_build("ct1")
+      expect(manager.template_status("ct1")).to eq({"state" => "ready"})
+      expect(File.exist?(described_class.template_payload_file("ct1"))).to be false
+    end
+
+    it "records a build that failed" do
+      FileUtils.mkdir_p(EmberConfig::STATE_DIR)
+      File.write(described_class.template_payload_file("ct1"), "{}")
+      expect(manager).to receive(:build_template_snapshot).and_raise("guest never quiesced")
+      expect { manager.run_template_build("ct1") }.to output(/template build ct1 failed: guest never quiesced/).to_stderr
+      expect(manager.template_status("ct1")).to eq({"state" => "failed", "detail" => "guest never quiesced"})
+    end
+
+    it "deletes a template and forgets its state" do
+      manager.send(:write_template_state, "ct1", {"state" => "ready"})
+      expect(manager.delete_template("ct1")).to eq({"deleted" => true})
+      expect(manager.template_status("ct1")).to eq({"state" => "absent"})
+    end
+
+    it "builds in a slot past the ones embers use" do
+      slot = manager.send(:build_slot)
+      expect(slot.index).to eq(3)
+      expect(slot.name).to eq("emslot0003")
+    end
+
+    describe "#build_template_snapshot" do
+      let(:build_slot) { instance_double(Slot, name: "emslot0003", dir: "/vm/emslot0003") }
+
+      before do
+        allow(manager).to receive(:build_slot).and_return(build_slot)
+        allow(build_slot).to receive_messages(ready?: true, create: nil)
+        allow(vm).to receive_messages(boot: nil, wait_serial: true, pause_vm: nil, snapshot: nil, shutdown: nil)
+        allow(manager).to receive(:sleep)
+      end
+
+      it "boots cold, waits for the guest to say it has settled, snapshots, and shuts the VM down" do
+        expect(vm).to receive(:boot).with(root_image: "/var/storage/images/root.raw", memory_mib: 384, vcpus: 1).ordered
+        expect(vm).to receive(:wait_serial).with("CELL-TEMPLATE-READY", timeout: 300).ordered
+        expect(vm).to receive(:pause_vm).ordered
+        expect(vm).to receive(:snapshot).with(EmberConfig.template_dir("ct1")).ordered
+        expect(vm).to receive(:shutdown).ordered
+        manager.send(:build_template_snapshot, "ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")
+      end
+
+      it "builds the slot if it is not there yet" do
+        allow(build_slot).to receive(:ready?).and_return(false)
+        expect(build_slot).to receive(:create).with(no_args)
+        manager.send(:build_template_snapshot, "ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")
+      end
+
+      it "shuts the VM down even when the build fails" do
+        expect(vm).to receive(:boot).and_raise("no such image")
+        expect(vm).to receive(:shutdown)
+        expect { manager.send(:build_template_snapshot, "ct1", root_image: "r", memory_mib: 1, vcpus: 1, ch_version: "53.0") }
+          .to raise_error(RuntimeError, /no such image/)
+      end
     end
   end
 end

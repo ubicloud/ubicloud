@@ -4,10 +4,20 @@ require_relative "../../common/lib/util"
 require_relative "cloud_hypervisor"
 require_relative "ember_config"
 require_relative "slot"
+require_relative "ember_vm"
 require "etc"
 require "fileutils"
+require "json"
 
 class EmberManager
+  def self.for_template_build(template_id)
+    new(**JSON.parse(File.read(template_payload_file(template_id))).fetch("host").transform_keys(&:to_sym))
+  end
+
+  def self.template_payload_file(template_id)
+    File.join(EmberConfig::STATE_DIR, "template-#{template_id}-payload.json")
+  end
+
   def initialize(max_slots:, ip6_block:, ch_version:)
     @max_slots = max_slots
     @ip6_block = ip6_block
@@ -18,7 +28,7 @@ class EmberManager
     fail "cloud-hypervisor #{@ch_version} is not installed" unless CloudHypervisor::Version.new(@ch_version).downloaded?
     fail "/dev/userfaultfd is missing; embers need kernel 6.1 or later" unless File.exist?("/dev/userfaultfd")
 
-    FileUtils.mkdir_p([EmberConfig::VM_ROOT, EmberConfig::STATE_DIR])
+    FileUtils.mkdir_p([EmberConfig::VM_ROOT, EmberConfig::STATE_DIR, EmberConfig::TEMPLATE_ROOT])
 
     restrict_userfaultfd
 
@@ -48,6 +58,80 @@ class EmberManager
     uffd = File.stat("/dev/userfaultfd")
     unless uffd.gid == Etc.getgrnam(EmberConfig::GROUP).gid && uffd.mode & 0o777 == 0o660
       fail "/dev/userfaultfd is not group #{EmberConfig::GROUP} with mode 0660"
+    end
+  end
+
+  def build_template(template_id, root_image:, memory_mib:, vcpus:, ch_version:)
+    write_template_state(template_id, {"state" => "building"})
+    safe_write_to_file(self.class.template_payload_file(template_id), JSON.generate({
+      root_image: root_image, memory_mib: memory_mib, vcpus: vcpus, ch_version: ch_version,
+      host: {max_slots: @max_slots, ip6_block: @ip6_block, ch_version: @ch_version},
+    }))
+    r("systemd-run", "--unit", "ember-template-#{template_id}", "--collect", "--quiet",
+      "--working-directory", File.expand_path("../..", __dir__),
+      File.expand_path("../bin/ember", __dir__), "run-template-build", template_id)
+    {"state" => "building"}
+  end
+
+  def run_template_build(template_id)
+    params = JSON.parse(File.read(self.class.template_payload_file(template_id)), symbolize_names: true)
+    build_template_snapshot(template_id, **params.except(:host))
+    write_template_state(template_id, {"state" => "ready"})
+  rescue => e
+    warn "template build #{template_id} failed: #{e.message}"
+    write_template_state(template_id, {"state" => "failed", "detail" => e.message})
+  ensure
+    FileUtils.rm_f(self.class.template_payload_file(template_id))
+  end
+
+  def template_status(template_id)
+    read_template_state(template_id)
+  end
+
+  def delete_template(template_id)
+    FileUtils.rm_rf(EmberConfig.template_dir(template_id))
+    FileUtils.rm_f(template_state_file(template_id))
+    {"deleted" => true}
+  end
+
+  private
+
+  def template_state_file(template_id)
+    File.join(EmberConfig::STATE_DIR, "template-#{template_id}.json")
+  end
+
+  def write_template_state(template_id, state)
+    FileUtils.mkdir_p(EmberConfig::STATE_DIR)
+    safe_write_to_file(template_state_file(template_id), JSON.generate(state))
+  end
+
+  def read_template_state(template_id)
+    path = template_state_file(template_id)
+    File.exist?(path) ? JSON.parse(File.read(path)) : {"state" => "absent"}
+  end
+
+  # One slot past the ones embers use, so a build never takes an ember's.
+  def build_slot
+    Slot.new(@max_slots, ip6_block: @ip6_block)
+  end
+
+  def build_template_snapshot(template_id, root_image:, memory_mib:, vcpus:, ch_version:)
+    slot = build_slot
+    slot.create unless slot.ready?
+    vm = EmberVm.new(slot, ch_version: ch_version)
+    dir = EmberConfig.template_dir(template_id)
+    FileUtils.rm_rf(dir)
+
+    begin
+      vm.boot(root_image: File.join(EmberConfig::IMAGE_ROOT, "#{root_image}.raw"), memory_mib: memory_mib, vcpus: vcpus)
+      vm.wait_serial("CELL-TEMPLATE-READY", timeout: 300)
+      # The unit that printed the marker exits right after it, and a clone
+      # should not wake up with it still running.
+      sleep 2
+      vm.pause_vm
+      vm.snapshot(dir)
+    ensure
+      vm.shutdown
     end
   end
 end
