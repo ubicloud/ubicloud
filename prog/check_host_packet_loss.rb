@@ -5,6 +5,7 @@ class Prog::CheckHostPacketLoss < Prog::Base
 
   PAGE_HOSTS = 10
   PAGE_UNAFFECTED = 5
+  PAGE_LINKS = 12
 
   label def wait
     pairs = fetch_pairs
@@ -79,6 +80,7 @@ class Prog::CheckHostPacketLoss < Prog::Base
 
     enrolled = VmHost.exclude(packet_loss_probe_peer_ids: nil).select(:id, :location_id, :data_center, :packet_loss_probe_peer_ids).all
     estimates = enrolled.to_h { |host| [host.ubid, loss_estimate(partners[host.ubid].values, host.packet_loss_probe_peer_ids.size.clamp(1, 2))] }
+    data_centers = enrolled.to_h { [it.ubid, it.data_center] }
     groups = enrolled.group_by { [it.location_id, it.data_center] }
     pages = Page.active.where(Sequel.like(:tag, "HostPacketLoss-%")).to_hash(:tag)
     names = Location.where(id: groups.keys.map(&:first)).to_hash(:id, :display_name)
@@ -109,14 +111,23 @@ class Prog::CheckHostPacketLoss < Prog::Base
     end
 
     affected = listings.flat_map { |_, _, entries| entries.map { |entry| entry["ubid"] } }.to_set
+    lossy = affected.to_h { |ubid| [ubid, partners[ubid].filter_map { |peer, (lost, sent)| peer if lost / sent >= page_loss }] }
+    suspects = affected.select { |ubid| lossy[ubid].any? { |peer| !affected.include?(peer) } }.to_set
 
     listings.each do |tag, page, entries, hosts, location_id, data_center|
       if entries.empty?
         page&.incr_resolve
       else
         unaffected = hosts.select { |host| estimates[host.ubid] && !affected.include?(host.ubid) }.min_by(PAGE_UNAFFECTED) { |host| estimates[host.ubid] }.map { |host| {"ubid" => host.ubid, "loss_percent" => (estimates[host.ubid] * 100).round(3)} }
+        host_details = entries.first(PAGE_HOSTS).map do |entry|
+          ubid = entry["ubid"]
+          links = partners[ubid].sort_by { |_, (lost, sent)| -(lost / sent) }.first(PAGE_LINKS).map { |peer, (lost, sent)| ["#{(lost / sent * 100).round(3)}%", peer, data_centers[peer], ("affected" if affected.include?(peer))].compact.join(" ") }
+          detail = entry.merge("probed_links" => links)
+          detail["bystander"] = true if !lossy[ubid].empty? && lossy[ubid].all? { |peer| suspects.include?(peer) }
+          detail
+        end
         summary = "Packet loss on #{entries.size} of #{hosts.size} hosts in #{[names[location_id], data_center].compact.join(" ")}, worst #{entries.first["ubid"]} at #{entries.first["loss_percent"]}%"
-        Prog::PageNexus.assemble(summary, ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => entries.first(PAGE_HOSTS), "unaffected" => unaffected})
+        Prog::PageNexus.assemble(summary, ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => host_details, "unaffected" => unaffected})
         remembered[tag] = entries
       end
     end
