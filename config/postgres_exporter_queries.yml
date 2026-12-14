@@ -1,9 +1,8 @@
 # Low-cardinality custom queries for postgres_exporter
 #
-# NOTE: These queries use the SAME metric names as the original collectors,
-# but aggregate across all databases. The only difference is the absence of
-# per-database labels (datname, datid), making them drop-in replacements for
-# existing dashboards and alerts.
+# Queries that replace built-in collectors keep their metric names for
+# existing dashboards and alerts. Most aggregate across databases to
+# avoid per-database labels (datname, datid).
 
 pg_stat_activity:
   query: |
@@ -26,6 +25,29 @@ pg_stat_activity:
     - max_tx_duration:
         usage: "GAUGE"
         description: "Maximum transaction duration in seconds across all databases"
+
+pg_stat_activity_wait:
+  query: |
+    SELECT
+      wait_event_type,
+      wait_event,
+      COUNT(*) as count
+    FROM pg_stat_activity
+    WHERE pid <> pg_backend_pid()
+      AND datname IS NOT NULL
+      AND state = 'active'
+      AND wait_event IS NOT NULL
+    GROUP BY wait_event_type, wait_event
+  metrics:
+    - wait_event_type:
+        usage: "LABEL"
+        description: "Type of PostgreSQL wait event"
+    - wait_event:
+        usage: "LABEL"
+        description: "Name of the PostgreSQL wait event"
+    - count:
+        usage: "GAUGE"
+        description: "Number of active backends waiting on this event across all databases"
 
 pg_stat_database:
   query: |
