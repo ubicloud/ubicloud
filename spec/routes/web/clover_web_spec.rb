@@ -66,6 +66,26 @@ RSpec.describe Clover do
       ENV.delete("SHOW_ERRORS") unless show_errors
     end
 
+    describe "check_object_exists" do
+      before do
+        create_account
+        login
+      end
+
+      it "returns the result of the block if the object exists" do
+        visit "/test-check-object-exists"
+        expect(page.status_code).to eq(200)
+        expect(page.body).to eq "destroyed"
+        expect(Project.where(name: "t").count).to eq 0
+      end
+
+      it "treats the object as not found if it was concurrently deleted" do
+        visit "/test-check-object-exists?concurrently_deleted=1"
+        expect(page.status_code).to eq(404)
+        expect(Project.where(name: "t").count).to eq 0
+      end
+    end
+
     it "raises error for non-GET request without audit logging" do
       expect { post "/webhook/test-no-audit-logging/test" }.to raise_error(RuntimeError, /no audit logging for /)
     end

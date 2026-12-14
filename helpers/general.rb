@@ -254,6 +254,13 @@ class Clover < Roda
     end
   end
 
+  def check_object_exists
+    yield
+  rescue Sequel::NoExistingObject
+    # Concurrent deletion, treat as if the object was not found
+    check_found_object(nil)
+  end
+
   def check_found_object(obj)
     unless obj
       response.status = if request.delete? && request.remaining_path.empty?
