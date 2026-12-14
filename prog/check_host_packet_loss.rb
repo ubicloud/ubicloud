@@ -3,6 +3,9 @@
 class Prog::CheckHostPacketLoss < Prog::Base
   frame_accessor :recently_down, :listed
 
+  PAGE_HOSTS = 10
+  PAGE_UNAFFECTED = 5
+
   label def wait
     pairs = fetch_pairs
     reconcile_peers
@@ -74,21 +77,22 @@ class Prog::CheckHostPacketLoss < Prog::Base
       partners[dst][src][1] += sent
     end
 
-    groups = VmHost.exclude(packet_loss_probe_peer_ids: nil).select(:id, :location_id, :data_center, :packet_loss_probe_peer_ids).all.group_by { [it.location_id, it.data_center] }
+    enrolled = VmHost.exclude(packet_loss_probe_peer_ids: nil).select(:id, :location_id, :data_center, :packet_loss_probe_peer_ids).all
+    estimates = enrolled.to_h { |host| [host.ubid, loss_estimate(partners[host.ubid].values, host.packet_loss_probe_peer_ids.size.clamp(1, 2))] }
+    groups = enrolled.group_by { [it.location_id, it.data_center] }
     pages = Page.active.where(Sequel.like(:tag, "HostPacketLoss-%")).to_hash(:tag)
     names = Location.where(id: groups.keys.map(&:first)).to_hash(:id, :display_name)
-    affected = 0
     previously = listed || {}
     remembered = {}
 
-    groups.each do |(location_id, data_center), hosts|
+    listings = groups.map do |(location_id, data_center), hosts|
       tag = Page.generate_tag(["HostPacketLoss", location_id, data_center])
       page = pages.delete(tag)
       prevs = (page && !page.resolve_set?(cached: false)) ? previously.fetch(tag, []).to_h { [it["ubid"], it] } : {}
 
       entries = hosts.filter_map do |host|
         prev = prevs[host.ubid]
-        estimate = loss_estimate(partners[host.ubid].values, host.packet_loss_probe_peer_ids.size.clamp(1, 2))
+        estimate = estimates[host.ubid]
         threshold = prev ? resolve_loss : page_loss
         next unless estimate ? estimate >= threshold : prev
 
@@ -101,13 +105,18 @@ class Prog::CheckHostPacketLoss < Prog::Base
         entry
       end.sort_by { -it["loss_percent"] }
 
-      affected += entries.size
+      [tag, page, entries, hosts, location_id, data_center]
+    end
 
+    affected = listings.flat_map { |_, _, entries| entries.map { |entry| entry["ubid"] } }.to_set
+
+    listings.each do |tag, page, entries, hosts, location_id, data_center|
       if entries.empty?
         page&.incr_resolve
       else
+        unaffected = hosts.select { |host| estimates[host.ubid] && !affected.include?(host.ubid) }.min_by(PAGE_UNAFFECTED) { |host| estimates[host.ubid] }.map { |host| {"ubid" => host.ubid, "loss_percent" => (estimates[host.ubid] * 100).round(3)} }
         summary = "Packet loss on #{entries.size} of #{hosts.size} hosts in #{[names[location_id], data_center].compact.join(" ")}, worst #{entries.first["ubid"]} at #{entries.first["loss_percent"]}%"
-        Prog::PageNexus.assemble(summary, ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => entries})
+        Prog::PageNexus.assemble(summary, ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => entries.first(PAGE_HOSTS), "unaffected" => unaffected})
         remembered[tag] = entries
       end
     end
@@ -115,7 +124,7 @@ class Prog::CheckHostPacketLoss < Prog::Base
     pages.each_value(&:incr_resolve)
     self.listed = remembered
 
-    Clog.emit("host packet loss check", {host_packet_loss_check: {pairs: pooled, hosts: groups.values.sum(&:size), affected:}})
+    Clog.emit("host packet loss check", {host_packet_loss_check: {pairs: pooled, hosts: enrolled.size, affected: affected.size}})
   end
 
   def loss_estimate(partner_counts, needed)
