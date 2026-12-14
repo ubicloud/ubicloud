@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Prog::CheckHostPacketLoss < Prog::Base
-  frame_accessor :recently_down
+  frame_accessor :recently_down, :listed
 
   label def wait
     pairs = fetch_pairs
@@ -78,14 +78,16 @@ class Prog::CheckHostPacketLoss < Prog::Base
     pages = Page.active.where(Sequel.like(:tag, "HostPacketLoss-%")).to_hash(:tag)
     names = Location.where(id: groups.keys.map(&:first)).to_hash(:id, :display_name)
     affected = 0
+    previously = listed || {}
+    remembered = {}
 
     groups.each do |(location_id, data_center), hosts|
       tag = Page.generate_tag(["HostPacketLoss", location_id, data_center])
       page = pages.delete(tag)
-      listed = (page && !page.resolve_set?(cached: false)) ? page.details["hosts"].to_h { [it["ubid"], it] } : {}
+      prevs = (page && !page.resolve_set?(cached: false)) ? previously.fetch(tag, []).to_h { [it["ubid"], it] } : {}
 
       entries = hosts.filter_map do |host|
-        prev = listed[host.ubid]
+        prev = prevs[host.ubid]
         estimate = loss_estimate(partners[host.ubid].values, host.packet_loss_probe_peer_ids.size.clamp(1, 2))
         threshold = prev ? resolve_loss : page_loss
         next unless estimate ? estimate >= threshold : prev
@@ -106,10 +108,12 @@ class Prog::CheckHostPacketLoss < Prog::Base
       else
         summary = "Packet loss on #{entries.size} of #{hosts.size} hosts in #{[names[location_id], data_center].compact.join(" ")}, worst #{entries.first["ubid"]} at #{entries.first["loss_percent"]}%"
         Prog::PageNexus.assemble(summary, ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => entries})
+        remembered[tag] = entries
       end
     end
 
     pages.each_value(&:incr_resolve)
+    self.listed = remembered
 
     Clog.emit("host packet loss check", {host_packet_loss_check: {pairs: pooled, hosts: groups.values.sum(&:size), affected:}})
   end
