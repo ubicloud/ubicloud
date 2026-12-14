@@ -63,7 +63,9 @@ RSpec.describe Prog::CheckHostPacketLoss do
   end
 
   def open_page(data_center, hosts)
-    Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => hosts}).subject
+    page = Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => hosts}).subject
+    refresh_frame(nx, new_values: {"listed" => {page.tag => hosts}})
+    page
   end
 
   def page_for(data_center)
@@ -242,6 +244,8 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect(entries.first["ubid"]).to eq a.ubid
       expect(entries.first["loss_percent"]).to eq 0.2
       expect(Time.parse(entries.first["since"])).to be_within(5).of(Time.now)
+      expect(nx.listed.keys).to eq ["HostPacketLoss-#{location_id}-fsn1-dc8"]
+      expect(nx.listed.fetch("HostPacketLoss-#{location_id}-fsn1-dc8").map { it["ubid"] }).to eq [a.ubid]
     end
 
     it "does not page when the host is below the configured page percent" do
@@ -465,6 +469,19 @@ RSpec.describe Prog::CheckHostPacketLoss do
       stub_pairs(directed_pairs, lost: ->(src, dst) {
         ((src == a.ubid || dst == a.ubid) && (src == c.ubid || dst == c.ubid)) ? 30 : 3
       })
+
+      expect { nx.wait }.to nap(5 * 60)
+      expect(page.resolve_set?(cached: false)).to be true
+      expect(nx.listed).to eq({})
+    end
+
+    it "evaluates the hosts of an open page at the page threshold when the frame has no listing" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      x = create_host
+      since = (Time.now.utc - 3600).iso8601
+      page = Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", location_id, "fsn1-dc8"], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => [entry(a, 0.5, since)]}).subject
+      stub_pairs([[a.ubid, x.ubid]], lost: ->(_s, _d) { 11 })
 
       expect { nx.wait }.to nap(5 * 60)
       expect(page.resolve_set?(cached: false)).to be true
