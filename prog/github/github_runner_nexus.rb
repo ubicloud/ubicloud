@@ -878,6 +878,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         instance_response = vm.location.location_credential_aws.client.describe_instances({filters: [{name: "instance-id", values: [instance_id]}, {name: "tag:Ubicloud", values: [Config.provider_resource_tag_value]}]}).reservations.first&.instances&.first
         if instance_response && instance_response.dig(:state, :name) == "terminated" && instance_response.dig(:state_reason, :code) == "Server.SpotInstanceTermination"
           Clog.emit("Spot instance interrupted", [github_runner, {interrupted_runner: {instance_id:}}])
+          allow_database_modifications!
           github_runner.incr_destroy
           nap 0
         end
@@ -888,6 +889,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
     case substate
     when "exited"
+      allow_database_modifications!
       github_runner.incr_destroy
       nap 15
     when "failed"
@@ -912,6 +914,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     if !github_runner.has_workflow_job_info? && Time.now > github_runner.ready_at + 5 * 60 + 10 && !busy?
       register_deadline(nil, 2 * 60 * 60, message: "finish destroying after not picking a job")
       Clog.emit("The runner did not pick a job", github_runner)
+      allow_database_modifications!
       github_runner.incr_destroy
       nap 0
     end
