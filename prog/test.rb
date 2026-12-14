@@ -275,4 +275,16 @@ class Prog::Test < Prog::Base
     decr_test_semaphore
     nap 1
   end
+
+  label def deferred_transaction_invalid_insert
+    DB[:semaphore].insert(id: Semaphore.generate_uuid, strand_id: strand.id, name: "test_semaphore") && nap(1)
+  end
+
+  label def deferred_transaction_invalid_update
+    strand.this.update(label: "deferred_transaction_invalid_update") && nap(1)
+  end
+
+  label def deferred_transaction_invalid_delete
+    DB[:semaphore].where(strand_id: strand.id).delete && nap(1)
+  end
 end

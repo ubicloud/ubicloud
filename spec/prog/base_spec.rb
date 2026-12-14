@@ -383,6 +383,27 @@ RSpec.describe Prog::Base do
         Semaphore.incr(st.id, :test_semaphore)
         expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "sem_snap has semaphore decrements to apply, start a transaction before decrementing semaphores") }
       end
+
+      it "raises if an INSERT is used before start_transaction" do
+        st = Strand.create(prog: "Test", label: "deferred_transaction_invalid_insert")
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "INSERT is not allowed between label start and start_transaction call in this prog label (Prog::Test#deferred_transaction_invalid_insert)") }
+        expect(DB.disallow_transactions?).to be false
+        expect(Semaphore.where(strand_id: st.id).count).to eq 0
+      end
+
+      it "raises if an UPDATE is used before start_transaction" do
+        st = Strand.create(prog: "Test", label: "deferred_transaction_invalid_update")
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "UPDATE is not allowed between label start and start_transaction call in this prog label (Prog::Test#deferred_transaction_invalid_update)") }
+        expect(DB.disallow_transactions?).to be false
+      end
+
+      it "raises if a DELETE is used before start_transaction" do
+        st = Strand.create(prog: "Test", label: "deferred_transaction_invalid_delete")
+        Semaphore.incr(st.id, :test_semaphore)
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "DELETE is not allowed between label start and start_transaction call in this prog label (Prog::Test#deferred_transaction_invalid_delete)") }
+        expect(DB.disallow_transactions?).to be false
+        expect(Semaphore.where(strand_id: st.id).count).to eq 1
+      end
     end
   end
 
