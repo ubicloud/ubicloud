@@ -5,8 +5,13 @@ class Clover
     r.get web?, "callback" do
       no_authorization_needed
       oauth_code = typecast_params.str("code")
-      installation_id = typecast_params.str("installation_id")
+      installation_id = typecast_params.pos_int("installation_id")
       setup_action = typecast_params.str("setup_action")
+
+      unless oauth_code && installation_id
+        flash["error"] = "Invalid parameters submitted in GitHub callback"
+        r.redirect "/project"
+      end
 
       begin
         code_response = Github.oauth_client.exchange_code_for_token(oauth_code)
@@ -45,7 +50,7 @@ class Clover
       end
 
       begin
-        installation_response = Octokit::Client.new(access_token:).get("/user/installations")[:installations].find { it[:id].to_s == installation_id }
+        installation_response = Octokit::Client.new(access_token:).get("/user/installations")[:installations].find { it[:id] == installation_id }
       rescue Octokit::Unauthorized => e
         installation_octokit_error = e
       end
