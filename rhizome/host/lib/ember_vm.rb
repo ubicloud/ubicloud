@@ -78,15 +78,34 @@ class EmberVm
     end
   end
 
-  def snapshot(destination_dir)
-    FileUtils.mkdir_p(destination_dir)
-    FileUtils.chown(@slot.name, @slot.name, destination_dir)
-    result = api_put("/api/v1/vm.snapshot", {"destination_url" => "file://#{destination_dir}"})
+  def snapshot_dir = File.join(@slot.dir, "snapshot")
 
-    FileUtils.chown_R("root", "root", destination_dir)
-    File.chmod(0o755, destination_dir)
-    Dir.children(destination_dir).each { |f| File.chmod(0o644, File.join(destination_dir, f)) }
-    result
+  # The VMM writes the snapshot as the slot user, so the slot user makes the
+  # directory for it, and root follows no path the slot user could have
+  # swapped for a link.
+  def snapshot
+    as_slot_user("rm", "-rf", snapshot_dir)
+    as_slot_user("mkdir", snapshot_dir)
+    api_put("/api/v1/vm.snapshot", {"destination_url" => "file://#{snapshot_dir}"})
+  end
+
+  # Copies the snapshot out of the slot into a directory root owns, where
+  # every slot can read it and none can change it. Only the snapshot
+  # directory itself and the files directly in it are opened, each without
+  # following a link.
+  def save_snapshot(destination_dir)
+    FileUtils.mkdir_p(destination_dir)
+    File.open(snapshot_dir, File::RDONLY | File::NOFOLLOW) do |dir|
+      fail "#{snapshot_dir} is not a directory" unless dir.stat.directory?
+      source = "/proc/self/fd/#{dir.fileno}"
+      Dir.children(source).each do |name|
+        File.open(File.join(source, name), File::RDONLY | File::NOFOLLOW) do |file|
+          fail "#{name} in the snapshot is not a regular file" unless file.stat.file?
+          File.open(File.join(destination_dir, name), File::WRONLY | File::CREAT | File::EXCL, 0o644) { |copy| IO.copy_stream(file, copy) }
+        end
+      end
+    end
+    as_slot_user("rm", "-rf", snapshot_dir)
   end
 
   def shutdown
@@ -120,6 +139,10 @@ class EmberVm
   end
 
   private
+
+  def as_slot_user(*command)
+    r("runuser", "-u", @slot.name, "--", *command)
+  end
 
   def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 

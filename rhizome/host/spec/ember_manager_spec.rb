@@ -155,16 +155,17 @@ RSpec.describe EmberManager do
       before do
         allow(manager).to receive(:build_slot).and_return(build_slot)
         allow(build_slot).to receive_messages(ready?: true, create: nil)
-        allow(vm).to receive_messages(boot: nil, wait_serial: true, pause_vm: nil, snapshot: nil, shutdown: nil)
+        allow(vm).to receive_messages(boot: nil, wait_serial: true, pause_vm: nil, snapshot: nil, shutdown: nil, save_snapshot: nil)
         allow(manager).to receive(:sleep)
       end
 
-      it "boots cold, waits for the guest to say it has settled, snapshots, and shuts the VM down" do
+      it "boots cold, waits for the guest to say it has settled, snapshots, shuts the VM down, and saves the snapshot" do
         expect(vm).to receive(:boot).with(root_image: "/var/storage/images/root.raw", memory_mib: 384, vcpus: 1).ordered
         expect(vm).to receive(:wait_serial).with("CELL-TEMPLATE-READY", timeout: 300).ordered
         expect(vm).to receive(:pause_vm).ordered
-        expect(vm).to receive(:snapshot).with(EmberConfig.template_dir("ct1")).ordered
+        expect(vm).to receive(:snapshot).with(no_args).ordered
         expect(vm).to receive(:shutdown).ordered
+        expect(vm).to receive(:save_snapshot).with(EmberConfig.template_dir("ct1")).ordered
         manager.send(:build_template_snapshot, "ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")
       end
 
@@ -177,6 +178,7 @@ RSpec.describe EmberManager do
       it "shuts the VM down even when the build fails" do
         expect(vm).to receive(:boot).and_raise("no such image")
         expect(vm).to receive(:shutdown)
+        expect(vm).not_to receive(:save_snapshot)
         expect { manager.send(:build_template_snapshot, "ct1", root_image: "r", memory_mib: 1, vcpus: 1, ch_version: "53.0") }
           .to raise_error(RuntimeError, /no such image/)
       end
