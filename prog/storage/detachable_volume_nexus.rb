@@ -20,8 +20,10 @@ class Prog::Storage::DetachableVolumeNexus < Prog::Base
 
   label def wait
     when_catch_up_set? do
-      decr_catch_up
-      hop_wait_catch_up
+      start_transaction do
+        decr_catch_up
+        hop_wait_catch_up
+      end
     end
 
     nap 30 * 24 * 60 * 60
@@ -42,9 +44,9 @@ class Prog::Storage::DetachableVolumeNexus < Prog::Base
   label def destroy
     register_deadline(nil, 10 * 60, message: "finish destroying")
     nap 5 if detachable_volume.key_encryption_key_2_id
-    decr_destroy
 
     start_transaction do
+      decr_destroy
       detachable_volume.remote_storage_server&.incr_destroy
       hop_wait_remote_storage_server_destroyed
     end
