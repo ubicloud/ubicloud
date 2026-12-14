@@ -34,7 +34,7 @@ class Clover
 
         r.delete true do
           DB.transaction do
-            token.destroy
+            check_object_exists { token.destroy }
             @project.disassociate_subject(token.id)
             audit_log(token, "destroy")
             rodauth.add_audit_log(current_account_id, :delete_token, {"token" => token.ubid})
