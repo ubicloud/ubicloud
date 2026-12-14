@@ -104,8 +104,26 @@ RSpec.describe EmberManager do
       end
     end
 
+    def build_unit(active:)
+      call = expect(manager).to receive(:_run_command).with("systemctl", "is-active", "--quiet", "ember-template-ct1.service")
+      call.and_raise(CommandFail.new("inactive", "", "")) unless active
+    end
+
     it "is absent before anything has been built" do
+      build_unit(active: false)
       expect(manager.template_status("ct1")).to eq({"state" => "absent"})
+    end
+
+    it "is building while the build's unit runs" do
+      manager.send(:write_template_state, "ct1", {"state" => "building"})
+      build_unit(active: true)
+      expect(manager.template_status("ct1")).to eq({"state" => "building"})
+    end
+
+    it "calls a build failed once its unit stopped without recording how it went" do
+      manager.send(:write_template_state, "ct1", {"state" => "building"})
+      build_unit(active: false)
+      expect(manager.template_status("ct1")).to eq({"state" => "failed", "detail" => "the build stopped without finishing"})
     end
 
     it "starts the build as a unit of its own, so the command returns at once" do
@@ -114,7 +132,7 @@ RSpec.describe EmberManager do
         expect(cmd.last(3)).to eq([File.expand_path("../bin/ember", __dir__), "run-template-build", "ct1"])
       }
       expect(manager.build_template("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")).to eq({"state" => "building"})
-      expect(manager.template_status("ct1")).to eq({"state" => "building"})
+      expect(manager.send(:read_template_state, "ct1")).to eq({"state" => "building"})
       expect(JSON.parse(File.read(described_class.template_payload_file("ct1"))))
         .to eq({"root_image" => "root", "memory_mib" => 384, "vcpus" => 1, "ch_version" => "53.0",
           "host" => {"max_slots" => 3, "ip6_block" => "2a01:4f8:120:9208:2::/79", "ch_version" => "53.0"}})
@@ -125,6 +143,7 @@ RSpec.describe EmberManager do
       File.write(described_class.template_payload_file("ct1"), JSON.generate({root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0", host: {}}))
       expect(manager).to receive(:build_template_snapshot).with("ct1", root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0")
       manager.run_template_build("ct1")
+      build_unit(active: false)
       expect(manager.template_status("ct1")).to eq({"state" => "ready"})
       expect(File.exist?(described_class.template_payload_file("ct1"))).to be false
     end
@@ -145,12 +164,14 @@ RSpec.describe EmberManager do
       File.write(described_class.template_payload_file("ct1"), "{}")
       expect(manager).to receive(:build_template_snapshot).and_raise("guest never quiesced")
       expect { manager.run_template_build("ct1") }.to output(/template build ct1 failed: guest never quiesced/).to_stderr
+      build_unit(active: false)
       expect(manager.template_status("ct1")).to eq({"state" => "failed", "detail" => "guest never quiesced"})
     end
 
     it "deletes a template and forgets its state" do
       manager.send(:write_template_state, "ct1", {"state" => "ready"})
       expect(manager.delete_template("ct1")).to eq({"deleted" => true})
+      build_unit(active: false)
       expect(manager.template_status("ct1")).to eq({"state" => "absent"})
     end
 

@@ -88,8 +88,15 @@ class EmberManager
     FileUtils.rm_f(self.class.template_payload_file(template_id))
   end
 
+  # A build that stopped without recording how it went, because the host
+  # rebooted or the unit was killed, failed. The unit is checked before the
+  # state is read, so a build that finishes in between is not mistaken for
+  # one that died.
   def template_status(template_id)
-    read_template_state(template_id)
+    running = template_build_running?(template_id)
+    state = read_template_state(template_id)
+    return state if running || state["state"] != "building"
+    {"state" => "failed", "detail" => "the build stopped without finishing"}
   end
 
   def delete_template(template_id)
@@ -112,6 +119,13 @@ class EmberManager
   def read_template_state(template_id)
     path = template_state_file(template_id)
     File.exist?(path) ? JSON.parse(File.read(path)) : {"state" => "absent"}
+  end
+
+  def template_build_running?(template_id)
+    r("systemctl", "is-active", "--quiet", "ember-template-#{template_id}.service")
+    true
+  rescue CommandFail
+    false
   end
 
   # One slot past the ones embers use, so a build never takes an ember's.
