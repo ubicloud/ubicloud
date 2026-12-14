@@ -195,6 +195,18 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect(Semaphore.where(strand_id: current.id, name: "enable_packet_loss_probe").count).to eq 0
     end
 
+    it "enqueues at most the configured number of stale hosts per check" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).exactly(4).times.and_return(endpoint)
+      expect(Config).to receive(:host_packet_loss_reconcile_batch_size).twice.and_return(1)
+      stub_queries([], [])
+      ids = [create_host(data_center: "dc1", peer_ids: []), create_host(data_center: "dc2", peer_ids: [])].map(&:id)
+
+      expect { nx.wait }.to nap(5 * 60)
+      expect(Semaphore.where(strand_id: ids, name: "enable_packet_loss_probe").count).to eq 1
+      expect { nx.wait }.to nap(5 * 60)
+      expect(Semaphore.where(strand_id: ids, name: "enable_packet_loss_probe").select_map(:strand_id)).to match_array(ids)
+    end
+
     it "does not enqueue a semaphore for a stale host in a down label" do
       expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
       stub_queries([], [])

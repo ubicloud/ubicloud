@@ -48,7 +48,7 @@ class Prog::CheckHostPacketLoss < Prog::Base
       id if peer_ids.to_a != desired.fetch(id, [])
     end
     stale -= Semaphore.where(strand_id: stale, name: "enable_packet_loss_probe").select_map(:strand_id)
-    VmHost.incr_enable_packet_loss_probe(stale) unless stale.empty?
+    VmHost.incr_enable_packet_loss_probe(stale.sample(Config.host_packet_loss_reconcile_batch_size)) unless stale.empty?
   end
 
   def update_pages(pairs)
