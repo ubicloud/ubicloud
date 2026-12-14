@@ -1,2 +1,3 @@
 ! Unexpected response status: 400
 Details: project_id and user_id and name is already taken
+  name: project_id and user_id and name is already taken
