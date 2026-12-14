@@ -10,6 +10,11 @@ require "socket"
 class EmberVm
   attr_reader :slot
 
+  # Files the slot user could have put in root's way are opened without
+  # following a link, or waiting on a FIFO.
+  SAFE_READ = File::RDONLY | File::NOFOLLOW | File::NONBLOCK
+  SERIAL_READ_LIMIT = 16 * 1024 * 1024
+
   def initialize(slot, ch_version:)
     @slot = slot
     @ch_version = ch_version
@@ -56,7 +61,6 @@ class EmberVm
       ExecStartPre=/usr/bin/rm -f #{api_sock}
       ExecStart=#{ch_bin} -v #{args}
       Restart=no
-      KillMode=process
     UNIT
   end
 
@@ -72,7 +76,7 @@ class EmberVm
   def wait_serial(marker, timeout:)
     deadline = monotonic + timeout
     loop do
-      return true if File.exist?(serial_log) && File.read(serial_log, mode: "rb").include?(marker)
+      return true if serial_output&.include?(marker)
       raise "#{@slot.name} never printed #{marker}" if monotonic > deadline
       sleep 0.1
     end
@@ -95,11 +99,11 @@ class EmberVm
   # following a link.
   def save_snapshot(destination_dir)
     FileUtils.mkdir_p(destination_dir)
-    File.open(snapshot_dir, File::RDONLY | File::NOFOLLOW) do |dir|
+    File.open(snapshot_dir, SAFE_READ) do |dir|
       fail "#{snapshot_dir} is not a directory" unless dir.stat.directory?
       source = "/proc/self/fd/#{dir.fileno}"
       Dir.children(source).each do |name|
-        File.open(File.join(source, name), File::RDONLY | File::NOFOLLOW) do |file|
+        File.open(File.join(source, name), SAFE_READ) do |file|
           fail "#{name} in the snapshot is not a regular file" unless file.stat.file?
           File.open(File.join(destination_dir, name), File::WRONLY | File::CREAT | File::EXCL, 0o644) { |copy| IO.copy_stream(file, copy) }
         end
@@ -139,6 +143,15 @@ class EmberVm
   end
 
   private
+
+  def serial_output
+    File.open(serial_log, SAFE_READ) do |file|
+      fail "#{serial_log} is not a regular file" unless file.stat.file?
+      file.read(SERIAL_READ_LIMIT) || ""
+    end
+  rescue Errno::ENOENT
+    nil
+  end
 
   def as_slot_user(*command)
     r("runuser", "-u", @slot.name, "--", *command)

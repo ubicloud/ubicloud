@@ -116,6 +116,11 @@ RSpec.describe EmberVm do
       expect(File.exist?(File.join(@template, "state.json"))).to be false
     end
 
+    it "does not wait on a FIFO the slot user left in the snapshot" do
+      File.mkfifo(File.join(@snapshot, "a-fifo"))
+      expect { vm.save_snapshot(@template) }.to raise_error(RuntimeError, "a-fifo in the snapshot is not a regular file")
+    end
+
     it "refuses anything in the snapshot that is not a regular file" do
       Dir.mkdir(File.join(@snapshot, "nested"))
       expect { vm.save_snapshot(@template) }.to raise_error(RuntimeError, "nested in the snapshot is not a regular file")
@@ -155,6 +160,22 @@ RSpec.describe EmberVm do
     it "keeps reading until the marker appears" do
       expect(vm).to receive(:sleep).with(0.1) { File.write(@serial, "CELL-TEMPLATE-READY") }
       expect(vm.wait_serial("CELL-TEMPLATE-READY", timeout: 10)).to be true
+    end
+
+    it "reads an empty serial log as nothing printed yet" do
+      File.write(@serial, "")
+      expect(vm).to receive(:sleep).with(0.1) { File.write(@serial, "CELL-TEMPLATE-READY") }
+      expect(vm.wait_serial("CELL-TEMPLATE-READY", timeout: 10)).to be true
+    end
+
+    it "does not follow a link the slot user put in place of the serial log" do
+      File.symlink("/etc/hostname", @serial)
+      expect { vm.wait_serial("CELL-TEMPLATE-READY", timeout: 10) }.to raise_error(Errno::ELOOP)
+    end
+
+    it "does not wait on a FIFO the slot user put in place of the serial log" do
+      File.mkfifo(@serial)
+      expect { vm.wait_serial("CELL-TEMPLATE-READY", timeout: 10) }.to raise_error(RuntimeError, "#{@serial} is not a regular file")
     end
 
     it "gives up on a guest that never prints it" do
