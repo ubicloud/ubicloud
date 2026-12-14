@@ -238,6 +238,34 @@ RSpec.describe UBID do
     expect(DB.get { uuid_to_ubid(Sequel.cast(nil, :uuid)) }).to be_nil
   end
 
+  it "database converts UBIDs to UUIDs" do
+    ubids = all_types.map { described_class.generate(it).to_s }
+    all_types.each do |type|
+      type_n = described_class.to_base32_n(type)
+      ubids << described_class.to_ubid(DB.get { gen_random_ubid_uuid(type_n) })
+      ubids << described_class.to_ubid(DB.get { gen_timestamp_ubid_uuid(type_n) })
+    end
+    ubids << described_class.generate_vanity_action_type("Project:view").to_s
+    ubids << described_class.to_ubid(SecureRandom.uuid)
+    ubids << described_class.to_ubid("00000000-0000-0000-0000-000000000000")
+    ubids << described_class.to_ubid("ffffffff-ffff-ffff-ffff-ffffffffffff")
+    ubids << "vh1gvdx7bsv66g32k6f62n24wc"
+    location_ubid = described_class.generate(described_class::TYPE_LOCATION).to_s
+    ubids << location_ubid.upcase
+    ubids << location_ubid.tr("01", "oi")
+    ubids << location_ubid.tr("01", "OL")
+    ubids << "123456"
+    ubids << "vm164pbm96-a3grq6vbsvjb3ax"
+    ubids << "vm164pbm96ua3grq6vbsvjb3ax"
+    ubids << "vm164pbm96ba3grq6vbsvjb3ax"
+    ubids << "vm064pbm96ba3grq6vbsvjb3az"
+
+    ubids.each do |ubid|
+      expect(DB.get { ubid_to_uuid(ubid) }).to eq described_class.to_uuid(ubid)
+    end
+    expect(DB.get { ubid_to_uuid(Sequel.cast(nil, :text)) }).to be_nil
+  end
+
   it "generates random timestamp for most types" do
     (all_types - described_class::CURRENT_TIMESTAMP_TYPES).each { |type|
       # generate 10 ids with this type, and verify that their timestamp
