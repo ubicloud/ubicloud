@@ -129,6 +129,17 @@ RSpec.describe EmberManager do
       expect(File.exist?(described_class.template_payload_file("ct1"))).to be false
     end
 
+    it "builds one template at a time, as builds share the build slot" do
+      FileUtils.mkdir_p(EmberConfig::STATE_DIR)
+      File.write(described_class.template_payload_file("ct1"), JSON.generate({root_image: "root", memory_mib: 384, vcpus: 1, ch_version: "53.0", host: {}}))
+      lock_path = File.join(EmberConfig::STATE_DIR, "template-build.lock")
+      expect(manager).to receive(:build_template_snapshot) do
+        File.open(lock_path) { |other| expect(other.flock(File::LOCK_EX | File::LOCK_NB)).to be false }
+      end
+      manager.run_template_build("ct1")
+      File.open(lock_path) { |other| expect(other.flock(File::LOCK_EX | File::LOCK_NB)).to eq(0) }
+    end
+
     it "records a build that failed" do
       FileUtils.mkdir_p(EmberConfig::STATE_DIR)
       File.write(described_class.template_payload_file("ct1"), "{}")
