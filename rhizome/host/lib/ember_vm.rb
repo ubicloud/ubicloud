@@ -14,6 +14,8 @@ class EmberVm
   # following a link, or waiting on a FIFO.
   SAFE_READ = File::RDONLY | File::NOFOLLOW | File::NONBLOCK
   SERIAL_READ_LIMIT = 16 * 1024 * 1024
+  API_TIMEOUT = 30
+  API_RESPONSE_LIMIT = 1024 * 1024
 
   def initialize(slot, ch_version:)
     @slot = slot
@@ -38,7 +40,8 @@ class EmberVm
       "--console off --serial file=#{serial_log}",
       "--cpus boot=#{vcpus}",
       "--memory size=#{memory_mib}M,shared=on",
-      "--net mac=#{EmberConfig::GUEST_MAC},tap=cltap,ip=,mask=,num_queues=#{(vcpus * 2) + 1}",
+      # One queue pair, as the slot's TAP has a single queue.
+      "--net mac=#{EmberConfig::GUEST_MAC},tap=cltap,ip=,mask=,num_queues=2",
       "--balloon size=0,free_page_reporting=on",
       "--rng src=/dev/urandom",
     ].join(" ")))
@@ -73,10 +76,15 @@ class EmberVm
     api_put("/api/v1/vm.pause")
   end
 
+  # Reads what is new since the last look, with enough overlap to catch a
+  # marker split across two reads.
   def wait_serial(marker, timeout:)
     deadline = monotonic + timeout
+    offset = 0
     loop do
-      return true if serial_output&.include?(marker)
+      output = serial_output(offset)
+      return true if output&.include?(marker)
+      offset += [output.bytesize - marker.bytesize, 0].max if output
       raise "#{@slot.name} never printed #{marker}" if monotonic > deadline
       sleep 0.1
     end
@@ -144,10 +152,12 @@ class EmberVm
 
   private
 
-  def serial_output
+  def serial_output(offset)
     File.open(serial_log, SAFE_READ) do |file|
       fail "#{serial_log} is not a regular file" unless file.stat.file?
-      file.read(SERIAL_READ_LIMIT) || ""
+      file.pread(SERIAL_READ_LIMIT, offset)
+    rescue EOFError
+      ""
     end
   rescue Errno::ENOENT
     nil
@@ -181,17 +191,23 @@ class EmberVm
     response
   end
 
+  # A response that does not complete within the deadline and size limit
+  # has no status.
   def read_http(socket)
     raw = +""
-    loop do
-      break unless IO.select([socket], nil, nil, 30)
+    deadline = monotonic + API_TIMEOUT
+    complete = loop do
+      remaining = deadline - monotonic
+      break false unless remaining > 0 && IO.select([socket], nil, nil, remaining)
       chunk = socket.read_nonblock(65_536, exception: false)
-      break if chunk.nil?
+      break false if chunk.nil?
       next if chunk == :wait_readable
       raw << chunk
-      break if raw.include?("\r\n\r\n") && complete_body?(raw)
+      break false if raw.bytesize > API_RESPONSE_LIMIT
+      break true if raw.include?("\r\n\r\n") && complete_body?(raw)
     end
     socket.close
+    return [nil, nil] unless complete
     head, _, body = raw.partition("\r\n\r\n")
     [head.lines.first.to_s.split[1].to_i, body]
   end

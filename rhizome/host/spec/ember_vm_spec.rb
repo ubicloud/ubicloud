@@ -37,6 +37,7 @@ RSpec.describe EmberVm do
       vm.boot(root_image: "/images/root.raw", memory_mib: 384, vcpus: 1)
       expect(written).to include("/images/root.raw")
       expect(written).to include("size=384M")
+      expect(written).to include("num_queues=2")
       # Nothing in the guest listens for the host.
       expect(written).not_to include("--vsock")
     end
@@ -178,6 +179,13 @@ RSpec.describe EmberVm do
       expect { vm.wait_serial("CELL-TEMPLATE-READY", timeout: 10) }.to raise_error(RuntimeError, "#{@serial} is not a regular file")
     end
 
+    it "reads only what is new, and finds a marker split across two reads" do
+      stub_const("EmberVm::SERIAL_READ_LIMIT", 24)
+      File.write(@serial, "boot noise, more noise, and more, CELL-TEMPLATE-READY")
+      expect(vm).to receive(:sleep).at_least(:once)
+      expect(vm.wait_serial("CELL-TEMPLATE-READY", timeout: 10)).to be true
+    end
+
     it "gives up on a guest that never prints it" do
       File.write(@serial, "boot noise")
       expect { vm.wait_serial("CELL-TEMPLATE-READY", timeout: 0) }.to raise_error(/never printed CELL-TEMPLATE-READY/)
@@ -265,13 +273,28 @@ RSpec.describe EmberVm do
 
     it "gives up when the socket goes quiet" do
       expect(IO).to receive(:select).and_return(nil)
-      expect(vm.send(:read_http, socket)).to eq([0, ""])
+      expect(vm.send(:read_http, socket)).to eq([nil, nil])
     end
 
     it "stops when the peer hangs up mid-response" do
       allow(IO).to receive(:select).and_return([socket])
       expect(socket).to receive(:read_nonblock).and_return(nil)
-      expect(vm.send(:read_http, socket)).to eq([0, ""])
+      expect(vm.send(:read_http, socket)).to eq([nil, nil])
+    end
+
+    it "gives up on a response that takes too long in all" do
+      allow(IO).to receive(:select).and_return([socket])
+      allow(socket).to receive(:read_nonblock).and_return("x")
+      times = [0, 10, 20, 31]
+      allow(vm).to receive(:monotonic) { times.shift || 31 }
+      expect(vm.send(:read_http, socket)).to eq([nil, nil])
+    end
+
+    it "gives up on a response too large to be the VMM's" do
+      stub_const("EmberVm::API_RESPONSE_LIMIT", 4)
+      allow(IO).to receive(:select).and_return([socket])
+      allow(socket).to receive(:read_nonblock).and_return("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+      expect(vm.send(:read_http, socket)).to eq([nil, nil])
     end
 
     it "goes round again when the socket says it has nothing yet" do
