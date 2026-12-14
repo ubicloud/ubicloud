@@ -24,6 +24,7 @@ class Prog::Github::DeleteCacheEntries < Prog::Base
     deadline = clock_time + 30
     while (cache_entry = next_entry)
       cache_entry.use_transactions = false
+      allow_database_modifications!
       cache_entry.delete_blob_storage
       cache_entry.destroy
       nap 0 unless clock_time < deadline

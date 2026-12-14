@@ -222,6 +222,7 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
   label def recreate_blob_storage
     if github_repository.access_key
       destroy_next_cache_entries
+      allow_database_modifications!
 
       begin
         github_repository.destroy_blob_storage
@@ -285,6 +286,7 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
     deadline = clock_time + 20
     while (entry = github_repository.cache_entries_dataset.first)
       entry.use_transactions = false
+      allow_database_modifications!
       entry.delete_blob_storage
       entry.destroy
       nap 0 unless clock_time < deadline
