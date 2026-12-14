@@ -147,14 +147,14 @@ class Prog::MachineImage::VersionMetalNexus < Prog::Base
   end
 
   label def destroy
-    decr_destroy
-
     if machine_image_version_metal.status == "creating"
       sshable.d_stop(archive_unit) if sshable.d_check(archive_unit) == "InProgress"
       sshable.d_clean(archive_unit)
     end
 
     start_transaction do
+      decr_destroy
+
       register_deadline(nil, 1800, message: "finish destroying")
 
       miv = machine_image_version_metal.machine_image_version
