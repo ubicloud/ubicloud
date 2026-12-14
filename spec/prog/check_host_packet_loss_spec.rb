@@ -571,6 +571,50 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect(page_for("fsn1-dc8").details["hosts"].map { it["ubid"] }).to eq [a.ubid]
     end
 
+    it "lists the unaffected hosts of the data center with their loss" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      c = create_host(peer_ids: [VmHost.generate_uuid, VmHost.generate_uuid])
+      d = create_host(peer_ids: [VmHost.generate_uuid])
+      create_host(peer_ids: [VmHost.generate_uuid])
+      stub_pairs([[a.ubid, c.ubid], [c.ubid, d.ubid]], lost: ->(src, _dst) { (src == a.ubid) ? 30 : 3 })
+
+      expect { nx.wait }.to nap(5 * 60)
+      page = page_for("fsn1-dc8")
+      expect(page.summary).to eq "Packet loss on 1 of 4 hosts in eu-central-h1 fsn1-dc8, worst #{a.ubid} at 0.2%"
+      expect(page.details["hosts"].map { it["ubid"] }).to eq [a.ubid]
+      expect(page.details["unaffected"]).to contain_exactly({"ubid" => c.ubid, "loss_percent" => 0.02}, {"ubid" => d.ubid, "loss_percent" => 0.02})
+    end
+
+    it "shows at most 10 affected hosts and remembers all of them" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      x = create_host
+      b = Array.new(11) { create_host(peer_ids: [VmHost.generate_uuid]) }
+      losses = b.each_with_index.to_h { |host, index| [host.ubid, 30 + index] }
+      stub_pairs(losses.keys.map { |ubid| [ubid, x.ubid] }, lost: ->(src, _dst) { losses.fetch(src) })
+
+      expect { nx.wait }.to nap(5 * 60)
+      page = page_for("fsn1-dc8")
+      expect(page.details["hosts"].map { it["ubid"] }).to eq b.last(10).reverse.map(&:ubid)
+      expect(page.summary).to eq "Packet loss on 11 of 11 hosts in eu-central-h1 fsn1-dc8, worst #{b[10].ubid} at 0.267%"
+      expect(nx.listed["HostPacketLoss-#{location_id}-fsn1-dc8"].size).to eq 11
+      expect(page.details["unaffected"]).to eq []
+    end
+
+    it "shows the 5 cleanest unaffected hosts" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      x = create_host
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      c = Array.new(6) { create_host(peer_ids: [VmHost.generate_uuid]) }
+      losses = c.each_with_index.to_h { |host, index| [host.ubid, 3 + index] }
+      stub_pairs([[a.ubid, x.ubid], *losses.keys.map { |ubid| [ubid, x.ubid] }], lost: ->(src, _dst) { (src == a.ubid) ? 30 : losses.fetch(src) })
+
+      expect { nx.wait }.to nap(5 * 60)
+      unaffected = page_for("fsn1-dc8").details["unaffected"]
+      expect(unaffected.map { it["ubid"] }).to eq c.first(5).map(&:ubid)
+      expect(unaffected.map { it["loss_percent"] }).to eq [0.02, 0.027, 0.033, 0.04, 0.047]
+    end
+
     it "pages only the affected data center of a location" do
       expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
       a = create_host(data_center: "fsn1-dc8")
