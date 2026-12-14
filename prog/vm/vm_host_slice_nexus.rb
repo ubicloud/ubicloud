@@ -57,7 +57,11 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
         register_deadline("wait", 2 * 60, message: "become available")
         hop_unavailable
       end
-      decr_checkup
+
+      start_transaction do
+        decr_checkup
+        nap 6 * 60 * 60
+      end
     end
 
     nap 6 * 60 * 60
@@ -67,13 +71,17 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
     # If the slice becomes unavailable due to host unavailability, it first needs to
     # go through start_after_host_reboot state to be able to recover.
     when_start_after_host_reboot_set? do
-      incr_checkup
-      hop_start_after_host_reboot
+      start_transaction do
+        incr_checkup
+        hop_start_after_host_reboot
+      end
     end
 
     if available?
-      decr_checkup
-      hop_wait
+      start_transaction do
+        decr_checkup
+        hop_wait
+      end
     end
 
     nap 30
