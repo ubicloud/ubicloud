@@ -397,7 +397,8 @@ RSpec.configure do |config|
     end
 
     def create_ember_host(vm_host: create_vm_host, **args)
-      defaults = {accepts_embers: true, total_mem_gib: 64, total_hugepages_1g: 0, used_hugepages_1g: 0}
+      defaults = {accepts_embers: true, ember_restore_signature: "AuthenticAMD-25-97-2/53.0", total_mem_gib: 64,
+                  total_hugepages_1g: 0, used_hugepages_1g: 0}
       defaults[:net6] = "fd00:#{SecureRandom.hex(2)}::/64" unless vm_host.net6
       vm_host.update(defaults.merge(args))
     end
