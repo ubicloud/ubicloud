@@ -1144,31 +1144,25 @@ RSpec.describe VmHost do
   end
 
   describe ".packet_loss_probe_assignments" do
-    def create_hosts(data_centers, location_id: Location::HETZNER_FSN1_ID)
-      data_centers.map { |data_center| create_vm_host(location_id:, data_center:) }
+    def create_hosts(data_centers, location_id: Location::HETZNER_FSN1_ID, provider_name: nil)
+      data_centers.map do |data_center|
+        host = create_vm_host(location_id:, data_center:)
+        if provider_name
+          HostProvider.create do
+            it.id = host.id
+            it.server_identifier = host.ubid
+            it.provider_name = provider_name
+          end
+        end
+        host
+      end
     end
 
-    it "assigns each of six hosts the next four hosts, wrapping around the ring" do
-      h1, h2, h3, h4, h5, h6 = create_hosts(%w[dc1 dc2 dc3 dc4 dc5 dc6])
-
-      expect(described_class.packet_loss_probe_assignments).to eq({
-        h1.id => [h2.id, h3.id, h4.id, h5.id],
-        h2.id => [h3.id, h4.id, h5.id, h6.id],
-        h3.id => [h4.id, h5.id, h6.id, h1.id],
-        h4.id => [h5.id, h6.id, h1.id, h2.id],
-        h5.id => [h6.id, h1.id, h2.id, h3.id],
-        h6.id => [h1.id, h2.id, h3.id, h4.id],
-      })
-    end
-
-    it "assigns each of three hosts the other two in ring order" do
-      h1, h2, h3 = create_hosts(%w[dc1 dc2 dc3])
-
-      expect(described_class.packet_loss_probe_assignments).to eq({
-        h1.id => [h2.id, h3.id],
-        h2.id => [h3.id, h1.id],
-        h3.id => [h1.id, h2.id],
-      })
+    def expected_peers(host, hosts, same:, outside:)
+      mates = hosts.select { it.data_center == host.data_center }.sort_by(&:id)
+      hashed = hosts.sort_by { Digest::SHA256.digest(it.id) }
+      others = hashed.rotate(hashed.index(host) + 1).reject { it.data_center == host.data_center }
+      (mates.rotate(mates.index(host) + 1).first(same) + others.first(outside)).map(&:id)
     end
 
     it "assigns a single host no peers" do
@@ -1177,40 +1171,127 @@ RSpec.describe VmHost do
       expect(described_class.packet_loss_probe_assignments).to eq({host.id => []})
     end
 
-    it "leaves an unprepared host out of the keys and the peers" do
-      h1, h2, h3 = create_hosts(%w[dc1 dc2 dc3])
-      create_vm_host(data_center: "dc2a", allocation_state: "unprepared")
+    it "assigns three same data center peers by id, then two outside peers by hash" do
+      hosts = create_hosts(%w[dc1 dc1 dc1 dc1 dc1 dc2 dc2 dc2])
+      dc1, dc2 = hosts.partition { it.data_center == "dc1" }
+      expected = dc1.to_h { [it.id, expected_peers(it, hosts, same: 3, outside: 2)] }
+        .merge(dc2.to_h { [it.id, expected_peers(it, hosts, same: 2, outside: 3)] })
 
-      expect(described_class.packet_loss_probe_assignments).to eq({
-        h1.id => [h2.id, h3.id],
-        h2.id => [h3.id, h1.id],
-        h3.id => [h1.id, h2.id],
-      })
+      expect(described_class.packet_loss_probe_assignments).to eq(expected)
     end
 
-    it "forms a separate ring per location" do
-      f1, f2, f3 = create_hosts(%w[dc1 dc2 dc3])
+    it "takes the missing same data center peers from other data centers" do
+      hosts = create_hosts(%w[dc1 dc1 dc2 dc2 dc2 dc2 dc2 dc2])
+      dc1, dc2 = hosts.partition { it.data_center == "dc1" }
+      expected = dc1.to_h { [it.id, expected_peers(it, hosts, same: 1, outside: 4)] }
+        .merge(dc2.to_h { [it.id, expected_peers(it, hosts, same: 3, outside: 2)] })
+      result = described_class.packet_loss_probe_assignments
+
+      expect(result).to eq(expected)
+      dc2.each { expect(result[it.id].last(2)).to match_array(dc1.map(&:id)) }
+    end
+
+    it "gives a host alone in its data center five outside peers" do
+      hosts = create_hosts(%w[dc1 dc2 dc3 dc4 dc5 dc6])
+      result = described_class.packet_loss_probe_assignments
+
+      hosts.each { expect(result[it.id]).to eq(expected_peers(it, hosts, same: 0, outside: 5)) }
+      hosts.each { expect(result[it.id]).to match_array(hosts.map(&:id) - [it.id]) }
+    end
+
+    it "takes more same data center peers when one outside host exists" do
+      dc1 = create_hosts(%w[dc1 dc1 dc1 dc1 dc1 dc1])
+      lone, = create_hosts(%w[dc2])
+      hosts = dc1 + [lone]
+      result = described_class.packet_loss_probe_assignments
+
+      dc1.each { expect(result[it.id]).to eq(expected_peers(it, hosts, same: 4, outside: 1)) }
+      dc1.each { expect(result[it.id].last).to eq(lone.id) }
+      expect(result[lone.id]).to eq(expected_peers(lone, hosts, same: 0, outside: 5))
+    end
+
+    it "assigns the next five hosts by id in a location with one data center" do
+      hosts = create_hosts(%w[dc1 dc1 dc1 dc1 dc1 dc1 dc1])
+      sorted = hosts.sort_by(&:id)
+
+      expect(described_class.packet_loss_probe_assignments).to eq(sorted.each_with_index.to_h { |host, index| [host.id, Array.new(5) { |offset| sorted[(index + offset + 1) % 7].id }] })
+    end
+
+    it "treats hosts without a data center as one data center" do
+      hosts = create_hosts([nil, nil, nil, nil, "dc1", "dc1"])
+      unnamed, dc1 = hosts.partition { it.data_center.nil? }
+      expected = unnamed.to_h { [it.id, expected_peers(it, hosts, same: 3, outside: 2)] }
+        .merge(dc1.to_h { [it.id, expected_peers(it, hosts, same: 1, outside: 4)] })
+
+      expect(described_class.packet_loss_probe_assignments).to eq(expected)
+    end
+
+    it "leaves an unprepared host out of the keys and the peers" do
+      h1, h2 = create_hosts(%w[dc1 dc2])
+      create_vm_host(data_center: "dc1", allocation_state: "unprepared")
+
+      expect(described_class.packet_loss_probe_assignments).to eq({h1.id => [h2.id], h2.id => [h1.id]})
+    end
+
+    it "keeps the peers of each location apart" do
+      f1, f2 = create_hosts(%w[dc1 dc2])
       h1, h2 = create_hosts(%w[dc1 dc2], location_id: Location::HETZNER_HEL1_ID)
 
       expect(described_class.packet_loss_probe_assignments).to eq({
-        f1.id => [f2.id, f3.id],
-        f2.id => [f3.id, f1.id],
-        f3.id => [f1.id, f2.id],
+        f1.id => [f2.id],
+        f2.id => [f1.id],
         h1.id => [h2.id],
         h2.id => [h1.id],
       })
     end
 
-    it "sorts a host without a data center after the others" do
-      h1 = create_vm_host(data_center: "dc1")
-      hn = create_vm_host(data_center: nil)
-      h2 = create_vm_host(data_center: "dc2")
+    it "changes only the lists that contained a removed host" do
+      hosts = create_hosts(%w[dc1 dc1 dc1 dc1 dc1 dc1 dc2 dc2 dc2 dc2 dc2 dc2])
+      before = described_class.packet_loss_probe_assignments
+      removed = hosts.first
+      removed.update(allocation_state: "unprepared")
+      after = described_class.packet_loss_probe_assignments
+
+      expect(after.key?(removed.id)).to be false
+      expect(after.reject { |id, peers| peers == before[id] }.keys).to match_array(before.select { |_, peers| peers.include?(removed.id) }.keys)
+    end
+
+    it "keeps providers apart when they use the same data center name" do
+      h1, h2 = create_hosts(%w[dc1 dc1], provider_name: HostProvider::HETZNER_PROVIDER_NAME)
+      l1, l2 = create_hosts(%w[dc1 dc1], provider_name: HostProvider::LEASEWEB_PROVIDER_NAME)
 
       expect(described_class.packet_loss_probe_assignments).to eq({
-        h1.id => [h2.id, hn.id],
-        h2.id => [hn.id, h1.id],
-        hn.id => [h1.id, h2.id],
+        h1.id => [h2.id],
+        h2.id => [h1.id],
+        l1.id => [l2.id],
+        l2.id => [l1.id],
       })
+    end
+
+    it "groups hosts without a provider apart from hosts with one" do
+      n1, n2 = create_hosts(%w[dc1 dc2])
+      h1, h2 = create_hosts(%w[dc1 dc2], provider_name: HostProvider::HETZNER_PROVIDER_NAME)
+
+      expect(described_class.packet_loss_probe_assignments).to eq({
+        n1.id => [n2.id],
+        n2.id => [n1.id],
+        h1.id => [h2.id],
+        h2.id => [h1.id],
+      })
+    end
+
+    it "treats leaseweb and leaseweb-eu as one provider" do
+      a, = create_hosts(%w[r1], provider_name: HostProvider::LEASEWEB_PROVIDER_NAME)
+      b, = create_hosts(%w[r2], provider_name: HostProvider::LEASEWEB_EU_PROVIDER_NAME)
+
+      expect(described_class.packet_loss_probe_assignments).to eq({a.id => [b.id], b.id => [a.id]})
+    end
+
+    it "assigns no peers to the only host of its provider in a location" do
+      h1, h2 = create_hosts(%w[dc1 dc2], provider_name: HostProvider::HETZNER_PROVIDER_NAME)
+      lone, = create_hosts(%w[r1], provider_name: HostProvider::LEASEWEB_PROVIDER_NAME)
+
+      expect(described_class.packet_loss_probe_assignments).to eq({h1.id => [h2.id], h2.id => [h1.id], lone.id => []})
     end
   end
 end

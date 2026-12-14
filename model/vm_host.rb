@@ -36,7 +36,8 @@ class VmHost < Sequel::Model
   # Vm::HostNexus labels in which the host may be down
   DOWN_STRAND_LABELS = %w[unavailable prep_reboot reboot prep_hardware_reset hardware_reset].freeze
 
-  PACKET_LOSS_PROBE_PEER_COUNT = 4
+  PACKET_LOSS_PROBE_PEER_COUNT = 5
+  PACKET_LOSS_PROBE_SAME_DATA_CENTER_PEER_COUNT = 3
 
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
@@ -207,11 +208,25 @@ class VmHost < Sequel::Model
   end
 
   def self.packet_loss_probe_assignments
-    hosts_by_location = exclude(allocation_state: "unprepared").order(:location_id, :data_center, :id).select_hash_groups(:location_id, :id)
-    hosts_by_location.each_value.with_object({}) do |ids, assignments|
-      count = [PACKET_LOSS_PROBE_PEER_COUNT, ids.size - 1].min
-      ids.each_with_index do |id, index|
-        assignments[id] = Array.new(count) { |offset| ids[(index + offset + 1) % ids.size] }
+    provider = Sequel.case({HostProvider::LEASEWEB_EU_PROVIDER_NAME => HostProvider::LEASEWEB_PROVIDER_NAME}, :provider_name, :provider_name).as(:provider)
+    partitions = exclude(allocation_state: "unprepared").left_join(:host_provider, id: :id).order(Sequel[:vm_host][:id])
+      .select_hash_groups([:location_id, provider], [:data_center, Sequel[:vm_host][:id]])
+    partitions.each_value.with_object({}) do |hosts, assignments|
+      hashed = hosts.sort_by { |_, id| Digest::SHA256.digest(id) }
+      positions = hashed.each_with_index.to_h { |(_, id), position| [id, position] }
+      hosts.group_by(&:first).each do |data_center, mates|
+        outside_count = [hosts.size - mates.size, PACKET_LOSS_PROBE_PEER_COUNT - [PACKET_LOSS_PROBE_SAME_DATA_CENTER_PEER_COUNT, mates.size - 1].min].min
+        same_count = [mates.size - 1, PACKET_LOSS_PROBE_PEER_COUNT - outside_count].min
+        mates.each_with_index do |(_, id), index|
+          peers = Array.new(same_count) { |offset| mates[(index + offset + 1) % mates.size][1] }
+          position = positions[id]
+          while peers.size < same_count + outside_count
+            position = (position + 1) % hashed.size
+            peer_data_center, peer_id = hashed[position]
+            peers << peer_id unless peer_data_center == data_center
+          end
+          assignments[id] = peers
+        end
       end
     end
   end

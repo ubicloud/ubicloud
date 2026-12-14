@@ -8,7 +8,7 @@ RSpec.describe Prog::SetupPacketLossProbe do
   }
 
   let(:vmh) { Prog::Vm::HostNexus.assemble("10.0.0.1").subject.update(allocation_state: "accepting", data_center: "dc1") }
-  let(:peer1) { Prog::Vm::HostNexus.assemble("10.0.0.2").subject.update(allocation_state: "accepting", data_center: "dc2") }
+  let(:peer1) { Prog::Vm::HostNexus.assemble("10.0.0.2").subject.update(allocation_state: "accepting", data_center: "dc1") }
   let(:peer2) { Prog::Vm::HostNexus.assemble("10.0.0.3").subject.update(allocation_state: "accepting", data_center: "dc3") }
   let(:page_tag_parts) { ["PacketLossProbeFailed", vmh.id] }
   let(:enable) { true }
