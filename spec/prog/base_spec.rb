@@ -377,22 +377,12 @@ RSpec.describe Prog::Base do
         expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "transactions already disallowed (possible nested call to label deferred_transaction_napper)") }
         expect(DB.disallow_transactions?).to be false
       end
-    end
 
-    it "applies semaphore decrements without a transaction when napping" do
-      st = Strand.create(prog: "Test", label: "deferred_transaction_decrement_semaphore")
-      Semaphore.incr(st.id, :test_semaphore)
-      expect(SemSnap).to receive(:new).and_wrap_original do |m, *args, **kwargs|
-        m.call(*args, **kwargs).tap do |snap|
-          expect(snap).to receive(:apply).and_wrap_original do |m2|
-            events << :apply
-            m2.call
-          end
-        end
+      it "raises if the sem_snap is not empty when skipping transaction for prog" do
+        st = Strand.create(prog: "Test", label: "deferred_transaction_decrement_semaphore")
+        Semaphore.incr(st.id, :test_semaphore)
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError) { expect(it.cause).to be_a(Prog::Base::InvalidTransactionUse).and have_attributes(message: "sem_snap has semaphore decrements to apply, start a transaction before decrementing semaphores") }
       end
-      expect { st.unsynchronized_run }
-        .to change { Semaphore.where(strand_id: st.id).any? }.from(true).to(false)
-      expect(events).to eq [:apply]
     end
   end
 
