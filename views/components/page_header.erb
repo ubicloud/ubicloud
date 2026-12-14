@@ -1,4 +1,4 @@
-<%# locals: (title: @page_title, breadcrumbs: [], right_items: nil, back: breadcrumbs.dig(-2, 1) || "#") %>
+<%# locals: (title: @page_title, title_html: nil, breadcrumbs: [], right_items: nil, back: breadcrumbs.dig(-2, 1) || "#") %>
 
 <div class="space-y-1 sticky -mx-10 mb-0.5 px-10 top-[2.9rem] bg-gray-50 z-30">
   <% unless breadcrumbs.empty? %>
@@ -32,7 +32,11 @@
 
   <div class="md:flex md:items-center md:justify-between pb-4">
     <div class="min-w-0">
-      <h2 class="text-2xl font-bold leading-7 text-gray-900 sm:text-3xl sm:tracking-tight"><%= title %></h2>
+      <% if title_html %>
+        <%== allow_unescaped(title_html) %>
+      <% else %>
+        <h2 class="text-2xl font-bold leading-7 text-gray-900 sm:text-3xl sm:tracking-tight"><%= title %></h2>
+      <% end %>
     </div>
 
     <% if right_items %>

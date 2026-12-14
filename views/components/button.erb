@@ -1,4 +1,4 @@
-<%# locals: (text:, type: "primary", link: nil, icon: nil, attributes: {}, extra_class: nil, right_icon: nil) %>
+<%# locals: (text:, type: "primary", link: nil, icon: nil, attributes: {}, extra_class: nil) %>
 <% color = BUTTON_COLOR[type] %>
 
 <% if link %>
@@ -27,9 +27,5 @@
     <% end %>
 
     <%= text %>
-
-    <% if right_icon %>
-      <%== part("components/icon", name: right_icon, classes: "ml-1.5 -mr-1 h-5 w-5") %>
-    <% end %>
   </button>
 <% end %>
