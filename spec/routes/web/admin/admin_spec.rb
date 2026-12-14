@@ -3577,6 +3577,7 @@ RSpec.describe CloverAdmin do
     expect(Config).to receive(:github_runner_aws_location_id).and_return(Location::HETZNER_HEL1_ID)
     create_vm_host(location_id: Location::GITHUB_RUNNERS_ID, family: "standard", used_cores: 12, total_cores: 48)
     create_vm_host(location_id: Location::GITHUB_RUNNERS_ID, family: "premium", used_cores: 12, total_cores: 24)
+    create_vm_host(location_id: Location::GITHUB_RUNNERS_ID, family: "standard", used_cores: 0, total_cores: 48, total_hugepages_1g: 0, used_hugepages_1g: 0, accepts_embers: true)
     create_vm_host(location_id: Location::HETZNER_FSN1_ID, family: "standard", used_cores: 48, total_cores: 48)
     service_project = Project.create(name: "runner-service")
     aws_location = Location.create(name: "eu-central-1", provider: "aws", project_id: service_project.id, display_name: "aws-eu-central-1", ui_name: "AWS Frankfurt", visible: true)
