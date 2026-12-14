@@ -396,6 +396,37 @@ RSpec.configure do |config|
       volume
     end
 
+    def create_ember_template(**args)
+      defaults = {location_id: Location::HETZNER_FSN1_ID, arch: "x64",
+                  restore_signature: "AuthenticAMD-25-97-2/53.0", workload: "postgres", version: "18",
+                  root_image: "postgres-cell-root-18-20260925.1.0", data_image: "postgres-cell-pgdata-18-20260925.1.0",
+                  ch_version: "53.0", state: "ready"}
+      EmberTemplate.create(**defaults.merge(args))
+    end
+
+    # Answers host/bin/ember on whichever host is asked with what the block
+    # returns. The block gets the subcommand, its argument, the payload
+    # without the host's own part, which is checked here, and the host's
+    # Sshable. The code under test loads hosts afresh, so every Sshable is
+    # stubbed as it is loaded.
+    def on_ember_command
+      allow(Sshable).to receive(:call).and_wrap_original do |original, *args|
+        original.call(*args).tap do |sshable|
+          allow(sshable).to receive(:_cmd) do |command, stdin: nil, **|
+            subcommand, argument = command.delete_prefix("sudo host/bin/ember ").split(" ", 2)
+            payload = JSON.parse(stdin)
+            expect(payload.delete("host")).to eq(VmHost[sshable.id].ember.host_config)
+            yield(subcommand, argument, payload, sshable).to_json
+          end
+        end
+      end
+    end
+
+    # A host/bin/ember command that failed without saying why.
+    def ember_command_crash(stderr = "failed")
+      Sshable::SshError.new("sudo host/bin/ember", "", stderr, 1, nil)
+    end
+
     def create_ember_host(vm_host: create_vm_host, **args)
       defaults = {accepts_embers: true, ember_restore_signature: "AuthenticAMD-25-97-2/53.0", total_mem_gib: 64,
                   total_hugepages_1g: 0, used_hugepages_1g: 0}
