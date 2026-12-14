@@ -2373,6 +2373,49 @@ RSpec.describe CloverAdmin do
     expect(notes).to eq ["second snooze", "waiting for replication to catch up"]
   end
 
+  it "shows the IP, provider and server number of the hosts on a HostPacketLoss Page" do
+    a = create_vm_host
+    c = create_vm_host
+    a.sshable.update(host: "192.0.2.1")
+    c.sshable.update(host: "192.0.2.3")
+    HostProvider.create do
+      it.id = a.id
+      it.provider_name = HostProvider::HETZNER_PROVIDER_NAME
+      it.server_identifier = "111"
+    end
+    p = Prog::PageNexus.assemble("Packet loss on 1 of 2 hosts", ["HostPacketLoss", Location::HETZNER_FSN1_ID, "fsn1-dc8"], [], resource_id: Location::HETZNER_FSN1_ID, severity: "warning", extra_data: {"hosts" => [{"ubid" => a.ubid, "loss_percent" => 0.25, "since" => "2026-12-14T09:35:12Z", "probed_links" => ["0.3% #{c.ubid} fsn1-dc8"], "bystander" => true}], "unaffected" => [{"ubid" => c.ubid, "loss_percent" => 0.02}]}).subject
+
+    visit "/model/Page/#{p.ubid}"
+
+    expect(page.all(".page-affected-hosts-table thead th").map(&:text)).to eq ["Host", "Loss %", "Bystander", "IP", "Provider", "Server Number"]
+    expect(page.all(".page-affected-hosts-table tbody tr").map { it.all("td").map(&:text) }).to eq [[a.ubid, "0.25", "yes", "192.0.2.1", "hetzner", "111"]]
+    expect(page.all(".page-unaffected-hosts-table thead th").map(&:text)).to eq ["Host", "Loss %", "IP", "Provider", "Server Number"]
+    expect(page.all(".page-unaffected-hosts-table tbody tr").map { it.all("td").map(&:text) }).to eq [[c.ubid, "0.02", "192.0.2.3", "", ""]]
+
+    within(".page-affected-hosts-table") { click_link a.ubid }
+    expect(page.title).to eq "Ubicloud Admin - VmHost #{a.ubid}"
+  end
+
+  it "shows the hosts of a HostPacketLoss Page written without unaffected hosts" do
+    a = create_vm_host
+    p = Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", Location::HETZNER_FSN1_ID, "fsn1-dc8"], [], resource_id: Location::HETZNER_FSN1_ID, severity: "warning", extra_data: {"hosts" => [{"ubid" => a.ubid, "loss_percent" => 0.2, "since" => "2026-12-14T09:35:12Z"}]}).subject
+
+    visit "/model/Page/#{p.ubid}"
+
+    expect(page.all(".page-affected-hosts-table tbody tr").map { it.all("td").map(&:text) }).to eq [[a.ubid, "0.2", "", "", "", ""]]
+    expect(page).to have_content "No data available for Unaffected Hosts table"
+  end
+
+  it "shows no host tables on other Pages" do
+    p = Prog::PageNexus.assemble("some problem", ["Deadline"], [], resource_id: nil, extra_data: {"hosts" => [{"ubid" => VmHost.generate_ubid.to_s, "loss_percent" => 0.2}]}).subject
+
+    visit "/model/Page/#{p.ubid}"
+
+    expect(page).to have_no_css(".page-affected-hosts-table")
+    expect(page).to have_no_css(".page-unaffected-hosts-table")
+    expect(page).to have_no_content "Unaffected Hosts"
+  end
+
   it "limits a Page snooze to 2 days" do
     p = Prog::PageNexus.assemble("XYZ has an expired deadline!", ["Deadline"], Vm.generate_ubid.to_s, resource_id: nil).subject
 
