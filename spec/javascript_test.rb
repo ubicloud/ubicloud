@@ -492,22 +492,26 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
         expect(chart_window).to eq [completed_at.to_i - 300, completed_at.to_i]
       end
 
-      it "never ends a runner's charts before its job started, when the browser's clock is behind" do
+      def visit_active_job_charts(job_started_at)
+        repository = GithubRepository.create(name: "test-org/repo", installation_id: installation.id)
+        create_date = Time.now.utc.to_date
+        GithubActiveWorkflowRun.create(installation_id: installation.id, repository_id: repository.id, repository_name: repository.name, create_date:, run_id: 1005, run_attempt: 1, event: "push", status: "in_progress", run_started_at: job_started_at, display_title: "Build", actor_login: "octocat", cache_scope: "main")
+        vm = create_vm(project_id: project.id)
+        runner = GithubRunner.create(installation_id: installation.id, repository_id: repository.id, repository_name: repository.name, vm_id: vm.id, location_id: vm.location_id, label: "ubicloud", run_id: 1005, run_attempt: 1, job_id: 20, job_name: "build", status: "in_progress", job_started_at:)
+        visit "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/run/#{create_date}/1005/1/20/charts"
+        runner
+      end
+
+      it "never ends an active job's charts before the job started, when the browser's clock is behind" do
         # A start in the future stands in for a browser clock that is behind.
         job_started_at = Time.at(Time.now.to_i + 600)
-        vm = create_vm(project_id: project.id)
-        runner = GithubRunner.create(installation_id: installation.id, vm_id: vm.id, location_id: vm.location_id, repository_name: "test-org/repo", label: "ubicloud", job_started_at:)
-
-        visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
+        visit_active_job_charts(job_started_at)
         expect(chart_window).to eq [job_started_at.to_i, job_started_at.to_i]
       end
 
-      it "bounds a runner's charts to the time since its job started" do
+      it "bounds an active job's charts to the time since the job started" do
         job_started_at = Time.at(Time.now.to_i - 600)
-        vm = create_vm(project_id: project.id)
-        runner = GithubRunner.create(installation_id: installation.id, vm_id: vm.id, location_id: vm.location_id, repository_name: "test-org/repo", label: "ubicloud", job_started_at:)
-
-        visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
+        visit_active_job_charts(job_started_at)
         expect(page).to have_select("time-range", options: ["Since the job started", "Last 5 minutes"], selected: "Since the job started")
         start_ts, end_ts = chart_window
         expect(start_ts).to eq job_started_at.to_i
@@ -518,10 +522,8 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
         expect(end_ts - start_ts).to eq 300
       end
 
-      it "shows that loading failed once the runner is gone" do
-        vm = create_vm(project_id: project.id)
-        runner = GithubRunner.create(installation_id: installation.id, vm_id: vm.id, location_id: vm.location_id, repository_name: "test-org/repo", label: "ubicloud", job_started_at: Time.now - 600)
-        visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
+      it "shows that loading failed once the runner of an active job is gone" do
+        runner = visit_active_job_charts(Time.now - 600)
         chart_window
 
         runner.destroy
@@ -534,14 +536,6 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
           message = page.evaluate_script("(echarts.getInstanceByDom(document.getElementById('cpu_usage-chart')).getOption().graphic || [])[0]?.elements[0]?.style.text")
         end
         expect(message).to eq "Failed to load data. Please refresh the charts to try again."
-      end
-
-      it "waits for charts on the page of a runner without a VM" do
-        runner = GithubRunner.create(installation_id: installation.id, repository_name: "test-org/repo", label: "ubicloud")
-
-        visit "#{project.path}/github/#{installation.ubid}/runner/#{runner.ubid}"
-        expect(page).to have_content "Metrics will be available once the runner is running."
-        expect(page.evaluate_script("updateMetricsCharts() === undefined")).to be true
       end
     end
   end
