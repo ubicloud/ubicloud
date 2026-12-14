@@ -73,9 +73,13 @@ class EmberManager
     {"state" => "building"}
   end
 
+  # Builds share the one build slot, so they take turns.
   def run_template_build(template_id)
     params = JSON.parse(File.read(self.class.template_payload_file(template_id)), symbolize_names: true)
-    build_template_snapshot(template_id, **params.except(:host))
+    File.open(File.join(EmberConfig::STATE_DIR, "template-build.lock"), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      build_template_snapshot(template_id, **params.except(:host))
+    end
     write_template_state(template_id, {"state" => "ready"})
   rescue => e
     warn "template build #{template_id} failed: #{e.message}"
