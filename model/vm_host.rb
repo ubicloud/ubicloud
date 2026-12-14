@@ -721,6 +721,7 @@ end
 #  veth_gro_enabled           | boolean                  | NOT NULL DEFAULT false
 #  packet_loss_probe_peer_ids | uuid[]                   |
 #  accepts_embers             | boolean                  | NOT NULL DEFAULT false
+#  ember_restore_signature    | text                     |
 # Indexes:
 #  vm_host_pkey             | PRIMARY KEY btree (id)
 #  vm_host_ip6_key          | UNIQUE btree (ip6)
@@ -740,6 +741,7 @@ end
 #  assigned_host_address | assigned_host_address_host_id_fkey    | (host_id) REFERENCES vm_host(id)
 #  boot_image            | boot_image_vm_host_id_fkey            | (vm_host_id) REFERENCES vm_host(id)
 #  detachable_volume     | detachable_volume_vm_host_id_fkey     | (vm_host_id) REFERENCES vm_host(id)
+#  ember_template_host   | ember_template_host_vm_host_id_fkey   | (vm_host_id) REFERENCES vm_host(id) ON DELETE CASCADE
 #  gpu_partition         | gpu_partition_vm_host_id_fkey         | (vm_host_id) REFERENCES vm_host(id)
 #  host_provider         | host_provider_id_fkey                 | (id) REFERENCES vm_host(id)
 #  pci_device            | pci_device_vm_host_id_fkey            | (vm_host_id) REFERENCES vm_host(id)
