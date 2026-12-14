@@ -1087,11 +1087,12 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.reindex }.to nap(5)
     end
 
-    it "starts the first database" do
+    def psql(database) = ["sudo", "-u", "postgres", "psql", "-U", "postgres", "-X", "-q", "-d", database, "-v", "ON_ERROR_STOP=1"].shelljoin
+
+    it "starts the first database, with its statements on stdin" do
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(0)}").and_return("NotStarted")
-      command = ["sudo", "-u", "postgres", "psql", "-U", "postgres", "-X", "-d", "dbname='app'", "-v", "ON_ERROR_STOP=1",
-        "-c", "REINDEX INDEX i1", "-c", "REINDEX INDEX i2"]
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(0)} #{command.shelljoin}", stdin: nil, log: true)
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(0)} #{psql("dbname='app'")}",
+        stdin: "REINDEX INDEX i1;\nREINDEX INDEX i2;\n", log: true)
 
       expect { nx.reindex }.to nap(5)
     end
@@ -1099,9 +1100,26 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     it "quotes the database name for the next step" do
       refresh_frame(nx, new_values: {"reindex_step" => 1})
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(1)}").and_return("NotStarted")
-      command = ["sudo", "-u", "postgres", "psql", "-U", "postgres", "-X", "-d", "dbname='it\\'s'", "-v", "ON_ERROR_STOP=1",
-        "-c", "REINDEX INDEX i3"]
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(1)} #{command.shelljoin}", stdin: nil, log: true)
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(1)} #{psql("dbname='it\\'s'")}",
+        stdin: "REINDEX INDEX i3;\n", log: true)
+
+      expect { nx.reindex }.to nap(5)
+    end
+
+    it "ends each statement once, so a block and a statement with its own semicolon also run" do
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => ["REINDEX INDEX i1;", refresh_versions]}})
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(0)}").and_return("NotStarted")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(0)} #{psql("dbname='app'")}",
+        stdin: "REINDEX INDEX i1;\n#{refresh_versions.strip};\n", log: true)
+
+      expect { nx.reindex }.to nap(5)
+    end
+
+    it "keeps a job with many statements out of the command line" do
+      sqls = Array.new(45_000) { "REINDEX INDEX public.database_table_#{it}_field_#{it}_idx" }
+      refresh_frame(nx, new_values: {"reindex_jobs" => {"app" => sqls}})
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check #{unit(0)}").and_return("NotStarted")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run #{unit(0)} #{psql("dbname='app'")}", stdin: "#{sqls.join(";\n")};\n", log: true)
 
       expect { nx.reindex }.to nap(5)
     end

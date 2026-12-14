@@ -250,8 +250,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
         resource_id: postgres_resource.id, severity: locked_out ? "critical" : "error")
       nap 60
     when "NotStarted"
-      sshable.d_run(unit, "sudo", "-u", "postgres", "psql", "-U", "postgres", "-X",
-        "-d", PostgresServer.conninfo(database), "-v", "ON_ERROR_STOP=1", *sqls.flat_map { ["-c", it] })
+      sshable.d_run(unit, "sudo", "-u", "postgres", "psql", "-U", "postgres", "-X", "-q",
+        "-d", PostgresServer.conninfo(database), "-v", "ON_ERROR_STOP=1", stdin: sqls.map { "#{it.strip.delete_suffix(";")};\n" }.join)
     end
 
     nap 5
