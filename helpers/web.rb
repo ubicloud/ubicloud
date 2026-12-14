@@ -44,10 +44,11 @@ class Clover < Roda
   VM_STATE_LABEL_COLOR.freeze
 
   BUTTON_COLOR = Hash.new { |h, k| raise "unsupported button type: #{k}" }.merge!(
-    "primary" => "bg-orange-600 hover:bg-orange-700 focus-visible:outline-orange-600",
-    "safe" => "bg-green-600 hover:bg-green-700 focus-visible:outline-green-600",
-    "warning" => "bg-amber-600 hover:bg-amber-700 focus-visible:outline-amber-600",
-    "danger" => "bg-rose-600 hover:bg-rose-700 focus-visible:outline-rose-600",
+    "primary" => "bg-orange-600 text-white hover:bg-orange-700 focus-visible:outline-orange-600",
+    "secondary" => "bg-white text-gray-600 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-gray-600",
+    "safe" => "bg-green-600 text-white hover:bg-green-700 focus-visible:outline-green-600",
+    "warning" => "bg-amber-600 text-white hover:bg-amber-700 focus-visible:outline-amber-600",
+    "danger" => "bg-rose-600 text-white hover:bg-rose-700 focus-visible:outline-rose-600",
   ).freeze
 
   PG_HA_DATA = {
