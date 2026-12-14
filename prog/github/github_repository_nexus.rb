@@ -201,6 +201,7 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
         rescue Octokit::NotFound
           Clog.emit("not found repository", {not_found_repository: {repository_name: github_repository.name}})
           if github_repository.runners_dataset.empty?
+            allow_database_modifications!
             github_repository.incr_destroy
             nap 0
           end
@@ -235,16 +236,20 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
       end
     end
 
-    decr_reset_blob_storage
-    hop_wait
+    start_transaction do
+      decr_reset_blob_storage
+      hop_wait
+    end
   end
 
   label def destroy
-    decr_destroy
-    Strand
-      .where(id: github_repository.active_workflow_runs_dataset.select(:id))
-      .update(schedule: Strand::SCHEDULE_NO_LATER_THAN_NOW)
-    hop_wait_runs_jobs_finished
+    start_transaction do
+      decr_destroy
+      Strand
+        .where(id: github_repository.active_workflow_runs_dataset.select(:id))
+        .update(schedule: Strand::SCHEDULE_NO_LATER_THAN_NOW)
+      hop_wait_runs_jobs_finished
+    end
   end
 
   label def wait_runs_jobs_finished
