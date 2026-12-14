@@ -21,6 +21,7 @@
             <% details = page.details.dup %>
             <% details["exception"] = details["exception"].except("backtrace") if details["exception"] %>
             <% details["causes"] = details["causes"].map { it.except("backtrace") } if details["causes"] %>
+            <% details["hosts"] = details["hosts"].map { it.except("probed_links") } if details["hosts"] %>
             <% resources = details.delete("related_resources") %>
 
             <tr>
