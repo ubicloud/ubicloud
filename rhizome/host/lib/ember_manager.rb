@@ -129,9 +129,10 @@ class EmberManager
       # should not wake up with it still running.
       sleep 2
       vm.pause_vm
-      vm.snapshot(dir)
+      vm.snapshot
     ensure
       vm.shutdown
     end
+    vm.save_snapshot(dir)
   end
 end

@@ -14,6 +14,7 @@ RSpec.describe EmberVm do
     expect(vm.serial_log).to eq("/vm/emslot0000/serial.log")
     expect(vm.unit).to eq("emslot0000.service")
     expect(vm.ch_bin).to eq("/opt/cloud-hypervisor/v53.0/cloud-hypervisor")
+    expect(vm.snapshot_dir).to eq("/vm/emslot0000/snapshot")
   end
 
   describe "#unit_text" do
@@ -75,16 +76,61 @@ RSpec.describe EmberVm do
   end
 
   describe "#snapshot" do
-    it "leaves the template readable by every other slot" do
-      # The snapshot is written by the slot user at 0600, and every slot has
-      # to be able to restore from it.
-      allow(FileUtils).to receive_messages(mkdir_p: nil, chown: nil, chown_R: nil)
-      allow(vm).to receive(:api_put)
-      allow(Dir).to receive(:children).and_return(["memory-ranges"])
-      expect(FileUtils).to receive(:chown_R).with("root", "root", "/templates/ct1")
-      expect(File).to receive(:chmod).with(0o755, "/templates/ct1")
-      expect(File).to receive(:chmod).with(0o644, "/templates/ct1/memory-ranges")
-      vm.snapshot("/templates/ct1")
+    it "has the slot user make a fresh directory, and snapshots into it" do
+      expect(vm).to receive(:_run_command).with("runuser", "-u", "emslot0000", "--", "rm", "-rf", "/vm/emslot0000/snapshot").ordered
+      expect(vm).to receive(:_run_command).with("runuser", "-u", "emslot0000", "--", "mkdir", "/vm/emslot0000/snapshot").ordered
+      expect(vm).to receive(:api_put).with("/api/v1/vm.snapshot", {"destination_url" => "file:///vm/emslot0000/snapshot"}).ordered
+      vm.snapshot
+    end
+  end
+
+  describe "#save_snapshot" do
+    around do |example|
+      Dir.mktmpdir do |dir|
+        @snapshot = File.join(dir, "snapshot")
+        @template = File.join(dir, "templates", "ct1")
+        Dir.mkdir(@snapshot)
+        File.write(File.join(@snapshot, "memory-ranges"), "memory")
+        File.write(File.join(@snapshot, "config.json"), "{}")
+        File.chmod(0o600, File.join(@snapshot, "memory-ranges"))
+        example.run
+      end
+    end
+
+    before do
+      allow(vm).to receive(:snapshot_dir).and_return(@snapshot)
+      allow(vm).to receive(:_run_command)
+    end
+
+    it "copies the snapshot where every slot can read it and none can change it, then removes it from the slot" do
+      expect(vm).to receive(:_run_command).with("runuser", "-u", "emslot0000", "--", "rm", "-rf", @snapshot)
+      vm.save_snapshot(@template)
+      expect(Dir.children(@template).sort).to eq(["config.json", "memory-ranges"])
+      expect(File.read(File.join(@template, "memory-ranges"))).to eq("memory")
+      expect(File.stat(File.join(@template, "memory-ranges")).mode & 0o777).to eq(0o644)
+    end
+
+    it "does not follow a link the slot user left in the snapshot" do
+      File.symlink("/etc/hostname", File.join(@snapshot, "state.json"))
+      expect { vm.save_snapshot(@template) }.to raise_error(Errno::ELOOP)
+      expect(File.exist?(File.join(@template, "state.json"))).to be false
+    end
+
+    it "refuses anything in the snapshot that is not a regular file" do
+      Dir.mkdir(File.join(@snapshot, "nested"))
+      expect { vm.save_snapshot(@template) }.to raise_error(RuntimeError, "nested in the snapshot is not a regular file")
+    end
+
+    it "does not follow a snapshot directory the slot user swapped for a link" do
+      FileUtils.mv(@snapshot, "#{@snapshot}.real")
+      File.symlink("#{@snapshot}.real", @snapshot)
+      expect { vm.save_snapshot(@template) }.to raise_error(Errno::ELOOP)
+    end
+
+    it "refuses a snapshot that is not a directory" do
+      FileUtils.rm_rf(@snapshot)
+      File.write(@snapshot, "")
+      expect { vm.save_snapshot(@template) }.to raise_error(RuntimeError, "#{@snapshot} is not a directory")
     end
   end
 
