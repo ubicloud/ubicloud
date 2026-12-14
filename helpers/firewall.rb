@@ -29,7 +29,7 @@ class Clover
       cidr = case (source_type = typecast_params.nonempty_str("source_type"))
       when "subnet4", "subnet6"
         ps_meth = (source_type == "subnet4") ? :net4 : :net6
-        typecast_params.nonempty_str("fw_rule_private_subnet_id")
+        typecast_params.nonempty_str!("fw_rule_private_subnet_id")
       when "custom"
         typecast_params.str!("cidr")
       else
