@@ -15,7 +15,7 @@ class EmberManager
   end
 
   def self.template_payload_file(template_id)
-    File.join(EmberConfig::STATE_DIR, "template-#{template_id}-payload.json")
+    File.join(EmberConfig::STATE_DIR, "template-#{EmberConfig.check_name(template_id)}-payload.json")
   end
 
   def initialize(max_slots:, ip6_block:, ch_version:)
@@ -62,6 +62,10 @@ class EmberManager
   end
 
   def build_template(template_id, root_image:, memory_mib:, vcpus:, ch_version:)
+    EmberConfig.check_name(root_image)
+    state = read_template_state(template_id)
+    return state if state["state"] == "ready" || template_build_running?(template_id)
+
     write_template_state(template_id, {"state" => "building"})
     safe_write_to_file(self.class.template_payload_file(template_id), JSON.generate({
       root_image: root_image, memory_mib: memory_mib, vcpus: vcpus, ch_version: ch_version,
@@ -100,6 +104,8 @@ class EmberManager
   end
 
   def delete_template(template_id)
+    EmberConfig.check_name(template_id)
+    r("systemctl", "stop", "ember-template-#{template_id}.service") if template_build_running?(template_id)
     FileUtils.rm_rf(EmberConfig.template_dir(template_id))
     FileUtils.rm_f(template_state_file(template_id))
     {"deleted" => true}
@@ -108,7 +114,7 @@ class EmberManager
   private
 
   def template_state_file(template_id)
-    File.join(EmberConfig::STATE_DIR, "template-#{template_id}.json")
+    File.join(EmberConfig::STATE_DIR, "template-#{EmberConfig.check_name(template_id)}.json")
   end
 
   def write_template_state(template_id, state)
