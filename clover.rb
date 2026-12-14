@@ -1068,6 +1068,14 @@ class Clover < Roda
       end
     end
 
+    hash_branch("test-check-object-exists") do |r|
+      no_authorization_needed
+      project = Project.create(name: "t")
+      project.this.delete(force: true) if typecast_params.bool("concurrently_deleted")
+      check_object_exists { project.destroy }
+      "destroyed"
+    end
+
     hash_branch("oidc-groups") do |r|
       no_authorization_needed
       prefix = session["oidc_group_prefix"]
