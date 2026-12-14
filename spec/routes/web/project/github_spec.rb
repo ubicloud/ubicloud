@@ -590,8 +590,9 @@ RSpec.describe Clover, "github" do
       job_path = "#{project.path}/github/#{installation.ubid}/repository/#{repository.ubid}/run/#{today}/456/2/789"
 
       visit "#{project.path}/github/#{installation.ubid}/runner"
-      expect(page.all("th").map(&:text)).to eq ["Repository", "Runner", "Workflow Job", "", "", ""]
-      within("#runner-#{runner_without_job.ubid}") { expect(page).to have_no_link "Metrics" }
+      expect(page.all("th").map(&:text)).to eq ["Repository", "Runner", "Workflow Job", "", ""]
+      expect(page.all("#runner-#{runner_with_job.ubid} td:last-child [title]").map { it[:title] }).to eq ["Metrics", "Terminate"]
+      expect(page.all("#runner-#{runner_without_job.ubid} td:last-child [title]").map { it[:title] }).to eq ["Terminate"]
       within("#runner-#{runner_with_job.ubid}") { click_link "Metrics" }
 
       expect(page).to have_current_path("#{job_path}/charts")
@@ -603,11 +604,13 @@ RSpec.describe Clover, "github" do
     end
 
     it "shows no metrics links for active runners when the project does not enable runner metrics" do
-      Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name)
+      now = Time.now
+      runner = Prog::Github::GithubRunnerNexus.assemble(installation, label: "ubicloud", repository_name: repository.name).subject
+      runner.update(run_id: 456, run_attempt: 2, job_id: 789, workflow_name: "CI", job_name: "test", status: "in_progress", ready_at: now - 40, job_created_at: now - 60, job_started_at: now - 30)
+      GithubActiveWorkflowRun.create(installation_id: installation.id, repository_id: repository.id, repository_name: repository.name, create_date: now.utc.to_date, run_id: 456, run_attempt: 2, event: "push", status: "in_progress", run_started_at: now - 60, display_title: "Fix bug", actor_login: "octocat", cache_scope: "main")
 
       visit "#{project.path}/github/#{installation.ubid}/runner"
-      expect(page.all("th").map(&:text)).to eq ["Repository", "Runner", "Workflow Job", "", ""]
-      expect(page).to have_no_link "Metrics"
+      expect(page.all("#runner-#{runner.ubid} td:last-child [title]").map { it[:title] }).to eq ["Terminate"]
     end
   end
 

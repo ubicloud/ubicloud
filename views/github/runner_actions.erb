@@ -1,0 +1,23 @@
+<%# locals: (runner:, metrics_path:) %>
+
+<div class="flex justify-end gap-2">
+  <% if metrics_path %>
+    <%== part(
+      "components/button",
+      text: nil,
+      link: metrics_path,
+      icon: "hero-chart-pie",
+      type: "secondary",
+      attributes: {"title" => "Metrics"}
+    ) %>
+  <% end %>
+
+  <%== part(
+    "components/delete_button",
+    url: "#{path(@installation)}/runner/#{runner.ubid}",
+    text: nil,
+    icon: "hero-x-circle",
+    confirmation_message: "Are you sure to terminate this runner?\nThis will cancel its current job and permanently delete all its data.",
+    attributes: {"title" => "Terminate"}
+  ) %>
+</div>

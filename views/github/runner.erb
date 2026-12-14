@@ -62,7 +62,7 @@
 
   <%== part(
     "components/table_card",
-    headers: ["Repository", "Runner", "Workflow Job", "", *("" if @project.get_ff_github_runner_metrics), ""],
+    headers: ["Repository", "Runner", "Workflow Job", "", ""],
     rows:
       @runners.map do |runner|
         family = runner.vm&.family || runner.label_data["family"]
@@ -132,21 +132,9 @@
             else
               ""
             end,
-            *([job_link ? ["Metrics", {link: "#{job_link}/charts"}] : ""] if @project.get_ff_github_runner_metrics),
             [
-              "delete_button",
-              {
-                component: {
-                  url: "#{@project.path}/github/#{@installation.ubid}/runner/#{runner.ubid}",
-                  text: nil,
-                  icon: "hero-x-circle",
-                  confirmation_message: "Are you sure to terminate this runner?\nThis will cancel its current job and permanently delete all its data.",
-                  attributes: {
-                    "title" => "Terminate",
-                  }
-                },
-                extra_class: "text-right"
-              }
+              part("github/runner_actions", runner:, metrics_path: ("#{job_link}/charts" if job_link && @project.get_ff_github_runner_metrics)),
+              {escape: false}
             ]
           ],
           { id: "runner-#{runner.ubid}" }
