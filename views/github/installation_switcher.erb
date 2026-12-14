@@ -1,0 +1,60 @@
+<div id="installation-switcher" class="group dropdown relative inline-block max-w-full">
+  <h2>
+    <button
+      type="button"
+      class="
+        flex max-w-full items-center gap-x-3 rounded-md text-2xl font-bold leading-7 text-gray-900 sm:text-3xl
+        sm:tracking-tight hover:text-gray-700
+      "
+    >
+      <img
+        src="https://github.com/<%= @installation.name %>.png?size=64"
+        alt=""
+        class="size-8 shrink-0 rounded-lg drop-shadow-sm"
+      >
+
+      <span class="truncate"><%= @installation.name %></span>
+      <%== part("components/icon", name: "hero-chevron-up-down", classes: "size-6 shrink-0 text-gray-400") %>
+    </button>
+  </h2>
+
+  <div
+    class="
+      hidden opacity-0 scale-95 group-[.active]:block group-[.active]:opacity-100 group-[.active]:scale-100
+      transition ease-out duration-100 absolute left-0 z-10 mt-2 w-72 origin-top-left divide-y divide-gray-100
+      rounded-md bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none
+    "
+    role="menu"
+    tabindex="-1"
+  >
+    <div>
+      <% @project.github_installations.each do |ins| %>
+        <div class="hover:bg-gray-50" role="none">
+          <a href="<%= path(ins) %>/runner" class="flex items-center px-4 py-3 text-sm leading-6 text-gray-700">
+            <img
+              src="https://github.com/<%= ins.name %>.png?size=64"
+              alt=""
+              class="mr-2 size-6 shrink-0 rounded-lg drop-shadow-sm"
+            >
+
+            <span class="<%= "font-semibold" if ins.id == @installation.id %>"><%= ins.name %></span>
+          </a>
+        </div>
+      <% end %>
+    </div>
+
+    <div>
+      <div class="hover:bg-gray-50">
+        <a
+          href="<%= @project.path %>/github/create"
+          class="flex items-center px-4 py-3 text-sm leading-6 text-gray-700"
+        >
+          <div class="mr-2 size-6 shrink-0 rounded-lg bg-gray-400 flex items-center justify-center drop-shadow-sm">
+            <%== part("components/icon", name: "github", classes: "size-4 text-white") %>
+          </div>
+          Connect New Account
+        </a>
+      </div>
+    </div>
+  </div>
+</div>

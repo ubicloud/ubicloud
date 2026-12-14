@@ -186,12 +186,15 @@ RSpec.describe Clover, "github" do
       ins2 = GithubInstallation.create(installation_id: 222, name: "test-org", type: "Organization", project_id: project.id)
 
       visit "#{project.path}/github/#{ins1.ubid}/runner"
+      expect(page).to have_css "#installation-switcher h2", exact_text: "test-user"
+      expect(page).to have_link "Connect New Account", href: "#{project.path}/github/create"
 
       click_link "test-org"
 
       expect(page.status_code).to eq(200)
       expect(page).to have_current_path("#{project.path}/github/#{ins2.ubid}/runner", ignore_query: true)
       expect(page.title).to eq("Ubicloud - Active Runners")
+      expect(page).to have_css "#installation-switcher h2", exact_text: "test-org"
 
       click_link "test-user"
 
