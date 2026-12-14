@@ -179,22 +179,38 @@ end
     end
 
     DB.instance_variable_set(:@disallow_transactions, false)
+    DB.instance_variable_set(:@disallow_modifications, false)
     DB.extend(Module.new do
       def disallow_transactions?
         @disallow_transactions
       end
 
+      def disallow_modifications?
+        @disallow_modifications
+      end
+
+      def allow_modifications!
+        @disallow_modifications = false
+      end
+
       def allow_transactions!
-        @disallow_transactions = false
+        @disallow_transactions = @disallow_modifications = false
       end
 
       def disallow_transactions!(label)
-        @disallow_transactions = label
+        @disallow_transactions = @disallow_modifications = label
       end
 
       def transaction(opts = Sequel::OPTS)
         if (label = disallow_transactions?) && !opts[:skip_transaction]
           raise InvalidTransactionUse, "Transactions not allowed between label start and start_transaction call in this prog label (#{label})"
+        end
+        super
+      end
+
+      def execute(sql, ...)
+        if (label = disallow_modifications?) && (md = /\b(INSERT|UPDATE|DELETE)\b/.match(sql))
+          raise InvalidTransactionUse, "#{md[1]} is not allowed between label start and start_transaction call in this prog label (#{label})"
         end
         super
       end
@@ -227,6 +243,10 @@ end
       end
     end)
 
+    def allow_database_modifications!
+      DB.allow_modifications!
+    end
+
     def check_snap_empty!
       if @snap.changes_to_apply?
         raise InvalidTransactionUse, "sem_snap has semaphore decrements to apply, start a transaction before decrementing semaphores"
@@ -241,6 +261,7 @@ end
   else
     def check_snap_empty!
     end
+    alias_method :allow_database_modifications!, :check_snap_empty!
 
     def start_transaction(&block)
       throw :prog_return, block
