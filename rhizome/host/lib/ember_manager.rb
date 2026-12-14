@@ -61,10 +61,16 @@ class EmberManager
     end
   end
 
-  def build_template(template_id, root_image:, memory_mib:, vcpus:, ch_version:)
-    EmberConfig.check_name(root_image)
+  # The data image is not attached to the build, but a copy is only of use
+  # on a host that also has it, to back new embers' volumes.
+  def build_template(template_id, root_image:, data_image:, memory_mib:, vcpus:, ch_version:)
     state = read_template_state(template_id)
     return state if state["state"] == "ready" || template_build_running?(template_id)
+
+    missing = [root_image, data_image].reject { |image| File.exist?(image_path(image)) }
+    unless missing.empty?
+      return write_template_state(template_id, {"state" => "failed", "detail" => "missing images: #{missing.join(", ")}"})
+    end
 
     write_template_state(template_id, {"state" => "building"})
     safe_write_to_file(self.class.template_payload_file(template_id), JSON.generate({
@@ -106,8 +112,13 @@ class EmberManager
   def delete_template(template_id)
     EmberConfig.check_name(template_id)
     r("systemctl", "stop", "ember-template-#{template_id}.service") if template_build_running?(template_id)
-    FileUtils.rm_rf(EmberConfig.template_dir(template_id))
-    FileUtils.rm_f(template_state_file(template_id))
+    dir = EmberConfig.template_dir(template_id)
+    FileUtils.rm_r(dir) if File.exist?(dir)
+    [template_state_file(template_id), self.class.template_payload_file(template_id)].each do |file|
+      File.unlink(file)
+    rescue Errno::ENOENT
+      nil
+    end
     {"deleted" => true}
   end
 
@@ -120,11 +131,16 @@ class EmberManager
   def write_template_state(template_id, state)
     FileUtils.mkdir_p(EmberConfig::STATE_DIR)
     safe_write_to_file(template_state_file(template_id), JSON.generate(state))
+    state
   end
 
   def read_template_state(template_id)
     path = template_state_file(template_id)
     File.exist?(path) ? JSON.parse(File.read(path)) : {"state" => "absent"}
+  end
+
+  def image_path(name)
+    File.join(EmberConfig::IMAGE_ROOT, "#{EmberConfig.check_name(name)}.raw")
   end
 
   def template_build_running?(template_id)
@@ -147,7 +163,9 @@ class EmberManager
     FileUtils.rm_rf(dir)
 
     begin
-      vm.boot(root_image: File.join(EmberConfig::IMAGE_ROOT, "#{root_image}.raw"), memory_mib: memory_mib, vcpus: vcpus)
+      # A build killed before it could clean up leaves its VM in the slot.
+      vm.shutdown
+      vm.boot(root_image: image_path(root_image), memory_mib: memory_mib, vcpus: vcpus)
       vm.wait_serial("CELL-TEMPLATE-READY", timeout: 300)
       # The unit that printed the marker exits right after it, and a clone
       # should not wake up with it still running.
