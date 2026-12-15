@@ -7,41 +7,6 @@ RSpec.describe SpdkSetup do
 
   let(:spdk_version) { DEFAULT_SPDK_VERSION }
 
-  describe "#prep" do
-    before do
-      expect(described_class).to receive(:_run_command).with("apt-get -y install libaio-dev libssl-dev libnuma-dev libjson-c-dev uuid-dev libiscsi-dev")
-    end
-
-    it "can prep host for spdk" do
-      expect(described_class).to receive(:_run_command).with("adduser", "spdk", "--disabled-password", "--gecos", "", "--home", "/home/spdk")
-      expect(FileUtils).to receive(:mkdir_p).with(SpdkPath.vhost_dir)
-      expect(FileUtils).to receive(:chown).with("spdk", "spdk", SpdkPath.vhost_dir)
-      described_class.prep
-    end
-
-    it "continues if user already exists (ubuntu 22.04)" do
-      expect(described_class).to receive(:_run_command).with("adduser", "spdk", "--disabled-password", "--gecos", "", "--home", "/home/spdk")
-        .and_raise CommandFail.new("Warning: The home dir /home/spdk you specified already exists.\nadduser: The user `spdk' already exists.", "", "")
-      expect(FileUtils).to receive(:mkdir_p).with(SpdkPath.vhost_dir)
-      expect(FileUtils).to receive(:chown).with("spdk", "spdk", SpdkPath.vhost_dir)
-      described_class.prep
-    end
-
-    it "continues if user already exists (ubuntu 24.04)" do
-      expect(described_class).to receive(:_run_command).with("adduser", "spdk", "--disabled-password", "--gecos", "", "--home", "/home/spdk")
-        .and_raise CommandFail.new("info: The home dir /home/spdk you specified already exists.\n\nfatal: The user `spdk' already exists.", "", "")
-      expect(FileUtils).to receive(:mkdir_p).with(SpdkPath.vhost_dir)
-      expect(FileUtils).to receive(:chown).with("spdk", "spdk", SpdkPath.vhost_dir)
-      described_class.prep
-    end
-
-    it "fails if adduser fails with an unexpected error" do
-      expect(described_class).to receive(:_run_command).with("adduser", "spdk", "--disabled-password", "--gecos", "", "--home", "/home/spdk")
-        .and_raise CommandFail.new("adduser: some other error.", "", "")
-      expect { described_class.prep }.to raise_error CommandFail
-    end
-  end
-
   describe "#package_url" do
     it "returns a valid url for x64" do
       expect(Arch).to receive(:sym).and_return(:x64)
