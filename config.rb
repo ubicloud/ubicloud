@@ -94,6 +94,9 @@ module Config
 
   override :base_url, "http://localhost:9292", string
   override :admin_url, "http://admin.localhost:9292", string
+  override :docs_url, "https://www.ubicloud.com/docs", string
+  override :terms_of_service_url, "#{Config.docs_url}/about/terms-of-service", string
+  override :privacy_policy_url, "#{Config.docs_url}/about/privacy-policy", string
   override :database_timeout, 10, int
   override :database_timeout_web, Config.database_timeout, int
   override :database_timeout_respirate, Config.database_timeout, int
