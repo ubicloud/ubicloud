@@ -270,7 +270,7 @@ class Invoice < Sequel::Model
       greeting: "Dear #{data.billing_name},",
       body: ["Please find your current invoice ##{data.invoice_number} below.",
         *messages,
-        "If you have any questions, please send us a support request via support@ubicloud.com, and include your invoice number."],
+        "If you have any questions, please send us a support request via #{Config.support_email}, and include your invoice number."],
       button_title: "View Invoice",
       button_link: "#{Config.base_url}#{project.path}/billing#{data.path}",
       attachments: [[filename, pdf]])
@@ -285,7 +285,7 @@ class Invoice < Sequel::Model
         *errors.map { "- #{it}" },
         "The invoice amount of #{data.total} tried be debited from your credit card on file.",
         "To prevent service disruption, please update your payment information within the next two days.",
-        "If you have any questions, please send us a support request via support@ubicloud.com."],
+        "If you have any questions, please send us a support request via #{Config.support_email}."],
       button_title: "Update Payment Method",
       button_link: "#{Config.base_url}#{project.path}/billing")
   end
@@ -299,7 +299,7 @@ class Invoice < Sequel::Model
       body: ["Your Ubicloud invoice ##{data.invoice_number} for #{data.name}, totaling #{data.total}, is still unpaid.",
         "If we don't receive the payment within #{hours} hours, by #{deadline.strftime("%B %-d, %Y at %H:%M UTC")}, we will suspend your account and delete your resources.",
         "You can pay the invoice or update your payment method on the billing page of your project.",
-        "If you have any questions, please send us a support request via support@ubicloud.com, and include your invoice number."],
+        "If you have any questions, please send us a support request via #{Config.support_email}, and include your invoice number."],
       button_title: "Pay Invoice",
       button_link: "#{Config.base_url}#{project.path}/billing")
     deadline
