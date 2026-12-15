@@ -309,6 +309,13 @@ module Config
 
   # Rollouts
   optional :rollouts_project_id, uuid
+  # Locations that boot image and rhizome rollouts update. Boot image rollouts
+  # update them in this order. Defaults to github-runners, hetzner-fsn1,
+  # hetzner-hel1 and leaseweb-wdc02.
+  override :rollout_stage_location_ids, "6b9ef786-b842-8420-8c65-c25e3d4bdf3d,caa7a807-36c5-8420-a75c-f906839dad71,1f214853-0bc4-8020-b910-dffb867ef44f,e0865080-9a3d-8020-a812-f5817c7afe7f", array(uuid)
+  # Locations where a rhizome rollout first updates a single host and tests it
+  # with a new VM. Defaults to hetzner-fsn1 and leaseweb-wdc02.
+  override :rollout_rhizome_initial_location_ids, "caa7a807-36c5-8420-a75c-f906839dad71,e0865080-9a3d-8020-a812-f5817c7afe7f", array(uuid)
 
   # Load Balancer
   optional :load_balancer_service_project_id, uuid
