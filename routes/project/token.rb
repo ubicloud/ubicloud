@@ -87,6 +87,13 @@ class Clover
                   action_id = nil if action_id == ""
                   object_id = nil if object_id == ""
 
+                  if action_id
+                    next unless (action_id = UBID.to_uuid(action_id))
+                  end
+                  if object_id
+                    next unless (object_id = UBID.to_uuid(object_id))
+                  end
+
                   if ubid == "template"
                     next if deleted == "true" || (action_id.nil? && object_id.nil?)
                     ace = AccessControlEntry.new(project_id: @project.id, subject_id: token.id)
@@ -100,7 +107,7 @@ class Clover
                     end
                     audit_action = "update"
                   end
-                  ace.update_from_ubids(action_id:, object_id:)
+                  ace.update(action_id:, object_id:)
                   audit_log(ace, audit_action, [token, action_id, object_id])
                 end
               end
