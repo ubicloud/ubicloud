@@ -1019,8 +1019,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   label def wait_vm_destroy
-    register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying") if vm&.prevent_destroy_set?
-    nap 10 unless vm.nil?
+    unless vm.nil?
+      # The VM strand has its own destroy deadline, so a stuck VM pages once.
+      register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying")
+      nap 10
+    end
 
     if github_runner.job_id && github_runner.runner_id && github_runner.run_id && github_runner.completed_at
       unless (workflow_run_create_date = github_runner.workflow_run_create_date)

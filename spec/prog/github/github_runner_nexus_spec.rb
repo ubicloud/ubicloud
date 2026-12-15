@@ -2520,18 +2520,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
   end
 
   describe "#wait_vm_destroy" do
-    it "naps if vm not destroyed yet" do
+    it "extends the deadline and naps if vm not destroyed yet" do
+      refresh_frame(nx, new_values: {"deadline_target" => nil, "deadline_at" => (now + 60).to_s})
       expect { nx.wait_vm_destroy }.to nap(10)
-    end
-
-    it "extends deadline if vm prevents destroy" do
-      expect(runner.vm).to receive(:prevent_destroy_set?).and_return(true)
-      expect(nx).to receive(:register_deadline).with(nil, 15 * 60, allow_extension: true, message: "finish destroying")
-      expect { nx.wait_vm_destroy }.to nap(10)
+      expect(Time.new(nx.frame["deadline_at"])).to eq(now + 15 * 60)
     end
 
     it "pops if vm destroyed" do
-      expect(nx).to receive(:vm).and_return(nil).twice
+      expect(nx).to receive(:vm).and_return(nil)
       expect(runner).to receive(:destroy)
 
       expect { nx.wait_vm_destroy }.to exit({"msg" => "github runner deleted"})
@@ -2548,7 +2544,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       before do
         GithubCompletedWorkflowJob.create_partition(workflow_run_create_date)
         runner.update(repository_id: workflow_run.repository_id, job_id: 789, run_id: 456, run_attempt: 2, head_branch: "main", workflow_name: "CI", job_name: "test", job_created_at: now + 5, job_started_at: now + 25, job_completed_at: now + 95, status: "completed", conclusion: "success", ready_at: now + 30, completed_at: now + 100.25, billed_vm_size: "standard-4")
-        expect(nx).to receive(:vm).and_return(nil).twice
+        expect(nx).to receive(:vm).and_return(nil)
       end
 
       def completed_jobs
