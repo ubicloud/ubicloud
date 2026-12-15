@@ -233,7 +233,7 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
 
     params["storage_volumes"].reject { _1["read_only"] }.each { |params|
       volume = StorageVolume.new(@vm_name, params)
-      volume.purge_spdk_artifacts
+      volume.purge_vhost_backend
       storage_roots.append(volume.storage_root)
     }
 
@@ -766,10 +766,6 @@ DNSMASQ_SERVICE
     storage_volumes = storage_params.map { |params| StorageVolume.new(@vm_name, params) }
     writable_volumes = storage_volumes.reject(&:read_only)
 
-    spdk_services = writable_volumes.filter_map { |volume| volume.spdk_service }.uniq
-    spdk_after = spdk_services.map { |s| "After=#{s}" }.join("\n")
-    spdk_requires = spdk_services.map { |s| "Requires=#{s}" }.join("\n")
-
     vhost_user_block_services = writable_volumes.filter_map { |volume| volume.vhost_user_block_service }
     vhost_user_block_after = vhost_user_block_services.map { |s| "After=#{s}" }.join("\n")
     vhost_user_block_requires = vhost_user_block_services.map { |s| "Requires=#{s}" }.join("\n")
@@ -793,10 +789,8 @@ DNSMASQ_SERVICE
       [Unit]
       Description=#{@vm_name}
       After=network.target
-      #{spdk_after}
       #{vhost_user_block_after}
       After=#{@vm_name}-dnsmasq.service
-      #{spdk_requires}
       #{vhost_user_block_requires}
       Wants=#{@vm_name}-dnsmasq.service
       #{runner_metrics_wants}

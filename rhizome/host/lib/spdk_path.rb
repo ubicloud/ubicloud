@@ -15,14 +15,6 @@ module SpdkPath
     File.join("", "var", "storage", "vhost")
   end
 
-  def self.vhost_sock(controller)
-    File.join(vhost_dir, controller)
-  end
-
-  def self.vhost_controller(vm_name, disk_index)
-    "#{vm_name}_#{disk_index}"
-  end
-
   def self.hugepages_dir(spdk_version)
     # Hugepages path can't have any "-" characters. This is because mount
     # service name should match the path, and the "-" s in mount service name

@@ -52,13 +52,6 @@ RSpec.describe StorageVolume do
   let(:disk_file) {
     "/var/storage/test/2/disk.raw"
   }
-  let(:rpc_client) {
-    instance_double(SpdkRpc)
-  }
-
-  before do
-    allow(encrypted_sv).to receive(:rpc_client).and_return(rpc_client)
-  end
 
   it "raises error if trying to create unencrypted non-read-only volume" do
     expect { described_class.new("test", {"encrypted" => false}) }.to raise_error RuntimeError, "unencrypted non-read-only volumes are not supported"
@@ -69,74 +62,11 @@ RSpec.describe StorageVolume do
   end
 
   describe "#prep" do
-    it "fails if bdev_ubi is set but no image is provided" do
-      sv = described_class.new("test", {
-        "disk_index" => 2,
-        "device_id" => "xyz01",
-        "encrypted" => true,
-        "size_gib" => 12,
-        "use_bdev_ubi" => true,
-      })
-      expect(File).to receive(:exist?).with("/var/storage").and_return(true)
-      expect(FileUtils).to receive(:mkdir_p).with("/var/storage/test/2")
-      expect(FileUtils).to receive(:chown).with("test", "test", "/var/storage/test/2")
-      expect(sv).to receive(:generate_data_encryption_key).and_return({cipher: "AES_XTS", key: "k1", key2: "k2"})
-      expect(sv).to receive(:store_spdk_data_encryption_key)
-      expect { sv.prep("kws") }.to raise_error("bdev_ubi requires a base image")
-    end
-
-    it "calls create_ubi_writespace for bdev_ubi volumes" do
-      sv = described_class.new("test", {
-        "disk_index" => 2,
-        "device_id" => "xyz01",
-        "encrypted" => true,
-        "size_gib" => 12,
-        "image" => "kubuntu",
-        "use_bdev_ubi" => true,
-      })
-      encryption_key = {cipher: "AES_XTS", key: "k1", key2: "k2"}
-      expect(FileUtils).to receive(:mkdir_p).with("/var/storage/test/2")
-      expect(FileUtils).to receive(:chown).with("test", "test", "/var/storage/test/2")
-      expect(File).to receive(:exist?).with("/var/storage").and_return(true)
-      expect(sv).to receive(:verify_imaged_disk_size)
-      expect(sv).to receive(:generate_data_encryption_key).and_return(encryption_key)
-      expect(sv).to receive(:store_spdk_data_encryption_key).with(encryption_key, "kws")
-      expect(sv).to receive(:create_ubi_writespace).with(encryption_key)
-      sv.prep("kws")
-    end
-
-    it "can prep a non-imaged encrypted disk" do
-      key_wrapping_secrets = "key_wrapping_secrets"
-      encryption_key = {cipher: "AES_XTS", key: "k1", key2: "k2"}
-      vol = described_class.new("test", {"disk_index" => 1, "encrypted" => true})
-      expect(FileUtils).to receive(:mkdir_p).with("/var/storage/test/1")
-      expect(FileUtils).to receive(:chown).with("test", "test", "/var/storage/test/1")
-      expect(File).to receive(:exist?).with("/var/storage").and_return(true)
-      expect(vol).to receive(:generate_data_encryption_key).and_return(encryption_key)
-      expect(vol).to receive(:store_spdk_data_encryption_key).with(encryption_key, key_wrapping_secrets)
-      expect(vol).to receive(:create_empty_disk_file).with(no_args)
-      vol.prep(key_wrapping_secrets)
-    end
-
     it "fails if storage root doesn't exist" do
       dev_path = "/var/storage/devices/dev01"
       vol = described_class.new("test", {"disk_index" => 1, "encrypted" => true, "storage_device" => "dev01"})
       expect(File).to receive(:exist?).with(dev_path).and_return(false)
       expect { vol.prep(nil) }.to raise_error RuntimeError, "Storage device directory doesn't exist: #{dev_path}"
-    end
-
-    it "can prep an encrypted imaged disk" do
-      encryption_key = "test_key"
-      key_wrapping_secrets = "key_wrapping_secrets"
-      expect(FileUtils).to receive(:mkdir_p).with("/var/storage/test/2")
-      expect(FileUtils).to receive(:chown).with("test", "test", "/var/storage/test/2")
-      expect(File).to receive(:exist?).with("/var/storage").and_return(true)
-      expect(encrypted_sv).to receive(:verify_imaged_disk_size).with(no_args)
-      expect(encrypted_sv).to receive(:generate_data_encryption_key).and_return(encryption_key)
-      expect(encrypted_sv).to receive(:store_spdk_data_encryption_key).with(encryption_key, key_wrapping_secrets)
-      expect(encrypted_sv).to receive(:create_empty_disk_file)
-      expect(encrypted_sv).to receive(:encrypted_image_copy).with(encryption_key, image_path)
-      encrypted_sv.prep(key_wrapping_secrets)
     end
 
     it "can prep an encrypted imaged disk with vhost backend" do
@@ -158,44 +88,6 @@ RSpec.describe StorageVolume do
   end
 
   describe "#start" do
-    it "can start an encrypted storage volume" do
-      encryption_key = "test_key"
-      key_wrapping_secrets = "key_wrapping_secrets"
-      expect(encrypted_sv).to receive(:read_data_encryption_key).with(key_wrapping_secrets).and_return(encryption_key)
-      expect(encrypted_sv).to receive(:setup_spdk_bdev).with(encryption_key)
-      expect(encrypted_sv).to receive(:set_qos_limits).with(no_args)
-      expect(encrypted_sv).to receive(:setup_spdk_vhost).with(no_args)
-      encrypted_sv.start(key_wrapping_secrets)
-    end
-
-    it "retries after purging if spdk artifacts exist" do
-      encryption_key = "test_key"
-      key_wrapping_secrets = "key_wrapping_secrets"
-      expect(encrypted_sv).to receive(:read_data_encryption_key).with(key_wrapping_secrets).and_return(encryption_key)
-      expect(encrypted_sv).to receive(:setup_spdk_bdev).with(encryption_key).and_return(nil, nil)
-      expect(encrypted_sv).to receive(:set_qos_limits).with(no_args).and_return(nil, nil)
-      expect(encrypted_sv).to receive(:setup_spdk_vhost).with(no_args).and_invoke(
-        -> { raise SpdkExists.new("Device Exists", -17) },
-        -> {},
-      )
-      expect(encrypted_sv).to receive(:purge_spdk_artifacts)
-      encrypted_sv.start(key_wrapping_secrets)
-    end
-
-    it "doesn't retry more than once" do
-      encryption_key = "test_key"
-      key_wrapping_secrets = "key_wrapping_secrets"
-      expect(encrypted_sv).to receive(:read_data_encryption_key).with(key_wrapping_secrets).and_return(encryption_key)
-      expect(encrypted_sv).to receive(:setup_spdk_bdev).with(encryption_key).and_return(nil, nil)
-      expect(encrypted_sv).to receive(:set_qos_limits).with(no_args).and_return(nil, nil)
-      expect(encrypted_sv).to receive(:setup_spdk_vhost).with(no_args).and_invoke(
-        -> { raise SpdkExists.new("Device Exists", -17) },
-        -> { raise SpdkExists.new("Device Exists", -17) },
-      )
-      expect(encrypted_sv).to receive(:purge_spdk_artifacts)
-      expect { encrypted_sv.start(key_wrapping_secrets) }.to raise_error SpdkExists
-    end
-
     it "can start an encrypted storage volume with vhost backend" do
       key_wrapping_secrets = "key_wrapping_secrets"
       expect(encrypted_vhost_sv).to receive(:vhost_backend_start).with(key_wrapping_secrets)
@@ -208,44 +100,14 @@ RSpec.describe StorageVolume do
     end
   end
 
-  describe "#purge_spdk_artifacts" do
-    it "can purge an encrypted disk" do
-      expect(rpc_client).to receive(:vhost_delete_controller).with("test_2")
-      expect(rpc_client).to receive(:bdev_crypto_delete).with("xyz01")
-      expect(rpc_client).to receive(:bdev_aio_delete).with("xyz01_aio")
-      expect(rpc_client).to receive(:accel_crypto_key_destroy).with("xyz01_key")
-      expect(FileUtils).to receive(:rm_r).with("/var/storage/vhost/test_2")
-
-      encrypted_sv.purge_spdk_artifacts
-    end
-
-    it "can purge a bdev_ubi disk" do
-      sv = described_class.new("test", {
-        "disk_index" => 2,
-        "device_id" => "xyz01",
-        "encrypted" => true,
-        "use_bdev_ubi" => true,
-        "image" => "kubuntu",
-      })
-      rpc = instance_double(SpdkRpc)
-      expect(sv).to receive(:rpc_client).and_return(rpc).at_least(:once)
-      expect(rpc).to receive(:vhost_delete_controller).with("test_2")
-      expect(rpc).to receive(:bdev_ubi_delete).with("xyz01")
-      expect(rpc).to receive(:bdev_crypto_delete).with("xyz01_base")
-      expect(rpc).to receive(:bdev_aio_delete).with("xyz01_aio")
-      expect(rpc).to receive(:accel_crypto_key_destroy).with("xyz01_key")
-      expect(FileUtils).to receive(:rm_r).with("/var/storage/vhost/test_2")
-
-      sv.purge_spdk_artifacts
-    end
-
+  describe "#purge_vhost_backend" do
     it "can purge a vhost backend service" do
       expect(encrypted_vhost_sv).to receive(:_run_command).with("systemctl", "stop", "test-2-storage.service")
       expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system/test-2-storage.service")
       expect(FileUtils).to receive(:rm_r).with("/etc/systemd/system.control/test-2-storage.service.d").and_raise(Errno::ENOENT)
       expect(FileUtils).to receive(:rm_r).with("/var/storage/test/2/vhost.sock")
 
-      encrypted_vhost_sv.purge_spdk_artifacts
+      encrypted_vhost_sv.purge_vhost_backend
     end
   end
 
@@ -258,69 +120,6 @@ RSpec.describe StorageVolume do
       expect(result).to have_key(:key2)
       expect(result[:key].length).to eq(64)
       expect(result[:key2].length).to eq(64)
-    end
-  end
-
-  describe "#store_spdk_data_encryption_key" do
-    it "can store spdk data encryption key" do
-      key_file = "/var/storage/test/2/data_encryption_key.json"
-      key_wrapping_secrets = {
-        "algorithm" => "aes-256-gcm",
-        "key" => Base64.strict_encode64("01234567890123456789012345678901"),
-        "init_vector" => Base64.strict_encode64("012345678901"),
-        "auth_data" => "testauthdata",
-      }
-      encryption_key = {
-        cipher: "AES_XTS",
-        key: "01234567890123456789012345678901",
-        key2: "01234567890123456789012345678901",
-      }
-      expect(FileUtils).to receive(:chown).with("test", "test", key_file)
-      expect(FileUtils).to receive(:chmod).with("u=rw,g=,o=", key_file)
-      expect(encrypted_sv).to receive(:sync_parent_dir).with(key_file)
-      f = instance_double(File)
-      expect(File).to receive(:open).with(key_file, "w").and_yield(f)
-      expect(f).to receive(:write)
-      expect(f).to receive(:fsync)
-      encrypted_sv.store_spdk_data_encryption_key(encryption_key, key_wrapping_secrets)
-    end
-  end
-
-  describe "#read_data_encryption_key" do
-    it "can read data encryption key" do
-      key_file = "/var/storage/test/2/data_encryption_key.json"
-      dek = "123"
-      key_wrapping_secrets = "key_wrapping_secrets"
-      sek = instance_double(StorageKeyEncryption)
-      expect(sek).to receive(:read_encrypted_dek).with(key_file).and_return(dek)
-      expect(StorageKeyEncryption).to receive(:new).with(key_wrapping_secrets).and_return(sek)
-      expect(encrypted_sv.read_data_encryption_key(key_wrapping_secrets)).to eq(dek)
-    end
-  end
-
-  describe "#encrypted_image_copy" do
-    it "can copy an image to an encrypted volume" do
-      encryption_key = {cipher: "aes_xts", key: "key1value", key2: "key2value"}
-      expect(encrypted_sv).to receive(:_run_command).with("/opt/spdk-/bin/spdk_dd", "--config", "/dev/stdin", "--disable-cpumask-locks", "--rpc-socket", "/var/tmp/spdk_dd.sock.test", "--if", "/var/storage/images/kubuntu.raw", "--ob", "crypt0", "--bs=2097152", stdin: /{.*}/)
-      encrypted_sv.encrypted_image_copy(encryption_key, image_path)
-    end
-
-    it "includes count parameter when specified" do
-      encryption_key = {cipher: "aes_xts", key: "key1value", key2: "key2value"}
-      expect(encrypted_sv).to receive(:_run_command).with("/opt/spdk-/bin/spdk_dd", "--config", "/dev/stdin", "--disable-cpumask-locks", "--rpc-socket", "/var/tmp/spdk_dd.sock.test", "--if", "/var/storage/images/kubuntu.raw", "--ob", "crypt0", "--bs=2097152", "--count", "4", stdin: /{.*}/)
-      encrypted_sv.encrypted_image_copy(encryption_key, image_path, count: 4)
-    end
-  end
-
-  describe "#spdk_service" do
-    it "returns spdk service name when spdk_version is set" do
-      sv = described_class.new("test", {
-        "disk_index" => 2,
-        "device_id" => "xyz01",
-        "encrypted" => true,
-        "spdk_version" => "v23.09-ubi-0.3",
-      })
-      expect(sv.send(:spdk_service)).to eq("spdk-v23.09-ubi-0.3.service")
     end
   end
 
@@ -391,94 +190,8 @@ RSpec.describe StorageVolume do
     it "can set disk file permissions" do
       expect(FileUtils).to receive(:chown).with("test", "test", disk_file)
       expect(FileUtils).to receive(:chmod).with("u=rw,g=r,o=", disk_file)
-      expect(encrypted_sv).to receive(:_run_command).with("setfacl", "-m", "u:spdk:rw", "/var/storage/test/2/disk.raw")
 
       encrypted_sv.set_disk_file_permissions
-    end
-  end
-
-  describe "#setup_spdk_bdev" do
-    it "can setup encrypted spdk bdev" do
-      bdev = "xyz01"
-      encryption_key = {cipher: "aes_xts", key: "key1value", key2: "key2value"}
-      expect(rpc_client).to receive(:accel_crypto_key_create).with("#{bdev}_key", "aes_xts", "key1value", "key2value")
-      expect(rpc_client).to receive(:bdev_aio_create).with("#{bdev}_aio", disk_file, 512)
-      expect(rpc_client).to receive(:bdev_crypto_create).with(bdev, "#{bdev}_aio", "#{bdev}_key")
-      encrypted_sv.setup_spdk_bdev(encryption_key)
-    end
-
-    it "can setup bdev_ubi spdk bdev" do
-      sv = described_class.new("test", {
-        "disk_index" => 2,
-        "device_id" => "xyz01",
-        "encrypted" => true,
-        "use_bdev_ubi" => true,
-        "image" => "kubuntu",
-      })
-      rpc = instance_double(SpdkRpc)
-      expect(sv).to receive(:rpc_client).and_return(rpc).at_least(:once)
-      encryption_key = {cipher: "aes_xts", key: "key1value", key2: "key2value"}
-      expect(rpc).to receive(:accel_crypto_key_create).with("xyz01_key", "aes_xts", "key1value", "key2value")
-      expect(rpc).to receive(:bdev_aio_create).with("xyz01_aio", disk_file, 512)
-      expect(rpc).to receive(:bdev_crypto_create).with("xyz01_base", "xyz01_aio", "xyz01_key")
-      expect(rpc).to receive(:bdev_ubi_create).with("xyz01", "xyz01_base", "/var/storage/images/kubuntu.raw")
-      sv.setup_spdk_bdev(encryption_key)
-    end
-  end
-
-  describe "#set_qos_limits" do
-    it "can set qos limits" do
-      sv = described_class.new("test", {
-        "disk_index" => 1,
-        "device_id" => "xyz01",
-        "max_read_mbytes_per_sec" => 200,
-        "max_write_mbytes_per_sec" => 300,
-        "encrypted" => true,
-      })
-      rpc_client = instance_double(SpdkRpc)
-      expect(sv).to receive(:rpc_client).and_return(rpc_client)
-      expect(rpc_client).to receive(:bdev_set_qos_limit).with(
-        "xyz01", r_mbytes_per_sec: 200, w_mbytes_per_sec: 300,
-      )
-      sv.set_qos_limits
-    end
-
-    it "doesn't set qos limits if none are provided" do
-      sv = described_class.new("test", {
-        "disk_index" => 1,
-        "device_id" => "xyz01",
-        "encrypted" => true,
-      })
-      expect(sv).not_to receive(:rpc_client)
-      sv.set_qos_limits
-    end
-  end
-
-  describe "#setup_spdk_vhost" do
-    it "can setup spdk vhost" do
-      device_id = "xyz01"
-      spdk_vhost_sock = "/var/storage/vhost/test_2"
-      vm_vhost_sock = "/var/storage/test/2/vhost.sock"
-
-      expect(rpc_client).to receive(:vhost_create_blk_controller).with("test_2", device_id).at_least(:once)
-      expect(FileUtils).to receive(:chmod).with("u=rw,g=r,o=", spdk_vhost_sock)
-      expect(FileUtils).to receive(:ln_s).with(spdk_vhost_sock, vm_vhost_sock)
-      expect(FileUtils).to receive(:chown).with("test", "test", vm_vhost_sock)
-      expect(encrypted_sv).to receive(:_run_command).with("setfacl", "-m", "u:test:rw", "/var/storage/vhost/test_2")
-
-      encrypted_sv.setup_spdk_vhost
-    end
-  end
-
-  describe "#verify_imaged_disk_size" do
-    it "can verify imaged disk size" do
-      expect(File).to receive(:size).and_return(2 * 2**30)
-      encrypted_sv.verify_imaged_disk_size
-    end
-
-    it "fails if disk size is less than image file size" do
-      expect(File).to receive(:size).and_return(15 * 2**30)
-      expect { encrypted_sv.verify_imaged_disk_size }.to raise_error RuntimeError, "Image size greater than requested disk size"
     end
   end
 
@@ -488,7 +201,6 @@ RSpec.describe StorageVolume do
       expect(sv.storage_root).to eq("/var/storage/devices/nvme0/vm12345")
       expect(sv.storage_dir).to eq("/var/storage/devices/nvme0/vm12345/3")
       expect(sv.disk_file).to eq("/var/storage/devices/nvme0/vm12345/3/disk.raw")
-      expect(sv.data_encryption_key_path).to eq("/var/storage/devices/nvme0/vm12345/3/data_encryption_key.json")
       expect(sv.vhost_sock).to eq("/var/storage/devices/nvme0/vm12345/3/vhost.sock")
     end
 
@@ -497,7 +209,6 @@ RSpec.describe StorageVolume do
       expect(sv.storage_root).to eq("/var/storage/vm12345")
       expect(sv.storage_dir).to eq("/var/storage/vm12345/3")
       expect(sv.disk_file).to eq("/var/storage/vm12345/3/disk.raw")
-      expect(sv.data_encryption_key_path).to eq("/var/storage/vm12345/3/data_encryption_key.json")
       expect(sv.vhost_sock).to eq("/var/storage/vm12345/3/vhost.sock")
     end
   end
@@ -908,14 +619,6 @@ RSpec.describe StorageVolume do
     end
   end
 
-  describe "#rpc_client accessor" do
-    it "returns a SpdkRpc instance" do
-      sv = described_class.new("myvm", {"disk_index" => 0, "encrypted" => true})
-      expect(SpdkRpc).to receive(:new).and_call_original
-      expect(sv.send(:rpc_client)).to be_a(SpdkRpc)
-    end
-  end
-
   describe "#vhost_user_block_service" do
     it "returns the service name" do
       sv = described_class.new("a'b", {
@@ -1100,15 +803,6 @@ RSpec.describe StorageVolume do
       expect(Dir).to receive(:[]).with("/dev/disk/by-id/*").and_return([])
       expect(File).to receive(:stat).with("storage_path").and_return(instance_double(File::Stat, dev_major: 8, dev_minor: 0))
       expect { encrypted_sv.persistent_device_id("storage_path") }.to raise_error RuntimeError, "No persistent device ID found for storage path: storage_path"
-    end
-  end
-
-  describe "#create_ubi_writespace" do
-    it "creates larger disk and clears metadata section" do
-      encryption_key = {cipher: "AES_XTS", key: "k1", key2: "k2"}
-      expect(encrypted_sv).to receive(:create_empty_disk_file).with(disk_size_mib: 12 * 1024 + 16)
-      expect(encrypted_sv).to receive(:encrypted_image_copy).with(encryption_key, "/dev/zero", block_size: 2097152, count: 4)
-      encrypted_sv.create_ubi_writespace(encryption_key)
     end
   end
 
