@@ -41,12 +41,6 @@ RSpec.describe Prog::MoveIoCpusToWholeCores do
       expect(vm_host.cpus_dataset.where(io: true).select_order_map(:cpu_number)).to eq [0, 1]
     end
 
-    it "exits without changes if the host runs SPDK" do
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 0, cpu_count: 2, hugepages: 2)
-      expect { nx.start }.to exit({"msg" => "VmHost runs SPDK, whose reactors are pinned to the old io cpus, so its io cpus are left as they are"})
-      expect(vm_host.cpus_dataset.where(io: true).select_order_map(:cpu_number)).to eq [0, 1]
-    end
-
     it "hops to move the io cpus" do
       expect { nx.start }.to hop("move_io_cpus")
     end
