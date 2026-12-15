@@ -270,7 +270,7 @@ class Invoice < Sequel::Model
       greeting: "Dear #{data.billing_name},",
       body: ["Please find your current invoice ##{data.invoice_number} below.",
         *messages,
-        "If you have any questions, please send us a support request via support@ubicloud.com, and include your invoice number."],
+        "If you have any questions, please send us a support request via #{Config.support_email}, and include your invoice number."],
       button_title: "View Invoice",
       button_link: "#{Config.base_url}#{project.path}/billing#{data.path}",
       attachments: [[filename, pdf]])
@@ -287,7 +287,7 @@ class Invoice < Sequel::Model
         *errors.map { "- #{it}" },
         "The invoice amount of #{data.total} tried be debited from your credit card on file.",
         "To prevent service disruption, please update your payment information within the next two days.",
-        "If you have any questions, please send us a support request via support@ubicloud.com."],
+        "If you have any questions, please send us a support request via #{Config.support_email}."],
       button_title: "Update Payment Method",
       button_link: "#{Config.base_url}#{project.path}/billing")
   end

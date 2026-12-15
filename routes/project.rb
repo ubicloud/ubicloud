@@ -13,7 +13,7 @@ class Clover
         handle_validation_failure("project/create")
 
         if current_account.projects_dataset.count >= current_account.project_limit
-          fail CloverError.new(400, "InvalidRequest", "Project limit exceeded. You can create up to #{current_account.project_limit} projects. Contact support@ubicloud.com if you need more.")
+          fail CloverError.new(400, "InvalidRequest", "Project limit exceeded. You can create up to #{current_account.project_limit} projects. Contact #{Config.support_email} if you need more.")
         end
 
         notice = nil

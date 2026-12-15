@@ -16,7 +16,7 @@ class Prog::ValidateVat < Prog::Base
         body: ["The VAT number you entered, \"#{billing_info.stripe_data["tax_id"]}\", could not be verified in the VIES system.",
           "To ensure the correct tax treatment is applied, please provide a valid VAT number. You can confirm the status of your VAT number in the VIES database using the link below.",
           "If a valid VAT number is not provided, VAT may be applied to your invoices.",
-          "If you have any questions or require assistance, please contact us at support@ubicloud.com."],
+          "If you have any questions or require assistance, please contact us at #{Config.support_email}."],
         button_title: "Check VAT in VIES",
         button_link: "https://ec.europa.eu/taxation_customs/vies/#/vat-validation",
         cc: Config.invalid_vat_notification_email)

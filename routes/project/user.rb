@@ -52,7 +52,7 @@ class Clover
               greeting: "Hello,",
               body: ["You're invited by '#{current_account.name}' to join the '#{@project.name}' project on Ubicloud.",
                 msg,
-                "For any questions or assistance, reach out to our team at support@ubicloud.com."],
+                "For any questions or assistance, reach out to our team at #{Config.support_email}."],
               button_title: "Join Project",
               button_link: "#{Config.base_url}/#{link}")
           end
