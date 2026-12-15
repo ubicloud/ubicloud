@@ -105,7 +105,7 @@ MonitorResourceType = Struct.new(:wrapper_class, :resources, :types, :host_attac
     types.each do |type|
       populate_hosts = hosts && (type.is_a?(Sequel::Dataset) ? type.model : type) == VmHost
 
-      type.where_each(id: id_range) do
+      type.where_all(id: id_range) do
         unless (v = resources[it.id])
           next unless (v = new_wrapped_object(it))
           new_resources << v

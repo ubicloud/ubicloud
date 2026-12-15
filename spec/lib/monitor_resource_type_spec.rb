@@ -222,7 +222,7 @@ RSpec.describe MonitorResourceType do
     entire_range = "00000000-0000-0000-0000-000000000000".."ffffffff-ffff-ffff-ffff-ffffffffffff"
 
     it "handles error when creating metrics target resource" do
-      mrt = @mrt = described_class.create(MetricsTargetResource, [5, "stuck", :stuck], 2, [VmHost])
+      mrt = @mrt = described_class.create(MetricsTargetResource, [5, "stuck", :stuck], 2, [VmHost.eager(:location)])
       create_vm_host
       expect(VictoriaMetricsResource).to receive(:client_for_project).and_raise(RuntimeError)
       expect(Clog).to receive(:emit).with("Monitor object initialization has failed.", instance_of(Hash)).and_call_original
