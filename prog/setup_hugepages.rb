@@ -6,11 +6,10 @@ class Prog::SetupHugepages < Prog::Base
   label def start
     hugepage_size = "1G"
 
-    # Reserve 5G of overhead for the host. SPDK will use 2 of the hugepages +
-    # upto about 1G of the 5G as not all SPDK allocations are from hugepages.
-    # On production servers we have observed total memory to be up to ~1/43
-    # lower than the reported physical memory. We therefore use 42/43 as a
-    # safety ratio to avoid overcommitting memory for hugepages.
+    # Reserve 5G of overhead for the host. On production servers we have
+    # observed total memory to be up to ~1/43 lower than the reported physical
+    # memory. We therefore use 42/43 as a safety ratio to avoid overcommitting
+    # memory for hugepages.
     hugepage_cnt = vm_host.total_mem_gib * 42 / 43 - 5
 
     # arm64 VMs get 3.2 GiB per vCPU (see Scheduling::Allocator), and the IO
