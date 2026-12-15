@@ -96,9 +96,11 @@ RSpec.describe Prog::Hetzner::InstallOs do
     end
 
     it "reboots and hops to wait_reboot if installimage succeeded" do
+      vm_host.sshable.update(host_keys: ["ssh-ed25519 AAAA"])
       expect(session).to receive(:_exec!).with("cat /root/ubicloud-install.exit 2> /dev/null || true").and_return(ssh_result("0\n"))
       expect(session).to receive(:_exec!).with("reboot").and_return(ssh_result(""))
       expect { prog.wait_install }.to hop("wait_reboot")
+      expect(vm_host.sshable.reload.host_keys).to be_nil
     end
   end
 

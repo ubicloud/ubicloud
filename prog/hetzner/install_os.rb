@@ -56,6 +56,7 @@ class Prog::Hetzner::InstallOs < Prog::Base
     end
 
     setup_root_cmd("reboot")
+    sshable.update(host_keys: nil)
     hop_wait_reboot
   end
 
