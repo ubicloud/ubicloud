@@ -157,7 +157,7 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
     it "checks if network interface is available, if not naps" do
       client.stub_responses(:describe_network_interfaces, network_interfaces: [{status: "pending"}])
       expect(nic.nic_aws_resource).to receive(:network_interface_id).and_return("eni-0123456789abcdefg").at_least(:once)
-      expect(client).to receive(:describe_network_interfaces).with({filters: [{name: "network-interface-id", values: ["eni-0123456789abcdefg"]}, {name: "tag:Ubicloud", values: ["true"]}]}).and_call_original
+      expect(client).to receive(:describe_network_interfaces).with({filters: [{name: "network-interface-id", values: ["eni-0123456789abcdefg"]}]}).and_call_original
       expect { nx.wait_network_interface_created }.to nap(1)
     end
 
@@ -165,7 +165,7 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
       client.stub_responses(:describe_network_interfaces, network_interfaces: [{status: "available"}])
       client.stub_responses(:allocate_address, allocation_id: "eip-0123456789abcdefg")
       expect(nic.nic_aws_resource).to receive(:network_interface_id).and_return("eni-0123456789abcdefg").at_least(:once)
-      expect(client).to receive(:describe_network_interfaces).with({filters: [{name: "network-interface-id", values: ["eni-0123456789abcdefg"]}, {name: "tag:Ubicloud", values: ["true"]}]}).and_call_original
+      expect(client).to receive(:describe_network_interfaces).with({filters: [{name: "network-interface-id", values: ["eni-0123456789abcdefg"]}]}).and_call_original
 
       expect { nx.wait_network_interface_created }.to hop("allocate_eip")
     end

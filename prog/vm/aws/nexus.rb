@@ -282,7 +282,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
   end
 
   label def wait_instance_created
-    reservation = client.describe_instances({filters: [{name: "instance-id", values: [aws_instance.instance_id]}, {name: "tag:Ubicloud", values: [Config.provider_resource_tag_value]}]}).reservations.first
+    reservation = client.describe_instances({filters: [{name: "instance-id", values: [aws_instance.instance_id]}]}).reservations.first
     instance_response = reservation&.instances&.first
     state = instance_response&.dig(:state, :name)
 
