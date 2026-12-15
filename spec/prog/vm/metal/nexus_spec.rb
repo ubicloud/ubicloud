@@ -1424,9 +1424,9 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.wait }.to hop("start_after_host_reboot")
     end
 
-    it "hops to update_spdk_dependency when needed" do
-      vm.incr_update_spdk_dependency
-      expect { nx.wait }.to hop("update_spdk_dependency")
+    it "hops to reinstall_systemd_units when needed" do
+      vm.incr_reinstall_systemd_units
+      expect { nx.wait }.to hop("reinstall_systemd_units")
     end
 
     it "hops to update_firewall_rules when needed" do
@@ -1520,13 +1520,13 @@ RSpec.describe Prog::Vm::Metal::Nexus do
     end
   end
 
-  describe "#update_spdk_dependency" do
+  describe "#reinstall_systemd_units" do
     it "hops to wait after doing the work" do
-      vm.incr_update_spdk_dependency
+      vm.incr_reinstall_systemd_units
       expect(nx).to receive(:write_params_json)
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-vm reinstall-systemd-units #{vm.inhost_name}")
-      expect { nx.update_spdk_dependency }.to hop("wait")
-        .and change { vm.update_spdk_dependency_set?(cached: false) }.from(true).to(false)
+      expect { nx.reinstall_systemd_units }.to hop("wait")
+        .and change { vm.reinstall_systemd_units_set?(cached: false) }.from(true).to(false)
     end
   end
 

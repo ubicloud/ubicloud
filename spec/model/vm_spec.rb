@@ -212,29 +212,6 @@ RSpec.describe Vm do
     end
   end
 
-  describe "#update_spdk_version" do
-    let(:vmh) { create_vm_host }
-    let(:vm) {
-      v = create_vm(vm_host_id: vmh.id)
-      Strand.create_with_id(v, prog: "Vm::Nexus", label: "wait")
-      v
-    }
-
-    it "can update spdk version" do
-      spdk_installation = SpdkInstallation.create_with_id(vmh, version: "b", allocation_weight: 100, vm_host_id: vmh.id)
-      VmStorageVolume.create(vm_id: vm.id, boot: true, size_gib: 20, disk_index: 0)
-
-      vm.update_spdk_version("b")
-
-      expect(vm.vm_storage_volumes.first.spdk_installation_id).to eq(spdk_installation.id)
-      expect(vm.update_spdk_dependency_set?(cached: false)).to be true
-    end
-
-    it "fails if spdk installation not found" do
-      expect { vm.update_spdk_version("b") }.to raise_error RuntimeError, "SPDK version b not found on host"
-    end
-  end
-
   describe "#utility functions" do
     let(:project) { Project.create(name: "test-util") }
 

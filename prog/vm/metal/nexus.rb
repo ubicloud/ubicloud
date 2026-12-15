@@ -322,9 +322,9 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       hop_wait_storage_catchup
     end
 
-    when_update_spdk_dependency_set? do
-      register_deadline("wait", 5 * 60, message: "update spdk dependency")
-      hop_update_spdk_dependency
+    when_reinstall_systemd_units_set? do
+      register_deadline("wait", 5 * 60, message: "reinstall systemd units")
+      hop_reinstall_systemd_units
     end
 
     when_restart_set? do
@@ -378,8 +378,8 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     hop_push :wait, vm.update_firewall_rules_prog, label: :update_firewall_rules
   end
 
-  label def update_spdk_dependency
-    decr_update_spdk_dependency
+  label def reinstall_systemd_units
+    decr_reinstall_systemd_units
     write_params_json
     host.sshable.cmd("sudo host/bin/setup-vm reinstall-systemd-units :vm_name", vm_name:)
     hop_wait
