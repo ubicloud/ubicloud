@@ -183,19 +183,25 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
   end
 
   describe "#allocate_eip" do
-    it "allocates an elastic ip" do
+    let(:eip_tag_query) { {filters: [{name: "tag:Name", values: ["eni-0123456789abcdefg"]}]} }
+
+    before { nic.nic_aws_resource.update(network_interface_id: "eni-0123456789abcdefg") }
+
+    it "allocates an elastic ip tagged with the network interface id" do
       client.stub_responses(:describe_addresses, addresses: [])
       client.stub_responses(:allocate_address, allocation_id: "eip-0123456789abcdefg")
-      expect(client).to receive(:allocate_address).and_call_original
-      expect(nic.nic_aws_resource).to receive(:update).with(eip_allocation_id: "eip-0123456789abcdefg")
+      expect(client).to receive(:describe_addresses).with(eip_tag_query).and_call_original
+      expect(client).to receive(:allocate_address).with(tag_specifications: Util.aws_tag_specifications("elastic-ip", "eni-0123456789abcdefg")).and_call_original
       expect { nx.allocate_eip }.to hop("attach_eip_network_interface")
+      expect(nic.nic_aws_resource.reload.eip_allocation_id).to eq("eip-0123456789abcdefg")
     end
 
-    it "reuses an existing elastic ip if available" do
+    it "reuses an existing elastic ip tagged with the network interface id" do
       client.stub_responses(:describe_addresses, addresses: [{allocation_id: "eip-0123456789abcdefg"}])
+      expect(client).to receive(:describe_addresses).with(eip_tag_query).and_call_original
       expect(client).not_to receive(:allocate_address)
-      expect(nic.nic_aws_resource).to receive(:update).with(eip_allocation_id: "eip-0123456789abcdefg")
       expect { nx.allocate_eip }.to hop("attach_eip_network_interface")
+      expect(nic.nic_aws_resource.reload.eip_allocation_id).to eq("eip-0123456789abcdefg")
     end
   end
 
