@@ -25,6 +25,15 @@ RSpec.describe BillingInfo do
     expect(billing_info.stripe_data).to be_nil
   end
 
+  it "only allows issuers in the invoice issuers file as invoice_from" do
+    billing_info.update(invoice_from: "bv")
+    expect { billing_info.update(invoice_from: "gmbh") }.to raise_error(Sequel::ValidationFailed, /invoice_from is not in range or set/)
+
+    expect(InvoiceRules).to receive(:issuers).and_return({"issuers" => {"gmbh" => {}}}).at_least(:once)
+    billing_info.update(invoice_from: "gmbh")
+    expect(billing_info.reload.invoice_from).to eq("gmbh")
+  end
+
   describe ".has_address?" do
     it "returns true when Stripe customer has address" do
       expect(customers_service).to receive(:retrieve).and_return({"address" => {"line1" => "Some Rd", "country" => "US"}, "metadata" => {}})
