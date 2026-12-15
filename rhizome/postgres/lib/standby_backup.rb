@@ -19,7 +19,7 @@ class StandbyBackup
     # Use --wait-for-archive flag to wait for the primary to upload the Wal records
     # require for the backup to be consistent.
     cmd = ["sudo", "-u", "postgres", "wal-g", "backup-push", "/dat/#{version}/data", "--config", WALG_CONFIG, "--verify", "--wait-for-archive"]
-    if cpu_weight.to_s.match?(/\A\d+\z/) && cpu_weight.to_i.positive?
+    if cpu_weight.to_s.match?(/\A(?:idle|0*[1-9]\d*)\z/)
       cmd.unshift("systemd-run", "--scope", "--collect", "-p", "CPUWeight=#{cpu_weight}")
     end
 

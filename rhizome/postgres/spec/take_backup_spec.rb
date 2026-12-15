@@ -27,4 +27,8 @@ RSpec.describe "take-backup" do
   it "pushes backup in a scope with cpu weight" do
     expect(take_backup("17", "50").calls).to eq "systemd-run --scope --collect -p CPUWeight=50 sudo -u postgres wal-g backup-push /dat/17/data --config /etc/postgresql/wal-g.env --verify\n"
   end
+
+  it "pushes backup in an idle scope" do
+    expect(take_backup("17", "idle").calls).to eq "systemd-run --scope --collect -p CPUWeight=idle sudo -u postgres wal-g backup-push /dat/17/data --config /etc/postgresql/wal-g.env --verify\n"
+  end
 end
