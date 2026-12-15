@@ -429,6 +429,22 @@ RSpec.describe Clover, "auth" do
     expect(audit_log_hash).to eq({"login_failure" => ip_hash("reason" => "account suspended")})
   end
 
+  it "shows Config.support_email in the footer, flash messages, and emails" do
+    expect(Config).to receive(:support_email).and_return("help@example.com").at_least(:once)
+    account = create_account
+    account.suspend
+    expect(Mail::TestMailer.deliveries.last.html_part.decoded).to include("send us a support request via help@example.com.")
+
+    visit "/login"
+    expect(page).to have_link("Support", href: "mailto:help@example.com")
+    fill_in "Email Address", with: TEST_USER_EMAIL
+    click_button "Sign in"
+    fill_in "Password", with: TEST_USER_PASSWORD
+    click_button "Sign in"
+    expect(page).to have_flash_error("Your account has been suspended. If you believe there's a mistake, or if you need further assistance, please reach out to our support team at help@example.com.")
+    expect(audit_log_hash).to eq({"login_failure" => ip_hash("reason" => "account suspended")})
+  end
+
   it "can not login if the account is suspended via remember token" do
     account = create_account
 

@@ -63,7 +63,7 @@ class Prog::Vnet::VpcPeeringNexus < Prog::Base
         location_subnets = PrivateSubnet.where(location_id: private_subnet.location_id).select(:id)
         if VpcPeering.where(private_subnet_id: location_subnets, state: PENDING_STATES).count >= MAX_PENDING_PER_LOCATION
           Clog.emit("VPC peering location ceiling reached", {vpc_peering_location_ceiling: {location: location.ubid, project: private_subnet.project.ubid}})
-          fail CloverError.new(400, "InvalidRequest", "Ubicloud has reached its limit of VPC peering requests waiting to be accepted in #{location.display_name}. Try again later, or contact support@ubicloud.com.")
+          fail CloverError.new(400, "InvalidRequest", "Ubicloud has reached its limit of VPC peering requests waiting to be accepted in #{location.display_name}. Try again later, or contact #{Config.support_email}.")
         end
       end
 

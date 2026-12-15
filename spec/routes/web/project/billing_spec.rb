@@ -1010,7 +1010,7 @@ RSpec.describe Clover, "billing" do
         end
 
         expect(page.status_code).to eq(400)
-        expect(page).to have_flash_error "We couldn't validate your payment. If you think this is a mistake, please reach out to our support team at support@ubicloud"
+        expect(page).to have_flash_error "We couldn't validate your payment. If you think this is a mistake, please reach out to our support team at support@ubicloud.com"
       end
 
       it "fails if invoice already paid" do

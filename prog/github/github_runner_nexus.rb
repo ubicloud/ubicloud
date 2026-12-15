@@ -338,7 +338,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
           body: [
             "Our monitoring system detected that we can't provision Ubicloud runners for your \"#{repository_name}\" repository due to the following error:",
             *email_body,
-            "Please don't hesitate to reach out at support@ubicloud.com if you have any questions or need any help.",
+            "Please don't hesitate to reach out at #{Config.support_email} if you have any questions or need any help.",
           ],
         )
       end
