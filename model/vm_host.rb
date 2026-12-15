@@ -447,7 +447,7 @@ class VmHost < Sequel::Model
 
   # The reboot deadline pages if the host does not come back.
   def page_on_sshable_failure?
-    strand.label != "reboot"
+    super && strand.label != "reboot"
   end
 
   def init_health_monitor_session

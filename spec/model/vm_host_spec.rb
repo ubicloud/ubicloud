@@ -475,7 +475,12 @@ RSpec.describe VmHost do
       expect(vm_host.page_on_sshable_failure?).to be false
     end
 
-    it "returns true if the host is not in the reboot label" do
+    it "returns false if the host is in the unavailable label" do
+      vm_host.strand.update(label: "unavailable")
+      expect(vm_host.page_on_sshable_failure?).to be false
+    end
+
+    it "returns true if the host is in another label" do
       vm_host.strand.update(label: "hardware_reset")
       expect(vm_host.page_on_sshable_failure?).to be true
     end

@@ -31,7 +31,7 @@ RSpec.describe MonitorableResource do
       synchronization_status: "ready",
       timeline_access: "push",
       version: "16",
-    )
+    ).tap { Strand.create_with_id(it, prog: "Postgres::PostgresServerNexus", label: "wait") }
   }
 
   let(:vm_host) { create_vm_host }
@@ -168,13 +168,18 @@ RSpec.describe MonitorableResource do
         expect(Page.from_tag_parts("SshableUnreachable", vm_host.id)).not_to be_nil
       end
 
-      it "does not page if resource opts out via page_on_sshable_failure?" do
-        allow(postgres_server).to receive(:page_on_sshable_failure?).and_return(false)
-        expect(postgres_server).to receive(:init_health_monitor_session).and_raise(IOError).twice
+      it "does not page while the resource is in the unavailable label" do
+        expect(postgres_server).to receive(:init_health_monitor_session).and_raise(IOError).exactly(3).times
         expect { r_w_event_loop.open_resource_session }.to raise_error(IOError)
+
+        Strand.where(id: postgres_server.id).update(label: "unavailable")
         allow(Time).to receive(:now).and_return(now + described_class::OPEN_SESSION_FAILURE_PAGE_THRESHOLD + 1)
         expect { r_w_event_loop.open_resource_session }.to raise_error(IOError)
         expect(Page.from_tag_parts("SshableUnreachable", postgres_server.id)).to be_nil
+
+        Strand.where(id: postgres_server.id).update(label: "wait")
+        expect { r_w_event_loop.open_resource_session }.to raise_error(IOError)
+        expect(Page.from_tag_parts("SshableUnreachable", postgres_server.id)).not_to be_nil
       end
 
       it "clears tracking when resource is deleted" do
