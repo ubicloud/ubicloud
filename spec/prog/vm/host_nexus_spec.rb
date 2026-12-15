@@ -838,6 +838,19 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.wait }.to hop("prep_hardware_reset")
     end
 
+    it "hops to prep_reinstall_os when requested" do
+      refresh_frame(nx, new_values: {"install_os" => true})
+      nx.incr_reinstall_os
+      expect { nx.wait }.to hop("prep_reinstall_os")
+      expect(vm_host.reinstall_os_set?(cached: false)).to be false
+    end
+
+    it "fails without install_os when reinstall_os is set" do
+      nx.incr_reinstall_os
+      expect { nx.wait }.to raise_error(RuntimeError, "BUG: reinstall_os is set but install_os is not")
+      expect(vm_host.reinstall_os_set?(cached: false)).to be true
+    end
+
     it "hops to configure_metrics when needed" do
       nx.incr_configure_metrics
       expect { nx.wait }.to hop("configure_metrics")
@@ -986,6 +999,13 @@ RSpec.describe Prog::Vm::HostNexus do
     it "hops to prep_hardware_reset when needed" do
       nx.incr_hardware_reset
       expect { nx.unavailable }.to hop("prep_hardware_reset")
+    end
+
+    it "hops to prep_reinstall_os when requested" do
+      refresh_frame(nx, new_values: {"install_os" => true, "deadline_notified" => true})
+      nx.incr_reinstall_os
+      expect { nx.unavailable }.to hop("prep_reinstall_os")
+      expect(nx.strand.stack.first).not_to have_key("deadline_notified")
     end
 
     it "registers a short deadline if host is unavailable" do
@@ -1228,6 +1248,14 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(nx.strand.stack.first.keys).not_to include("install_os", "default_boot_images", "vhost_block_backend_version")
     end
 
+    it "start_vms drops the setup keys and hops to configure_metrics if accepting" do
+      vm_host.update(allocation_state: "accepting")
+      refresh_frame(nx, new_values: {"install_os" => true, "default_boot_images" => ["ubuntu-jammy"], "vhost_block_backend_version" => "v0.7.0"})
+      expect { nx.start_vms }.to hop("configure_metrics")
+      expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(nx.strand.stack.first.keys).not_to include("install_os", "default_boot_images", "vhost_block_backend_version")
+    end
+
     it "start_vms starts vms & becomes accepting & hops to configure_metrics if was draining and in graceful reboot" do
       vm_host.update(allocation_state: "draining")
       nx.incr_graceful_reboot
@@ -1311,6 +1339,78 @@ RSpec.describe Prog::Vm::HostNexus do
       vm_host.update(allocation_state: "accepting")
       create_vm(vm_host_id: vm_host.id)
       expect { nx.hardware_reset }.to raise_error RuntimeError, "Host has VMs and is not in draining state"
+    end
+  end
+
+  describe "#prep_reinstall_os" do
+    it "drains and naps while a VM row remains" do
+      vm_host.update(allocation_state: "accepting")
+      create_vm(vm_host_id: vm_host.id, display_state: "deleting")
+      StorageDevice.create(vm_host_id: vm_host.id, name: "DEFAULT", total_storage_gib: 100, available_storage_gib: 100, unix_device_list: ["wwn-random-id1"])
+
+      expect { nx.prep_reinstall_os }.to nap(30)
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(vm_host.storage_devices_dataset.count).to eq(1)
+      expect(nx.strand.stack.first["deadline_target"]).to eq("create_addresses")
+    end
+
+    it "naps while a slice remains" do
+      create_vm_host_slice(vm_host_id: vm_host.id)
+
+      expect { nx.prep_reinstall_os }.to nap(30)
+    end
+
+    it "destroys the host's learned records, marks it unprepared, and prepares the frame" do
+      vm_host.update(allocation_state: "draining", arch: "x64", packet_loss_probe_peer_ids: Sequel.pg_array([vm_host.id], :uuid))
+      StorageDevice.create(vm_host_id: vm_host.id, name: "DEFAULT", total_storage_gib: 100, available_storage_gib: 100, unix_device_list: ["wwn-random-id1"])
+      create_vhost_block_backend(vm_host_id: vm_host.id)
+      VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: 0, io: true)
+      BootImage.create(vm_host_id: vm_host.id, name: "ubuntu-jammy", version: "20240319", activated_at: nil, size_gib: 0)
+      BootImage.create(vm_host_id: vm_host.id, name: "ubuntu-jammy", version: "20250508", activated_at: Time.now, size_gib: 0)
+      BootImage.create(vm_host_id: vm_host.id, name: "ubuntu-noble", version: "20250502.1", activated_at: nil, size_gib: 0)
+      BootImage.create(vm_host_id: vm_host.id, name: "retired-image", version: "1", activated_at: Time.now, size_gib: 0)
+      refresh_frame(nx, new_values: {"install_os" => "Debian-1305-trixie-amd64-base.tar.zst"})
+
+      expect { nx.prep_reinstall_os }.to hop("reinstall_os")
+
+      expect(vm_host.vhost_block_backends_dataset.empty?).to be true
+      expect(vm_host.boot_images_dataset.empty?).to be true
+      expect(vm_host.storage_devices_dataset.empty?).to be true
+      expect(vm_host.cpus_dataset.empty?).to be true
+      expect(DeletedRecord.where(model_name: "StorageDevice").count).to eq(1)
+      expect(vm_host.reload.allocation_state).to eq("unprepared")
+      expect(vm_host.packet_loss_probe_peer_ids).to be_nil
+      expect(nx.strand.stack.first).to include(
+        "install_os" => "Debian-1305-trixie-amd64-base.tar.zst",
+        "default_boot_images" => ["ubuntu-jammy", "ubuntu-noble"],
+        "vhost_block_backend_version" => Config.vhost_block_backend_version,
+        "deadline_target" => "create_addresses",
+      )
+    end
+  end
+
+  describe "#reinstall_os" do
+    let(:st) { assemble_hetzner_host }
+
+    it "enables rescue with the root key and hops to reset_for_reinstall" do
+      root_key = SshKey.generate
+      fingerprint = OpenSSL::Digest::MD5.hexdigest(Base64.decode64(root_key.public_key.split(" ")[1])).scan(/../).join(":")
+      rescue_stub = stub_request(:post, "https://robot-ws.your-server.de/boot/1/rescue").with(body: URI.encode_www_form(os: "linux", authorized_key: fingerprint)).to_return(status: 200, body: "{}")
+      expect(Config).to receive(:hetzner_ssh_private_key).once.and_return(root_key.private_key)
+
+      expect { nx.reinstall_os }.to hop("reset_for_reinstall")
+      expect(rescue_stub).to have_been_requested.once
+    end
+  end
+
+  describe "#reset_for_reinstall" do
+    let(:st) { assemble_hetzner_host }
+
+    it "resets the host and hops to start" do
+      reset_stub = stub_request(:post, "https://robot-ws.your-server.de/reset/1").with(body: "type=hw").to_return(status: 200, body: "{}")
+
+      expect { nx.reset_for_reinstall }.to hop("start")
+      expect(reset_stub).to have_been_requested.once
     end
   end
 
