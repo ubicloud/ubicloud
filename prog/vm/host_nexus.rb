@@ -231,7 +231,6 @@ class Prog::Vm::HostNexus < Prog::Base
 
     vm_host.update(last_boot_id: new_boot_id)
     delete_from_stack("hardware_reset_after_reboot")
-    hop_verify_spdk unless vm_host.spdk_installations_dataset.empty?
     hop_verify_hugepages
   end
 
@@ -264,15 +263,6 @@ class Prog::Vm::HostNexus < Prog::Base
     # host will receive a new boot id, allowing the sequence to continue
     # without an additional reboot.
     hop_reboot
-  end
-
-  label def verify_spdk
-    vm_host.spdk_installations.each { |installation|
-      version = installation.version
-      sshable.cmd("sudo host/bin/setup-spdk verify :version", version:)
-    }
-
-    hop_verify_hugepages
   end
 
   label def verify_hugepages
