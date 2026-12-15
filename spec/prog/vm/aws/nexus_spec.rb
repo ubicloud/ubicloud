@@ -952,10 +952,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
         .and change(client, :api_requests)
         .to(include(a_hash_including(
           operation_name: :describe_instances,
-          params: a_hash_including(filters: [
-            {name: "instance-id", values: ["i-0123456789abcdefg"]},
-            {name: "tag:Ubicloud", values: ["true"]},
-          ]),
+          params: a_hash_including(filters: [{name: "instance-id", values: ["i-0123456789abcdefg"]}]),
         )))
     end
 
@@ -1063,10 +1060,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
         .and change(client, :api_requests)
         .to(include(a_hash_including(
           operation_name: :describe_instances,
-          params: a_hash_including(filters: [
-            {name: "instance-id", values: ["i-0123456789abcdefg"]},
-            {name: "tag:Ubicloud", values: ["true"]},
-          ]),
+          params: a_hash_including(filters: [{name: "instance-id", values: ["i-0123456789abcdefg"]}]),
         )))
         .and change { vm.reload.cores }.to(1)
     end
