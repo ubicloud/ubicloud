@@ -57,13 +57,26 @@ class PostgresResource < Sequel::Model
       return ServerExclusionFilters.new(exclude_host_ids: Array(representative_server.vm.vm_host_id), exclude_data_centers: [], exclude_availability_zones: [], availability_zone: nil, availability_zone_required: false) if location.provider == HostProvider::LEASEWEB_PROVIDER_NAME
 
       active_vm_ids = servers.reject { |s| s.needs_recycling? || s.destroy_set? }.map(&:vm_id)
-      exclude_data_centers = VmHost
-        .join(:vm, vm_host_id: :id)
-        .where(Sequel[:vm][:id] => active_vm_ids)
-        .distinct
-        .select_map(:data_center)
+      active_hosts = VmHost.where(id: Vm.where(id: active_vm_ids).select(:vm_host_id))
 
-      ServerExclusionFilters.new(exclude_host_ids: [], exclude_data_centers:, exclude_availability_zones: [], availability_zone: nil, availability_zone_required: false)
+      # The host of an unavailable server may be down, so don't reuse it.
+      unavailable_vm_ids = servers.select(&:recycle_unavailable_server_set?).map(&:vm_id)
+      excluded_hosts = VmHost.where(id: Vm.where(id: active_vm_ids + unavailable_vm_ids).select(:vm_host_id))
+
+      # Servers can only be spread across data centers if the location has
+      # more than one. Otherwise, spread them across hosts. COUNT ignores
+      # NULL, the data center of hosts whose provider has no API to pull it.
+      if VmHost.where(location_id:).get { count(:data_center).distinct } > 1
+        # A NULL in the list would make NOT IN exclude every host, so exclude
+        # the host itself if its data center is not known.
+        exclude_host_ids = excluded_hosts.where(data_center: nil).select_map(:id)
+        exclude_data_centers = active_hosts.exclude(data_center: nil).distinct.select_map(:data_center)
+      else
+        exclude_host_ids = excluded_hosts.select_map(:id)
+        exclude_data_centers = []
+      end
+
+      ServerExclusionFilters.new(exclude_host_ids:, exclude_data_centers:, exclude_availability_zones: [], availability_zone: nil, availability_zone_required: false)
     end
   end
 end
