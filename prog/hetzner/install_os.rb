@@ -45,7 +45,10 @@ class Prog::Hetzner::InstallOs < Prog::Base
 
   label def wait_install
     exit_status = setup_root_cmd("cat /root/ubicloud-install.exit 2> /dev/null || true").strip
-    nap 30 if exit_status.empty?
+    if exit_status.empty?
+      Clog.emit("installimage in progress", {install_os_progress: {ubid: sshable.ubid, log: setup_root_cmd("tail -n 5 /root/ubicloud-install.log 2> /dev/null || true")}})
+      nap 30
+    end
 
     unless exit_status == "0"
       install_log = setup_root_cmd("tail -n 40 /root/ubicloud-install.log 2> /dev/null || true")
