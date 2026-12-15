@@ -87,6 +87,11 @@ class BillingInfo < Sequel::Model
     ISO3166::Country.new(stripe_data["country"])
   end
 
+  def validate
+    super
+    validates_includes(InvoiceRules.issuers.fetch("issuers").keys, :invoice_from, allow_nil: true)
+  end
+
   def in_eu_vat?
     !!country&.in_eu_vat?
   end
@@ -126,8 +131,6 @@ end
 # Indexes:
 #  billing_info_pkey          | PRIMARY KEY btree (id)
 #  billing_info_stripe_id_key | UNIQUE btree (stripe_id)
-# Check constraints:
-#  valid_invoice_from | (invoice_from = ANY (ARRAY['inc'::text, 'bv'::text]))
 # Referenced By:
 #  payment_method | payment_method_billing_info_id_fkey | (billing_info_id) REFERENCES billing_info(id)
 #  project        | project_billing_info_id_fkey        | (billing_info_id) REFERENCES billing_info(id)
