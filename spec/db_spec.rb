@@ -35,6 +35,21 @@ RSpec.describe "Database" do
     end
   end
 
+  describe "connection pool" do
+    def backend_pid
+      Thread.new { DB.get(Sequel.function(:pg_backend_pid)) }.value
+    end
+
+    it "replaces a connection the peer closed while it sat idle" do
+      DB.disconnect
+      pid = backend_pid
+      expect(DB.get(Sequel.function(:pg_terminate_backend, pid))).to be true
+      # Query logging reads the same timer, so the count varies
+      expect(Sequel).to receive(:elapsed_seconds_since).at_least(:once).and_return(301)
+      expect(backend_pid).not_to eq pid
+    end
+  end
+
   describe "audit_log table" do
     def insert_row(at)
       DB[:audit_log].returning(:ubid_type).insert(at:, ubid_type: "vm", action: "create", project_id: Project.generate_uuid, subject_id: Account.generate_uuid, object_ids: Sequel.pg_array([], :uuid))
