@@ -647,8 +647,8 @@ RSpec.describe VmSetup do
     let(:storage_volumes) {
       v1 = instance_double(StorageVolume)
       v2 = instance_double(StorageVolume)
-      allow(v1).to receive_messages(vhost_sock: "/var/storage/vhost/vhost.1", spdk_service: "spdk.service")
-      allow(v2).to receive_messages(vhost_sock: "/var/storage/vhost/vhost.2", spdk_service: "spdk.service")
+      allow(v1).to receive_messages(vhost_sock: "/var/storage/vhost/vhost.1")
+      allow(v2).to receive_messages(vhost_sock: "/var/storage/vhost/vhost.2")
       [v1, v2]
     }
 
@@ -982,7 +982,7 @@ NFTABLES_CONF
         "device_id" => "test_0",
         "disk_index" => 0,
         "encrypted" => false,
-        "spdk_version" => "some-version",
+        "vhost_block_backend_version" => "v0.4.0",
       }
     }
     let(:vol_2_params) {
@@ -991,7 +991,7 @@ NFTABLES_CONF
         "device_id" => "test_1",
         "disk_index" => 1,
         "encrypted" => true,
-        "spdk_version" => "some-version",
+        "vhost_block_backend_version" => "v0.4.0",
       }
     }
     let(:vol_3_params) {
@@ -1014,13 +1014,13 @@ NFTABLES_CONF
       # delete the unencrypted volume
       sv_1 = instance_double(StorageVolume)
       expect(StorageVolume).to receive(:new).with("test", vol_1_params).and_return(sv_1)
-      expect(sv_1).to receive(:purge_spdk_artifacts)
+      expect(sv_1).to receive(:purge_vhost_backend)
       expect(sv_1).to receive(:storage_root).and_return("/var/storage/test")
 
       # delete the encrypted volume
       sv_2 = instance_double(StorageVolume)
       expect(StorageVolume).to receive(:new).with("test", vol_2_params).and_return(sv_2)
-      expect(sv_2).to receive(:purge_spdk_artifacts)
+      expect(sv_2).to receive(:purge_vhost_backend)
       expect(sv_2).to receive(:storage_root).and_return("/var/storage/test")
       expect(FileUtils).to receive(:rm_r).with("/var/storage/test").twice
       storage_parent = instance_double(File)
@@ -1035,7 +1035,7 @@ NFTABLES_CONF
       expect(File).to receive(:read).with("/vm/test/prep.json").and_return(JSON.generate({storage_volumes: [vol_1_params]}))
       sv_1 = instance_double(StorageVolume)
       expect(StorageVolume).to receive(:new).with("test", vol_1_params).and_return(sv_1)
-      expect(sv_1).to receive(:purge_spdk_artifacts)
+      expect(sv_1).to receive(:purge_vhost_backend)
       expect(sv_1).to receive(:storage_root).and_return("/var/storage/devices/missing/test")
       expect(FileUtils).to receive(:rm_r).with("/var/storage/devices/missing/test").and_raise(Errno::ENOENT)
       expect(File).to receive(:open).with("/var/storage/devices/missing").and_raise(Errno::ENOENT)

@@ -10,8 +10,8 @@ RSpec.describe KekPipe do
     it "calls FileUtils.chown when owner is given" do
       Dir.mktmpdir do |dir|
         kek_pipe = File.join(dir, "kek.pipe")
-        expect(FileUtils).to receive(:chown).with("spdk", "spdk", kek_pipe)
-        kp.with_kek_pipe(kek_pipe, owner: "spdk") {}
+        expect(FileUtils).to receive(:chown).with("vmuser", "vmuser", kek_pipe)
+        kp.with_kek_pipe(kek_pipe, owner: "vmuser") {}
       end
     end
   end
