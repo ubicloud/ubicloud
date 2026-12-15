@@ -9,6 +9,7 @@
         <tr>
           <th>Root Resource</th>
           <th>Created At</th>
+          <th>Acknowledged</th>
           <th>Summary</th>
           <th>Resources</th>
           <th>Details</th>
@@ -35,6 +36,13 @@
               <% end %>
 
               <td><%= page.created_at.strftime("%F %T") %></td>
+
+              <td>
+                <% if page.acknowledged_at %>
+                  <%= page.acknowledged_by %> <%= page.acknowledged_at.strftime("%F %T") %>
+                <% end %>
+              </td>
+
               <td><a href="/model/Page/<%= page.ubid %>"><%= page.summary %></a></td>
               <td><%== linkify_ubids(resources) %></td>
               <td><%== linkify_ubids(details) %></td>
