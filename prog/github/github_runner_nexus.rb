@@ -1042,7 +1042,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
               workflow_run_create_date:,
               label: github_runner.label,
               actual_label: github_runner.actual_label || github_runner.label,
-              duration: (github_runner.completed_at - github_runner.ready_at).ceil,
+              duration: github_runner.duration,
               runner_id: github_runner.id,
               runner_vm_id: github_runner.vm_id,
               vm_family: vm_family || github_runner.billed_vm_size.split("-", 2)[0],

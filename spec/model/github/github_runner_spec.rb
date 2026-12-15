@@ -255,6 +255,29 @@ RSpec.describe GithubRunner do
     end
   end
 
+  describe "#duration" do
+    it "returns nil until the runner is ready and its job has started" do
+      expect(github_runner.duration).to be_nil
+      github_runner.update(ready_at: Time.now)
+      expect(github_runner.duration).to be_nil
+    end
+
+    it "counts from the later of the ready time and the job start until the runner completed" do
+      now = Time.at(Time.now.to_i)
+      github_runner.update(ready_at: now - 60, job_started_at: now - 50, completed_at: now - 4.5)
+      expect(github_runner.duration).to eq 46
+      github_runner.update(ready_at: now - 40)
+      expect(github_runner.duration).to eq 36
+    end
+
+    it "counts until now while the runner has not completed" do
+      now = Time.at(Time.now.to_i)
+      github_runner.update(ready_at: now - 60, job_started_at: now - 50)
+      expect(Time).to receive(:now).and_return(now)
+      expect(github_runner.duration).to eq 50
+    end
+  end
+
   describe "workflow job info accessors" do
     let(:columns) { [:job_id, :run_id, :head_branch, :workflow_name, :job_name, :job_created_at, :job_started_at, :job_completed_at, :status, :conclusion] }
 
