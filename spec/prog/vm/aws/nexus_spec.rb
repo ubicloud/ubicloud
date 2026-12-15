@@ -1293,6 +1293,25 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       expect { nx.destroy }.to hop("cleanup_roles")
       expect(aws_instance).not_to exist
     end
+
+    it "extends the deadline up to an hour after the first throttle and naps if AWS throttles the termination" do
+      now = Time.now.floor
+      expect(Time).to receive(:now).at_least(:once) { now }
+      aws_instance
+      client.stub_responses(:terminate_instances, "RequestLimitExceeded")
+      nx.before_destroy
+
+      now += 4 * 60
+      first_throttle = now
+      expect { nx.destroy }.to nap(30..90)
+      expect(nx.deadline_target).to be_nil
+      expect(Time.new(nx.deadline_at)).to eq(first_throttle + 10 * 60)
+      expect(aws_instance).to exist
+
+      now += 55 * 60
+      expect { nx.destroy }.to nap(30..90)
+      expect(Time.new(nx.deadline_at)).to eq(first_throttle + 60 * 60)
+    end
   end
 
   describe "#final_clean_up" do
