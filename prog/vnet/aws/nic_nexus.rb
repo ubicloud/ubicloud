@@ -106,7 +106,7 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
   end
 
   label def allocate_eip
-    eip_response = client.describe_addresses({filters: [{name: "tag:Name", values: [nic.name]}]})
+    eip_response = client.describe_addresses({filters: [{name: "tag:Name", values: [nic.nic_aws_resource.network_interface_id]}]})
     eip_allocation_id = if eip_response.addresses.empty?
       client.allocate_address(tag_specifications: Util.aws_tag_specifications("elastic-ip", nic.nic_aws_resource.network_interface_id)).allocation_id
     else
