@@ -17,6 +17,15 @@ RSpec.describe Clover, "project" do
       expect(page.title).to eq("Ubicloud - Login")
     end
 
+    it "links to the configured terms of service and privacy policy" do
+      expect(Config).to receive(:managed_service).and_return(true).at_least(:once)
+      expect(Config).to receive_messages(terms_of_service_url: "https://example.com/terms", privacy_policy_url: "https://example.com/privacy")
+      visit "/login"
+
+      expect(page).to have_link("terms of service", href: "https://example.com/terms")
+      expect(page).to have_link("privacy policy", href: "https://example.com/privacy")
+    end
+
     it "can not create without login" do
       visit "/project/create"
 
@@ -352,6 +361,17 @@ RSpec.describe Clover, "project" do
     end
 
     describe "dashboard" do
+      it "links to the documentation at Config.docs_url" do
+        expect(Config).to receive(:docs_url).and_return("https://docs.example.com").at_least(:once)
+        visit "#{project.path}/dashboard"
+
+        expect(page).to have_link(href: "https://docs.example.com")
+        expect(page).to have_link(href: "https://docs.example.com/about/support")
+        expect(page).to have_link(href: "https://docs.example.com/overview?ref=console")
+        expect(page).to have_link(href: "https://docs.example.com/changelog?ref=console")
+        expect(page.html).not_to include("ubicloud.com/docs")
+      end
+
       it "can view project dashboard always" do
         visit "#{project_wo_permissions.path}/dashboard"
 
