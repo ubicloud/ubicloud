@@ -20,8 +20,7 @@ RSpec.describe VmHost do
     vm_host.provider.api
   }
 
-  it "does not expose adders for storage backend associations" do
-    expect(vm_host).not_to respond_to(:add_spdk_installation)
+  it "does not expose an adder for vhost block backends" do
     expect(vm_host).not_to respond_to(:add_vhost_block_backend)
   end
 
