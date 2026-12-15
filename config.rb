@@ -193,9 +193,6 @@ module Config
   # Puma
   override :puma_worker_refresh_deadline, 80, float
 
-  # Spdk
-  override :spdk_version, "v23.09-ubi-0.3", string
-
   # Vhost Block Backend
   override :vhost_block_backend_version, "v0.7.0", string
 
