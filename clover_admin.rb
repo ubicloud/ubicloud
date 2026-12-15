@@ -1175,6 +1175,29 @@ class CloverAdmin < Roda
         end
       end
 
+      action "reinstall_os", "Reinstall OS" do
+        flash "OS reinstall scheduled for VmHost"
+        pass_request!
+        allow_if { it.provider_name == HostProvider::HETZNER_PROVIDER_NAME }
+        param :confirmation, typecast: :nonempty_str!, required: true,
+          label: "Host UBID or IP address (ALL DISKS ON THIS HOST WILL BE WIPED)"
+        param :os_image, typecast: :nonempty_str, required: nil, label: "OS image",
+          placeholder: "blank for the default image"
+        run do |obj, confirmation, os_image, request:|
+          fail CloverError.new(400, "InvalidRequest", "Confirmation does not match the host UBID or IP address") unless [obj.ubid, obj.sshable.host].include?(confirmation)
+          vm_ubids = obj.active_vms_dataset.select_order_map(:id).map { UBID.to_ubid(it) }
+          fail CloverError.new(400, "InvalidRequest", "Host has #{vm_ubids.size} active VM(s): #{vm_ubids.join(", ")}") unless vm_ubids.empty?
+          DB.transaction do
+            updated = Strand.where(id: obj.id, prog: "Vm::HostNexus", label: %w[wait unavailable]) { lease < Sequel::CURRENT_TIMESTAMP }
+              .update(stack: Sequel.pg_jsonb_op(:stack).set(["-1", "install_os"], Sequel.pg_jsonb_wrap(os_image || true)))
+            fail CloverError.new(400, "InvalidRequest", "Host strand is at #{obj.strand.label} or running; retry when it is idle at wait or unavailable") if updated.zero?
+            obj.update(allocation_state: "draining")
+            obj.incr_reinstall_os
+          end
+          Clog.emit("VmHost OS reinstall requested", {vm_host_os_reinstall_requested: {ubid: obj.ubid, os_image:, admin: request.scope.rodauth.account_from_session[:login]}})
+        end
+      end
+
       action "provision_spare_runners", "Provision Spare Runners" do
         type :form
         flash "Spare runners provisioned for GitHub runners on this host"

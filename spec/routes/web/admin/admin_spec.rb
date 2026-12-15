@@ -1817,6 +1817,126 @@ RSpec.describe CloverAdmin do
     expect(page).to have_content("Power status: shut off")
   end
 
+  describe "VmHost reinstall_os action" do
+    let(:provider_name) { HostProvider::HETZNER_PROVIDER_NAME }
+    let(:confirmation_label) { "Host UBID or IP address (ALL DISKS ON THIS HOST WILL BE WIPED)" }
+    let(:vmh) {
+      host = Prog::Vm::HostNexus.assemble("127.0.0.2").subject
+      HostProvider.create do
+        it.id = host.id
+        it.server_identifier = "123"
+        it.provider_name = provider_name
+      end
+      host.strand.update(label: "wait")
+      host
+    }
+
+    it "supports reinstalling the OS of a Hetzner VmHost" do
+      fill_in "UBID, UUID, or prefix:term", with: vmh.ubid
+      click_button "Show Object"
+      expect(page.title).to eq "Ubicloud Admin - VmHost #{vmh.ubid}"
+
+      click_link "Reinstall OS"
+      fill_in confirmation_label, with: vmh.ubid
+      expect(Clog).to receive(:emit).with("VmHost OS reinstall requested", {vm_host_os_reinstall_requested: {ubid: vmh.ubid, os_image: nil, admin: "admin"}}).and_call_original
+      click_button "Reinstall OS"
+      expect(page).to have_flash_notice("OS reinstall scheduled for VmHost")
+      expect(page.title).to eq "Ubicloud Admin - VmHost #{vmh.ubid}"
+      expect(vmh.reinstall_os_set?(cached: false)).to be true
+      expect(vmh.strand.reload.stack.last["install_os"]).to be true
+      expect(vmh.reload.allocation_state).to eq("draining")
+    end
+
+    it "accepts an IP address confirmation and an OS image for an unavailable VmHost" do
+      vmh.strand.update(label: "unavailable")
+
+      visit "/model/VmHost/#{vmh.ubid}/reinstall_os"
+      fill_in confirmation_label, with: "127.0.0.2"
+      fill_in "OS image", with: "Debian-1305-trixie-amd64-base.tar.zst"
+      click_button "Reinstall OS"
+      expect(page).to have_flash_notice("OS reinstall scheduled for VmHost")
+      expect(vmh.reinstall_os_set?(cached: false)).to be true
+      expect(vmh.strand.reload.stack.last["install_os"]).to eq("Debian-1305-trixie-amd64-base.tar.zst")
+      expect(vmh.reload.allocation_state).to eq("draining")
+    end
+
+    it "rejects a reinstall with a confirmation that does not match" do
+      dont_raise_admin_errors do
+        visit "/model/VmHost/#{vmh.ubid}/reinstall_os"
+        fill_in confirmation_label, with: "other"
+        click_button "Reinstall OS"
+        expect(page).to have_content "InvalidRequest: Confirmation does not match the host UBID or IP address"
+      end
+
+      expect(vmh.reinstall_os_set?(cached: false)).to be false
+      expect(vmh.strand.reload.stack.last["install_os"]).to be false
+      expect(vmh.reload.allocation_state).to eq("unprepared")
+    end
+
+    it "rejects reinstalling the OS of a VmHost with active VMs" do
+      fill_in "UBID, UUID, or prefix:term", with: vmh.ubid
+      click_button "Show Object"
+      click_link "Reinstall OS"
+      vm1 = create_vm(vm_host_id: vmh.id)
+      vm2 = create_vm(vm_host_id: vmh.id)
+      create_vm(vm_host_id: vmh.id, display_state: "deleting")
+      active_ubids = [vm1, vm2].sort_by(&:id).map(&:ubid)
+
+      fill_in confirmation_label, with: vmh.ubid
+      dont_raise_admin_errors do
+        click_button "Reinstall OS"
+        expect(page).to have_content "Host has 2 active VM(s): #{active_ubids.join(", ")}"
+      end
+
+      expect(vmh.reinstall_os_set?(cached: false)).to be false
+      expect(vmh.reload.allocation_state).to eq("unprepared")
+    end
+
+    it "rejects the reinstall while the VmHost strand is elsewhere" do
+      vmh.strand.update(label: "start")
+
+      visit "/model/VmHost/#{vmh.ubid}/reinstall_os"
+      fill_in confirmation_label, with: vmh.ubid
+      dont_raise_admin_errors do
+        click_button "Reinstall OS"
+        expect(page).to have_content "Host strand is at start or running; retry when it is idle at wait or unavailable"
+      end
+
+      expect(vmh.reinstall_os_set?(cached: false)).to be false
+      expect(vmh.reload.allocation_state).to eq("unprepared")
+    end
+
+    it "rejects the reinstall while the VmHost strand is running" do
+      vmh.strand.update(lease: Time.now + 60)
+
+      visit "/model/VmHost/#{vmh.ubid}/reinstall_os"
+      fill_in confirmation_label, with: vmh.ubid
+      dont_raise_admin_errors do
+        click_button "Reinstall OS"
+        expect(page).to have_content "Host strand is at wait or running; retry when it is idle at wait or unavailable"
+      end
+
+      expect(vmh.reinstall_os_set?(cached: false)).to be false
+      expect(vmh.strand.reload.stack.last["install_os"]).to be false
+      expect(vmh.reload.allocation_state).to eq("unprepared")
+    end
+
+    context "when the host is not on Hetzner" do
+      let(:provider_name) { HostProvider::LEASEWEB_PROVIDER_NAME }
+
+      it "does not offer OS reinstall" do
+        fill_in "UBID, UUID, or prefix:term", with: vmh.ubid
+        click_button "Show Object"
+        expect(find_by_id("action-list").all("a").map(&:text)).not_to include("Reinstall OS")
+
+        dont_raise_admin_errors do
+          visit "/model/VmHost/#{vmh.ubid}/reinstall_os"
+          expect(page.title).to eq "Ubicloud Admin - File Not Found"
+        end
+      end
+    end
+  end
+
   it "supports provisioning spare GitHubRunners for all runners on a VmHost" do
     vmh = create_vm_host
     ins = GithubInstallation.create(installation_id: 123, name: "test-installation", type: "User", project_id: Project.create(name: "test").id)
