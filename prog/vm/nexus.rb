@@ -231,7 +231,6 @@ class Prog::Vm::Nexus < Prog::Base
       vm_id: vm.id,
       size_gib: volume[:size_gib],
       boot: volume[:boot],
-      use_bdev_ubi: false,
       disk_index:,
     )
   end

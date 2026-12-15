@@ -343,8 +343,7 @@ RSpec.describe Vm do
       end
 
       it "skips volumes without vhost_block_backend" do
-        spdk_installation = SpdkInstallation.create_with_id(vmh, version: "spdk1", allocation_weight: 100, cpu_count: 2, vm_host_id: vmh.id)
-        VmStorageVolume.create(vm_id: pulse_vm.id, disk_index: 0, size_gib: 10, boot: true, spdk_installation_id: spdk_installation.id)
+        VmStorageVolume.create(vm_id: pulse_vm.id, disk_index: 0, size_gib: 10, boot: true)
 
         expected_cmd = "systemctl is-active #{pulse_vm.inhost_name} #{pulse_vm.inhost_name}-dnsmasq"
         expect(session[:ssh_session]).to receive(:_exec!).with(expected_cmd).and_return("active\nactive\n")
@@ -383,7 +382,6 @@ RSpec.describe Vm do
   describe "#storage_volumes" do
     let(:total_cpus) { 16 }
     let(:vm_host) { create_vm_host(accepts_slices: true, total_cpus:, total_cores: 8, total_dies: 4, total_sockets: 2) }
-    let(:spdk_installation) { SpdkInstallation.create_with_id(vm_host.id, vm_host_id: vm_host.id, version: "spdk1", allocation_weight: 100, cpu_count: 2) }
     let(:storage_device) { StorageDevice.create(vm_host_id: vm_host.id, name: "default", available_storage_gib: 200, total_storage_gib: 200) }
     let(:boot_image) { BootImage.create(name: "boot_image", version: "1", vm_host_id: vm_host.id, activated_at: Time.now, size_gib: 1) }
     let(:kek) { StorageKeyEncryptionKey.create_random(auth_data: "auth_data") }
@@ -391,19 +389,16 @@ RSpec.describe Vm do
     let(:vm) { create_vm(vm_host_id: vm_host.id) }
 
     before do
-      spdk_installation
       storage_device
       boot_image
 
       VmStorageVolume.create(
         vm_id: vm.id, disk_index: 0, size_gib: 1, boot: true,
         boot_image_id: boot_image.id, key_encryption_key_1_id: kek.id,
-        spdk_installation_id: spdk_installation.id, use_bdev_ubi: false,
         storage_device_id: storage_device.id,
       )
       VmStorageVolume.create(
         vm_id: vm.id, disk_index: 1, size_gib: 100, boot: false,
-        spdk_installation_id: spdk_installation.id, use_bdev_ubi: true,
         storage_device_id: storage_device.id, max_read_mbytes_per_sec: 200,
         max_write_mbytes_per_sec: 300, vhost_block_backend_id: vbb.id, vring_workers: 4,
       )
@@ -423,15 +418,13 @@ RSpec.describe Vm do
       expect(vm.storage_volumes).to eq([
         {"boot" => true, "image" => "boot_image", "image_version" => "1", "size_gib" => 1,
          "device_id" => expected_device_id_0, "disk_index" => 0, "encrypted" => true,
-         "spdk_version" => "spdk1", "use_bdev_ubi" => false,
          "storage_device" => "default", "read_only" => false,
          "max_read_mbytes_per_sec" => nil,
          "max_write_mbytes_per_sec" => nil,
-         "vhost_block_backend_version" => nil, "num_queues" => 1, "queue_size" => 256,
+         "vhost_block_backend_version" => nil, "num_queues" => nil, "queue_size" => 64,
          "copy_on_read" => false, "slice_name" => "system.slice", "track_written" => false},
         {"boot" => false, "image" => nil, "image_version" => nil, "size_gib" => 100,
          "device_id" => expected_device_id_1, "disk_index" => 1, "encrypted" => false,
-         "spdk_version" => "spdk1", "use_bdev_ubi" => true,
          "storage_device" => "default", "read_only" => false,
          "max_read_mbytes_per_sec" => 200,
          "max_write_mbytes_per_sec" => 300,
@@ -554,7 +547,7 @@ RSpec.describe Vm do
         io = cpu_number < 2
         VmHostCpu.create(vm_host_id: vmh.id, cpu_number:, io:, vm_host_slice_id: (slice&.id unless io))
       end
-      VmStorageVolume.create(vm_id: vm.id, disk_index: 0, size_gib: 20, boot: true, use_bdev_ubi: false, storage_device_id: sd.id)
+      VmStorageVolume.create(vm_id: vm.id, disk_index: 0, size_gib: 20, boot: true, storage_device_id: sd.id)
       vm
     end
 

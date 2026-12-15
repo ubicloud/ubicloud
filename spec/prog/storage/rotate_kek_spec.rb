@@ -20,14 +20,14 @@ RSpec.describe Prog::Storage::RotateKek do
   # A volume mid-rotation: key_1 is the old key, key_2 the freshly minted one.
   let(:volume) {
     VmStorageVolume.create(vm_id: vm.id, boot: true, size_gib: 20, disk_index: 0,
-      use_bdev_ubi: false, storage_device_id: storage_device.id,
+      storage_device_id: storage_device.id,
       key_encryption_key_1_id: current_kek.id, key_encryption_key_2_id: new_kek.id)
   }
 
   describe ".assemble" do
     def create_volume(key_1_id:, key_2_id: nil, **args)
       VmStorageVolume.create(vm_id: create_vm.id, boot: true, size_gib: 20, disk_index: 0,
-        use_bdev_ubi: false, storage_device_id: storage_device.id,
+        storage_device_id: storage_device.id,
         key_encryption_key_1_id: key_1_id, key_encryption_key_2_id: key_2_id, **args)
     end
 

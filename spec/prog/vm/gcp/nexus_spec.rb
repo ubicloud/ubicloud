@@ -2040,7 +2040,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
   describe "helper methods" do
     it "picks an -lssd machine type when the VM has non-boot volumes" do
       nx.vm.update(family: "c4a-standard-lssd", vcpus: 8)
-      VmStorageVolume.create(vm_id: vm.id, size_gib: 375, boot: false, use_bdev_ubi: false, disk_index: 1)
+      VmStorageVolume.create(vm_id: vm.id, size_gib: 375, boot: false, disk_index: 1)
       expect(nx.send(:gce_machine_type)).to eq("c4a-standard-8-lssd")
     end
 
@@ -2051,7 +2051,7 @@ RSpec.describe Prog::Vm::Gcp::Nexus do
 
     it "never suffixes a family without an -lssd machine type" do
       nx.vm.update(family: "n2d-standard", vcpus: 16)
-      VmStorageVolume.create(vm_id: vm.id, size_gib: 9000, boot: false, use_bdev_ubi: false, disk_index: 1)
+      VmStorageVolume.create(vm_id: vm.id, size_gib: 9000, boot: false, disk_index: 1)
       expect(nx.send(:gce_machine_type)).to eq("n2d-standard-16")
     end
 

@@ -169,9 +169,7 @@ class Vm < Sequel::Model
           "device_id" => s.device_id,
           "disk_index" => s.disk_index,
           "encrypted" => !s.key_encryption_key_1.nil?,
-          "spdk_version" => s.spdk_version,
           "vhost_block_backend_version" => s.vhost_block_backend_version,
-          "use_bdev_ubi" => s.use_bdev_ubi,
           "storage_device" => s.storage_device.name,
           "read_only" => s.size_gib == 0,
           "max_read_mbytes_per_sec" => s.max_read_mbytes_per_sec,
@@ -179,8 +177,8 @@ class Vm < Sequel::Model
           # Use system.slice so the storage daemon can use io pool cpus in
           # addition to vm cpus.
           "slice_name" => "system.slice",
-          "num_queues" => s.num_queues,
-          "queue_size" => s.queue_size,
+          "num_queues" => s.vring_workers,
+          "queue_size" => 64,
           "copy_on_read" => false,
           "track_written" => s.track_written,
         }.tap { |v|
@@ -258,7 +256,6 @@ class Vm < Sequel::Model
             boot: params[:boot],
             size_gib: params[:size_gib],
             disk_index: index,
-            use_bdev_ubi: false,
             max_read_mbytes_per_sec: params[:max_read_mbytes_per_sec],
             max_write_mbytes_per_sec: params[:max_write_mbytes_per_sec],
             track_written: params.fetch(:track_written, false),
