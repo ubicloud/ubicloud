@@ -26,7 +26,7 @@ class MonitorResourceStub
     OBJECTS << new(...)
   end
 
-  def self.where_each(_range, &)
+  def self.where_all(_range, &)
     OBJECTS.each(&)
   end
 

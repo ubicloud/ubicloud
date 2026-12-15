@@ -9,7 +9,7 @@ RSpec.describe MonitorRunner do
     described_class.new(monitor_resources:, metric_export_resources:, repartitioner:, **monitor_runner_args)
   end
   let(:monitor_resources) { MonitorResourceType.create(MonitorableResource, stuck_info, 2, [VmHost]) {} }
-  let(:metric_export_resources) { MonitorResourceType.create(MetricsTargetResource, stuck_info, 2, [VmHost]) {} }
+  let(:metric_export_resources) { MonitorResourceType.create(MetricsTargetResource, stuck_info, 2, [VmHost.eager(:location)]) {} }
   let(:repartitioner) { Repartitioner.new(partition_number: 2, channel: :monitor, listen_timeout: 1, recheck_seconds: 18, stale_seconds: 40, max_partition: 8) }
   let(:monitor_runner_args) do
     {
@@ -239,7 +239,7 @@ RSpec.describe MonitorRunner do
       mr.monitor_job_finished_at = Time.now - 15
       monitor_resources.run_queue << mr
 
-      mr = MetricsTargetResource.new(VmHost.new_with_id)
+      mr = MetricsTargetResource.new(VmHost.new_with_id(location_id: Location::HETZNER_FSN1_ID))
       mr.monitor_job_finished_at = Time.now - 15
       metric_export_resources.run_queue << mr
 
@@ -261,7 +261,7 @@ RSpec.describe MonitorRunner do
       expect(monitor_resources.run_queue.size).to eq 1
       expect(monitor_runner.enqueue).to be_within(1).of(6)
 
-      mr = MetricsTargetResource.new(VmHost.new_with_id)
+      mr = MetricsTargetResource.new(VmHost.new_with_id(location_id: Location::HETZNER_FSN1_ID))
       mr.monitor_job_finished_at = Time.now - 8
       metric_export_resources.run_queue << mr
       expect(monitor_runner.enqueue).to be_within(1).of(2)
