@@ -607,6 +607,7 @@ class VmHost < Sequel::Model
   end
 
   KERNEL_TAINT_PAGE_FLAGS = {"machine check" => 1 << 4, "bad page" => 1 << 5, "oops" => 1 << 7, "soft lockup" => 1 << 14}.freeze
+  KERNEL_TAINT_HARDWARE_FLAGS = ["machine check", "bad page"].freeze
 
   # The flags stay set until reboot, so act only when they change: paging
   # on every pulse would cancel an operator's resolve of the page.
@@ -625,7 +626,8 @@ class VmHost < Sequel::Model
       if flags.empty?
         Page.from_tag_parts("VmHostKernelTainted", id)&.incr_resolve
       else
-        Prog::PageNexus.assemble("#{ubid} kernel tainted (#{flags.join(", ")}): investigate", ["VmHostKernelTainted", id], ubid, resource_id: id, severity: "warning", extra_data: {"taint" => taint})
+        severity = flags.intersect?(KERNEL_TAINT_HARDWARE_FLAGS) ? "warning" : "info"
+        Prog::PageNexus.assemble("#{ubid} kernel tainted (#{flags.join(", ")}): investigate", ["VmHostKernelTainted", id], ubid, resource_id: id, severity:, extra_data: {"taint" => taint})
       end
     end
 
