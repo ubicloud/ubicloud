@@ -2617,6 +2617,13 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         }])
       end
 
+      it "stores the duration from the job start if the job started after the runner was ready" do
+        runner.update(job_started_at: now + 40)
+
+        expect { nx.wait_vm_destroy }.to exit({"msg" => "github runner deleted"})
+        expect(completed_jobs.select_map(:duration)).to eq([61])
+      end
+
       it "uses the runner label if there is no actual label" do
         runner.update(actual_label: nil)
 
