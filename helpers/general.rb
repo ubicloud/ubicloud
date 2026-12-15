@@ -165,15 +165,8 @@ class Clover < Roda
     ubid_type = object.class.ubid_type
 
     object_ids = Array(objects).map do
-      case it
-      when Sequel::Model
+      if Sequel::Model === it
         it.id
-      when String
-        if it.length == 26
-          UBID.to_uuid(it)
-        else
-          it
-        end
       else
         it
       end

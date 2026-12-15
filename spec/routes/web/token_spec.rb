@@ -192,6 +192,25 @@ RSpec.describe Clover, "personal access token management" do
     expect(ace).not_to be_exists
   end
 
+  it "ignores entries with invalid action or object ubids" do
+    @api_key.restrict_token_for_project(project.id)
+    ObjectTag.create(project_id: project.id, name: "OTest")
+    click_link @api_key.ubid
+
+    within("#ace-template .action") { select "ActionTag:view" }
+    find("#ace-template .action option", text: "ActionTag:view").native["value"] = "invalid"
+    click_button "Save All"
+    expect(find_by_id("flash-notice").text).to eq "Token access control entries saved successfully"
+    expect(displayed_access_control_entries).to eq []
+
+    within("#ace-template .object #object-tag-group") { select "OTest" }
+    find("#ace-template .object #object-tag-group option", text: "OTest", exact_text: true).native["value"] = "invalid"
+    click_button "Save All"
+    expect(find_by_id("flash-notice").text).to eq "Token access control entries saved successfully"
+    expect(displayed_access_control_entries).to eq []
+    expect(AccessControlEntry.where(subject_id: @api_key.id).count).to eq 0
+  end
+
   it "can delete token access control entries" do
     @api_key.restrict_token_for_project(project.id)
     ace = AccessControlEntry.create(project_id: project.id, subject_id: @api_key.id)

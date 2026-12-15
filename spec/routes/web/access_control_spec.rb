@@ -296,6 +296,33 @@ RSpec.describe Clover, "access control" do
       ]
     end
 
+    it "ignores entries with invalid action or object ubids" do
+      user.update(name: "Tname")
+      ObjectTag.create(project_id: project.id, name: "OTest")
+      visit "#{project.path}/user/access-control"
+
+      within("#ace-template .subject") { select "Tname" }
+      within("#ace-template .action") { select "Member" }
+      find("#ace-template .action option", text: "Member").native["value"] = "invalid"
+      click_button "Save All"
+      expect(find_by_id("flash-notice").text).to include("Access control entries saved successfully")
+      expect(displayed_access_control_entries).to eq [
+        "Tag: Admin", "All", "All",
+        "Member", "Member", "All Objects",
+      ]
+
+      within("#ace-template .subject") { select "Tname" }
+      within("#ace-template .object #object-tag-group") { select "OTest" }
+      find("#ace-template .object #object-tag-group option", text: "OTest", exact_text: true).native["value"] = "invalid"
+      click_button "Save All"
+      expect(find_by_id("flash-notice").text).to include("Access control entries saved successfully")
+      expect(displayed_access_control_entries).to eq [
+        "Tag: Admin", "All", "All",
+        "Member", "Member", "All Objects",
+      ]
+      expect(AccessControlEntry.where(subject_id: user.id).count).to eq 0
+    end
+
     it "can delete access control entries" do
       ace = AccessControlEntry[project_id: project.id, action_id: Sequel::NOTNULL]
       visit "#{project.path}/user/access-control"
