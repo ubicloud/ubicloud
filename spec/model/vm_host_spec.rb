@@ -596,6 +596,12 @@ RSpec.describe VmHost do
       expect(vm_host.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
     end
 
+    it "reports a missing storage device without running smartctl" do
+      expect(ssh_session).to receive(:_exec!).with("readlink -f /dev/disk/by-id/wwn-random-id1").and_return("/dev/disk/by-id/wwn-random-id1\n")
+      expect(Clog).to receive(:emit).with("Storage device is missing", {storage_device_missing: {vm_host_ubid: vm_host.ubid, device_id: "wwn-random-id1"}}).and_call_original
+      expect(vm_host.check_pulse(session:, previous_pulse: pulse)[:reading]).to eq("down")
+    end
+
     it "runs smartctl without -d scsi on non-sd, non-nvme devices" do
       StorageDevice.create(vm_host_id: vm_host.id, name: "EXTRA", total_storage_gib: 100, available_storage_gib: 100, unix_device_list: ["wwn-random-id2"])
       expect(ssh_session).to receive(:_exec!).with("readlink -f /dev/disk/by-id/wwn-random-id2").and_return("vda")
