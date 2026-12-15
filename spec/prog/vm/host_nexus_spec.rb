@@ -1176,17 +1176,7 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.reboot }.to nap(30)
     end
 
-    it "reboot updates last_boot_id and hops to verify_spdk when spdk is installed" do
-      expect(sshable).to receive(:available?).and_return(true)
-      vm_host.update(last_boot_id: "xyz")
-      expect(sshable).to receive(:_cmd).with("sudo host/bin/reboot-host xyz").and_return "pqr\n"
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
-
-      expect { nx.reboot }.to hop("verify_spdk")
-      expect(vm_host.reload.last_boot_id).to eq("pqr")
-    end
-
-    it "reboot updates last_boot_id and hops to verify_hugepages when spdk is not installed" do
+    it "reboot updates last_boot_id and hops to verify_hugepages" do
       refresh_frame(nx, new_values: {"hardware_reset_after_reboot" => true})
       expect(sshable).to receive(:available?).and_return(true)
       vm_host.update(last_boot_id: "xyz")
@@ -1214,14 +1204,6 @@ RSpec.describe Prog::Vm::HostNexus do
 
       # The VM was signaled to restart, exactly as on a requested reboot.
       expect(vm.start_after_host_reboot_set?(cached: false)).to be true
-    end
-
-    it "verify_spdk hops to verify_hugepages if spdk started" do
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1.0", allocation_weight: 100)
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v3.0", allocation_weight: 100)
-      expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-spdk verify v1.0")
-      expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-spdk verify v3.0")
-      expect { nx.verify_spdk }.to hop("verify_hugepages")
     end
 
     it "start_slices starts slices" do
