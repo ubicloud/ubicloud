@@ -32,12 +32,22 @@ RSpec.describe StandbyBackup do
       described_class.run("18", "25")
     end
 
-    it "pushes the backup without a scope when no CPU weight is given" do
+    it "pushes the backup in an idle scope" do
       expect_in_recovery("t")
       expect_start_prepared
-      expect(described_class).to receive(:_run_command).with(*backup_push).ordered
+      expect(described_class).to receive(:_run_command).with("systemd-run", "--scope", "--collect", "-p", "CPUWeight=idle", *backup_push).ordered
 
-      described_class.run("18")
+      described_class.run("18", "idle")
+    end
+
+    it "pushes the backup without a scope when no usable CPU weight is given" do
+      [[], ["0"]].each do |weight|
+        expect_in_recovery("t")
+        expect_start_prepared
+        expect(described_class).to receive(:_run_command).with(*backup_push).ordered
+
+        described_class.run("18", *weight)
+      end
     end
 
     it "fails when backup-push fails" do
