@@ -881,19 +881,6 @@ module Scheduling::Allocator
       end
     end
 
-    def self.allocate_spdk_installation(spdk_installations)
-      total_weight = spdk_installations.sum(&:allocation_weight)
-      fail "Total weight of all eligible spdk_installations shouldn't be zero." if total_weight == 0
-
-      rand_point = rand(0..total_weight - 1)
-      weight_sum = 0
-      rand_choice = spdk_installations.each { |si|
-        weight_sum += si.allocation_weight
-        break si if weight_sum > rand_point
-      }
-      rand_choice.id
-    end
-
     def self.allocate_vhost_block_backend(backends, min_version: nil)
       if min_version
         backends.select! { |b| b.version_code >= min_version }
@@ -955,16 +942,10 @@ module Scheduling::Allocator
       params_by_disk_index = @request.storage_volumes.to_h
       vm.vm_storage_volumes.each do |volume|
         params = params_by_disk_index[volume.disk_index]
-        if vm_host.vhost_block_backends_dataset.exclude(allocation_weight: 0).empty?
-          spdk_installation_id = StorageAllocation.allocate_spdk_installation(vm_host.spdk_installations)
-          use_bdev_ubi = SpdkInstallation[spdk_installation_id].supports_bdev_ubi? && volume.boot
-        else
-          vhost_block_backend_id = StorageAllocation.allocate_vhost_block_backend(
-            vm_host.vhost_block_backends,
-            min_version: @request.minimum_vhost_block_backend_version,
-          )
-          use_bdev_ubi = false
-        end
+        vhost_block_backend_id = StorageAllocation.allocate_vhost_block_backend(
+          vm_host.vhost_block_backends,
+          min_version: @request.minimum_vhost_block_backend_version,
+        )
 
         boot_image_id = if volume.machine_image_version_id || volume.remote_storage_server_id
           nil
@@ -975,12 +956,10 @@ module Scheduling::Allocator
         end
 
         volume.update(
-          use_bdev_ubi:,
           boot_image_id:,
-          spdk_installation_id:,
           vhost_block_backend_id:,
           storage_device_id: @volume_to_device_map[volume.disk_index],
-          vring_workers: vhost_block_backend_id ? params["vring_workers"] : nil,
+          vring_workers: params["vring_workers"],
         )
       end
     end
