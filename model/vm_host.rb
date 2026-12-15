@@ -11,7 +11,6 @@ class VmHost < Sequel::Model
   one_to_one :provider, key: :id, class: :HostProvider, read_only: true
   one_to_one :inventory, key: :id, class: :VmHostInventory, read_only: true
   one_to_many :assigned_host_addresses, key: :host_id, read_only: true
-  one_to_many :spdk_installations, adder: nil, remover: nil, clearer: nil
   one_to_many :vhost_block_backends, adder: nil, remover: nil, clearer: nil
   one_to_many :storage_devices, remover: nil, clearer: nil
   one_to_many :pci_devices, read_only: true
@@ -23,7 +22,7 @@ class VmHost < Sequel::Model
 
   many_to_many :assigned_vm_addresses, join_table: :address, left_key: :routed_to_host_id, right_key: :id, right_primary_key: :address_id, read_only: true
 
-  plugin :association_dependencies, assigned_host_addresses: :destroy, assigned_subnets: :destroy, provider: :destroy, spdk_installations: :destroy, storage_devices: :destroy, pci_devices: :destroy, boot_images: :destroy, slices: :destroy, cpus: :destroy, vhost_block_backends: :destroy, gpu_partitions: :destroy
+  plugin :association_dependencies, assigned_host_addresses: :destroy, assigned_subnets: :destroy, provider: :destroy, storage_devices: :destroy, pci_devices: :destroy, boot_images: :destroy, slices: :destroy, cpus: :destroy, vhost_block_backends: :destroy, gpu_partitions: :destroy
 
   plugin ResourceMethods
   plugin SemaphoreMethods, :checkup, :reboot, :hardware_reset, :destroy, :graceful_reboot, :configure_metrics, :patch,

@@ -577,11 +577,6 @@ module AdminModelSpecHelper
       Semaphore.create(strand_id: strand.id, name: "test-semaphore")
     end
 
-    def create_spdk_installation
-      host = Prog::Vm::HostNexus.assemble("1.2.3.4").subject
-      SpdkInstallation.create(vm_host_id: host.id, version: "24.01", allocation_weight: 100)
-    end
-
     def create_ssh_public_key
       project = Project.create(name: "test-project")
       SshPublicKey.create(project_id: project.id, name: "test-key", public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFakeKeyData test@example.com")

@@ -104,7 +104,7 @@ class Page < Sequel::Model
     ids = case obj
     when VmHost, GithubInstallation, PostgresResource, KubernetesCluster
       [obj.id]
-    when Vm, VmHostSlice, VhostBlockBackend, StorageDevice, SpdkInstallation, PciDevice
+    when Vm, VmHostSlice, VhostBlockBackend, StorageDevice, PciDevice
       [obj.vm_host_id]
     when VmStorageVolume, VictoriaMetricsServer, Nic, MinioServer, InferenceEndpointReplica, InferenceRouterReplica, LoadBalancerVm
       [obj.vm&.vm_host_id]
