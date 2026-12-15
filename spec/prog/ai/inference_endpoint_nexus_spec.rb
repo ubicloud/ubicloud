@@ -128,6 +128,17 @@ RSpec.describe Prog::Ai::InferenceEndpointNexus do
       }.to raise_error("No project configured for inference endpoints")
     end
 
+    it "uses the DNS zone in Config.inference_dns_zone" do
+      expect(Config).to receive(:inference_endpoint_service_project_id).and_return(ie_project.id).at_least(:once)
+      expect(Config).to receive(:inference_dns_zone).and_return("ai.example.com").at_least(:once)
+      Firewall.create(name: "inference-endpoint-firewall", location_id: Location::HETZNER_FSN1_ID, project_id: ie_project.id)
+      DnsZone.create(name: "ai.ubicloud.com", project_id: ie_project.id)
+      DnsZone.create(name: "ai.example.com", project_id: ie_project.id)
+
+      st = described_class.assemble(project_id: customer_project.id, location_id: Location::HETZNER_FSN1_ID, boot_image: "ai-ubuntu-2404-nvidia", name: "test-endpoint-public", vm_size: "standard-8", storage_volumes: [{encrypted: true, size_gib: 80}], model_name: "llama-3-1-8b-it", engine: "vllm", engine_params: "", replica_count: 1, is_public: true, gpu_count: 1, tags: {}, max_requests: 500, max_project_rps: 100, max_project_tps: 10000)
+      expect(st.subject.load_balancer.hostname).to eq("test-endpoint-public.ai.example.com")
+    end
+
     it "works without dns zone" do
       expect(Config).to receive(:inference_endpoint_service_project_id).and_return(ie_project.id).at_least(:once)
       Firewall.create(name: "inference-endpoint-firewall", location_id: Location::HETZNER_FSN1_ID, project_id: ie_project.id)
