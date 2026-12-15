@@ -33,34 +33,6 @@ class StorageKeyEncryption
     cipher.update(wrapped[12...-16]) + cipher.final
   end
 
-  def encrypted_dek_json(data_encryption_key)
-    JSON.pretty_generate({
-      cipher: data_encryption_key[:cipher],
-      key: wrap_key(data_encryption_key[:key]).map { |s| Base64.strict_encode64(s) },
-      key2: wrap_key(data_encryption_key[:key2]).map { |s| Base64.strict_encode64(s) },
-    })
-  end
-
-  def write_encrypted_dek(key_file, data_encryption_key)
-    File.open(key_file, "w") {
-      _1.write(encrypted_dek_json(data_encryption_key))
-      fsync_or_fail(_1)
-    }
-  end
-
-  def read_encrypted_dek(key_file)
-    data_encryption_key = JSON.parse(File.read(key_file))
-    wrapped_key1_b64 = data_encryption_key["key"]
-    wrapped_key2_b64 = data_encryption_key["key2"]
-    wrapped_key1 = wrapped_key1_b64.map { |s| Base64.decode64(s) }
-    wrapped_key2 = wrapped_key2_b64.map { |s| Base64.decode64(s) }
-    {
-      cipher: data_encryption_key["cipher"],
-      key: unwrap_key(wrapped_key1),
-      key2: unwrap_key(wrapped_key2),
-    }
-  end
-
   def wrap_key(key)
     algorithm = @key_encryption_cipher["algorithm"]
     fail "currently only aes-256-gcm is supported" unless algorithm == "aes-256-gcm"
