@@ -136,9 +136,6 @@ class Prog::Test::HetznerServer < Prog::Test::Base
 
     vm_disks = sshable.cmd("sudo ls -1 /var/storage").split("\n").reject { ["vhost", "images", "devices"].include? it }
     fail_test "VM disks not empty: #{vm_disks}" unless vm_disks.empty?
-
-    vhost_dir_content = sshable.cmd("sudo ls -1 /var/storage/vhost").split("\n")
-    fail_test "vhost directory not empty: #{vhost_dir_content}" unless vhost_dir_content.empty?
     hop_verify_slices_purged
   end
 

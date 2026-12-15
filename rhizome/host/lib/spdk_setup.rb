@@ -11,20 +11,6 @@ class SpdkSetup
     @spdk_version = spdk_version
   end
 
-  def self.prep
-    r "apt-get -y install libaio-dev libssl-dev libnuma-dev libjson-c-dev uuid-dev libiscsi-dev"
-
-    begin
-      r "adduser", SpdkPath.user, "--disabled-password", "--gecos", "", "--home", SpdkPath.home
-    rescue CommandFail => ex
-      raise unless /The user `.*' already exists\./.match?(ex.message)
-    end
-
-    # Directory to put vhost sockets.
-    FileUtils.mkdir_p(SpdkPath.vhost_dir)
-    FileUtils.chown SpdkPath.user, SpdkPath.user, SpdkPath.vhost_dir
-  end
-
   def install_path
     @install_path ||= SpdkPath.install_path(@spdk_version)
   end

@@ -5,7 +5,6 @@ require_relative "../../common/lib/util"
 require_relative "../lib/cloud_hypervisor"
 require_relative "../lib/crypt_swap_setup"
 require_relative "../lib/htcat_setup"
-require_relative "../lib/spdk_setup"
 require_relative "../lib/uplink_mac_pin"
 require "fileutils"
 require "socket"
@@ -123,7 +122,7 @@ puts UplinkMacPin.new.run
 
 HtcatSetup.new.run
 
-SpdkSetup.prep
+FileUtils.mkdir_p("/var/storage")
 
 CryptSwapSetup.run
 
