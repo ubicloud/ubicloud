@@ -202,13 +202,16 @@ class Clover
             customer: customer_stripe_id,
             payment_method: stripe_id,
           })
-
-          if payment_intent.status != "requires_capture"
-            raise "Authorization failed"
+        rescue Stripe::StripeError => e
+          failure = {error_class: e.class.name, code: e.code, decline_code: e.error&.decline_code, message: e.message, payment_intent_id: e.error&.payment_intent&.id}
+        else
+          unless payment_intent.status == "requires_capture"
+            failure = {payment_intent_status: payment_intent.status, payment_intent_id: payment_intent.id}
           end
-        rescue
-          # Log and redirect if Stripe card error or our manual raise
-          Clog.emit("Couldn't pre-authorize card", {card_authorization: {project_id: @project.id, customer_stripe_id:}})
+        end
+
+        if failure
+          Clog.emit("Couldn't pre-authorize card", {card_authorization: {project_id: @project.id, customer_stripe_id:, **failure}})
           raise_web_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
         end
 

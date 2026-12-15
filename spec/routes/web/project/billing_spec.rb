@@ -133,27 +133,55 @@ RSpec.describe Clover, "billing" do
       expect(page).to have_no_content "Used Credit"
     end
 
-    it "can not create billing info with unauthorized payment" do
-      # rubocop:disable RSpec/VerifiedDoubles
-      expect(checkout_sessions_service).to receive(:create).and_return(double(Stripe::Checkout::Session, url: "#{project.path}/billing/success?session_id=session_123"))
-      expect(payment_intents_service).to receive(:create).and_return(double(Stripe::PaymentIntent, status: "canceled", id: "pi_1234567890"))
-      # rubocop:enable RSpec/VerifiedDoubles
-      expect(checkout_sessions_service).to receive(:retrieve).with("session_123").and_return({"setup_intent" => "st_123456790"})
-      expect(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"customer" => "cs_1234567890", "payment_method" => "pm_1234567890"})
-      expect(payment_methods_service).to receive(:retrieve).with("pm_1234567890").and_return(stripe_object("card" => {"brand" => "visa"})).once
-      expect(Clog).to receive(:emit).and_call_original
+    context "when card pre-authorization fails" do
+      let(:preauth_params) { {amount: be_between(100, 500), currency: "usd", confirm: true, off_session: true, capture_method: "manual", customer: "cs_1234567890", payment_method: "pm_1234567890"} }
 
-      visit project.path
-
-      within "#desktop-menu" do
-        click_link "Billing"
+      before do
+        expect(checkout_sessions_service).to receive(:retrieve).with("session_123").and_return({"setup_intent" => "st_123456790"})
+        expect(setup_intents_service).to receive(:retrieve).with("st_123456790").and_return({"customer" => "cs_1234567890", "payment_method" => "pm_1234567890"})
+        expect(payment_methods_service).to receive(:retrieve).with("pm_1234567890").and_return(stripe_object("card" => {"brand" => "visa"}))
       end
 
-      expect(page.title).to eq("Ubicloud - Project Billing")
-      click_button "Add new billing information"
+      it "can not create billing info with unauthorized payment" do
+        # rubocop:disable RSpec/VerifiedDoubles
+        expect(checkout_sessions_service).to receive(:create).and_return(double(Stripe::Checkout::Session, url: "#{project.path}/billing/success?session_id=session_123"))
+        expect(payment_intents_service).to receive(:create).with(preauth_params).and_return(double(Stripe::PaymentIntent, status: "canceled", id: "pi_1234567890"))
+        # rubocop:enable RSpec/VerifiedDoubles
+        expect(Clog).to receive(:emit).with("Couldn't pre-authorize card", {card_authorization: {project_id: project.id, customer_stripe_id: "cs_1234567890", payment_intent_status: "canceled", payment_intent_id: "pi_1234567890"}}).and_call_original
 
-      expect(page.status_code).to eq(400)
-      expect(page).to have_flash_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
+        visit project.path
+
+        within "#desktop-menu" do
+          click_link "Billing"
+        end
+
+        expect(page.title).to eq("Ubicloud - Project Billing")
+        click_button "Add new billing information"
+
+        expect(page.status_code).to eq(400)
+        expect(page).to have_flash_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
+      end
+
+      it "logs the decline reason and payment intent of a card error" do
+        card_error = Stripe::CardError.new("Your card has insufficient funds.", nil, code: "card_declined", json_body: {error: {code: "card_declined", decline_code: "insufficient_funds", message: "Your card has insufficient funds.", payment_intent: {id: "pi_1234567890", object: "payment_intent", status: "requires_payment_method"}}})
+        expect(payment_intents_service).to receive(:create).with(preauth_params).and_raise(card_error)
+        expect(Clog).to receive(:emit).with("Couldn't pre-authorize card", {card_authorization: {project_id: project.id, customer_stripe_id: "cs_1234567890", error_class: "Stripe::CardError", code: "card_declined", decline_code: "insufficient_funds", message: "Your card has insufficient funds.", payment_intent_id: "pi_1234567890"}}).and_call_original
+
+        visit "#{project.path}/billing/success?session_id=session_123"
+
+        expect(page.status_code).to eq(400)
+        expect(page).to have_flash_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
+      end
+
+      it "logs the class and message of an error without an error object" do
+        expect(payment_intents_service).to receive(:create).with(preauth_params).and_raise(Stripe::APIConnectionError.new("Could not connect to Stripe."))
+        expect(Clog).to receive(:emit).with("Couldn't pre-authorize card", {card_authorization: {project_id: project.id, customer_stripe_id: "cs_1234567890", error_class: "Stripe::APIConnectionError", code: nil, decline_code: nil, message: "Could not connect to Stripe.", payment_intent_id: nil}}).and_call_original
+
+        visit "#{project.path}/billing/success?session_id=session_123"
+
+        expect(page.status_code).to eq(400)
+        expect(page).to have_flash_error("We couldn't pre-authorize your card for verification. Please make sure it can be pre-authorized up to $5 or contact our support team at support@ubicloud.com.")
+      end
     end
 
     it "can update billing info" do
