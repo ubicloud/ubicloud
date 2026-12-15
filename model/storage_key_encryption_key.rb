@@ -42,8 +42,7 @@ class StorageKeyEncryptionKey < Sequel::Model
 
   def secret_key_material_hash
     # default to_hash doesn't decrypt encrypted columns, so implement
-    # this to decrypt keys when they need to be sent to a running copy
-    # of spdk.
+    # this to decrypt keys when they need to be sent to a host.
     {
       "key" => key,
       "init_vector" => init_vector,
