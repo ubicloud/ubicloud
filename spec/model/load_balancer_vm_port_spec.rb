@@ -25,6 +25,25 @@ RSpec.describe LoadBalancerVmPort do
     Project.create(name: "test-prj")
   }
 
+  describe "#page_on_sshable_failure?" do
+    let(:vm_host) { create_vm_host }
+    let(:host_strand) { Strand.create_with_id(vm_host, prog: "Vm::HostNexus", label: "wait") }
+
+    before do
+      host_strand
+      vm.update(vm_host_id: vm_host.id)
+    end
+
+    it "returns true if the host of the vm pages on ssh failure" do
+      expect(lb_vm_port.page_on_sshable_failure?).to be true
+    end
+
+    it "returns false if the host of the vm is in the unavailable label" do
+      host_strand.update(label: "unavailable")
+      expect(lb_vm_port.page_on_sshable_failure?).to be false
+    end
+  end
+
   describe "#health_probe" do
     let(:vmh) {
       session = create_mock_sshable(start_fresh_session: "session")
