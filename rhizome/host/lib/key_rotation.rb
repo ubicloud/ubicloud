@@ -10,16 +10,13 @@ require_relative "storage_path"
 require_relative "vhost_block_backend"
 
 class KeyRotation
-  FORMATS = [:spdk, :config_v1, :config_v2].freeze
+  FORMATS = [:config_v1, :config_v2].freeze
 
   attr_reader :path, :file_format, :user, :stale_spdk_key
 
   def self.build_from_vm(vm_name, params)
     sp = StoragePath.new(vm_name, params["storage_device"] || DEFAULT_STORAGE_DEVICE, params["disk_index"])
-    version = params["vhost_block_backend_version"]
-    if version.nil?
-      new(sp.data_encryption_key, :spdk, vm_name)
-    elsif VhostBlockBackend.new(version).config_v2?
+    if VhostBlockBackend.new(params["vhost_block_backend_version"]).config_v2?
       new(sp.vhost_backend_secrets_config, :config_v2, vm_name, stale_spdk_key: sp.data_encryption_key)
     else
       new(sp.vhost_backend_config, :config_v1, vm_name, stale_spdk_key: sp.data_encryption_key)
@@ -65,27 +62,19 @@ class KeyRotation
   end
 
   def rewrap(source, old_kek, new_kek)
-    case @file_format
-    when :spdk then rewrap_spdk(source, old_kek, new_kek)
-    when :config_v1 then rewrap_v1(source, old_kek, new_kek)
-    else rewrap_v2(source, old_kek, new_kek)
+    if @file_format == :config_v1
+      rewrap_v1(source, old_kek, new_kek)
+    else
+      rewrap_v2(source, old_kek, new_kek)
     end
   end
 
   def plaintexts(path, kek)
-    case @file_format
-    when :spdk then read_dek_spdk(path, kek)
-    when :config_v1 then read_dek_v1(path, kek)
-    else secrets_v2(path, kek)
+    if @file_format == :config_v1
+      read_dek_v1(path, kek)
+    else
+      secrets_v2(path, kek)
     end
-  end
-
-  def rewrap_spdk(source, old_kek, new_kek)
-    StorageKeyEncryption.new(new_kek).encrypted_dek_json(read_dek_spdk(source, old_kek))
-  end
-
-  def read_dek_spdk(path, kek)
-    StorageKeyEncryption.new(kek).read_encrypted_dek(path)
   end
 
   def rewrap_v1(source, old_kek, new_kek)
