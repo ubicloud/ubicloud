@@ -22,6 +22,10 @@ class LoadBalancerVmPort < Sequel::Model
     }
   end
 
+  def page_on_sshable_failure?
+    vm.vm_host.page_on_sshable_failure?
+  end
+
   def check_probe(session, type)
     if type == :ipv4
       raise "This entity should not exist: #{ubid}" unless load_balancer.ipv4_enabled?
