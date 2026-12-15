@@ -2,8 +2,8 @@
 
 class Prog::Vm::HostNexus < Prog::Base
   subject_is :sshable, :vm_host
-  frame_reader :vhost_block_backend_version, :default_boot_images, :install_os, :custom_kernel_version
-  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot
+  frame_reader :custom_kernel_version, :install_os
+  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot, :vhost_block_backend_version, :default_boot_images
 
   # Kernels from https://github.com/ubicloud/ubuntu-kernel-build, with the
   # SHA-256 digest of the tarball in the R2 images bucket.
@@ -265,6 +265,36 @@ class Prog::Vm::HostNexus < Prog::Base
     hop_reboot
   end
 
+  label def prep_reinstall_os
+    register_deadline("create_addresses", 10 * 60, message: "start reinstalling the operating system")
+    vm_host.lock!
+    unless vm_host.vms_dataset.empty? && vm_host.slices_dataset.empty?
+      vm_host.update(allocation_state: "draining")
+      nap 30
+    end
+
+    boot_images = vm_host.boot_images_dataset.distinct.select_order_map(:name).select { Prog::DownloadBootImage::BOOT_IMAGE_SHA256.dig(it, vm_host.arch) }
+    vm_host.vhost_block_backends_dataset.destroy
+    vm_host.boot_images_dataset.destroy
+    vm_host.storage_devices_dataset.destroy
+    vm_host.cpus_dataset.delete(force: true)
+    vm_host.update(allocation_state: "unprepared", packet_loss_probe_peer_ids: nil)
+    self.default_boot_images = boot_images
+    self.vhost_block_backend_version = Config.vhost_block_backend_version
+    hop_reinstall_os
+  end
+
+  label def reinstall_os
+    root_key = Net::SSH::KeyFactory.load_data_private_key(Config.hetzner_ssh_private_key, Config.hetzner_ssh_private_key_passphrase)
+    vm_host.provider.api.enable_rescue(hetzner_ssh_public_key: "#{root_key.ssh_type} #{[root_key.to_blob].pack("m0")}")
+    hop_reset_for_reinstall
+  end
+
+  label def reset_for_reinstall
+    vm_host.hardware_reset
+    hop_start
+  end
+
   label def verify_hugepages
     host_meminfo = sshable.cmd("cat /proc/meminfo")
     fail "Couldn't set hugepage size to 1G" unless host_meminfo.match?(/^Hugepagesize:\s+1048576 kB$/)
@@ -326,9 +356,9 @@ class Prog::Vm::HostNexus < Prog::Base
     if vm_host.allocation_state == "unprepared"
       vm_host.update(allocation_state: "accepting")
       incr_enable_packet_loss_probe
-      delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version")
     end
 
+    delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version")
     hop_configure_metrics
   end
 
@@ -618,6 +648,13 @@ TIMER
   end
 
   def hardware_reset_and_reboot_checks
+    when_reinstall_os_set? do
+      fail "BUG: reinstall_os is set but install_os is not" unless install_os
+      decr_reinstall_os
+      delete_from_stack("deadline_notified")
+      hop_prep_reinstall_os
+    end
+
     when_graceful_reboot_set? do
       hop_prep_graceful_reboot
     end
