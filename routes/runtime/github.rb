@@ -177,7 +177,7 @@ class Clover
         if entry.scope.start_with?("refs/pull/unknown-run-")
           begin
             entry.delete_blob_storage
-          rescue Aws::S3::Errors::ServiceError, Seahorse::Client::NetworkingError => ex
+          rescue Aws::S3::Errors::ServiceError, Seahorse::Client::NetworkingError, Aws::S3::Errors::InternalError => ex
             Clog.emit("could not discard run-specific cache", {failed_cache_discard: Util.exception_to_hash(ex, into: {ubid: runner.ubid, repository_ubid: repository.ubid})})
           else
             entry.destroy
