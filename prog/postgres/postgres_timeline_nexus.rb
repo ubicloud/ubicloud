@@ -115,7 +115,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
       size_gib = source.data_disk_usage(raise_on_error: true).fdiv(1024 * 1024).ceil
 
       args = ["sudo", source.standby? ? "postgres/bin/take-backup-standby" : "postgres/bin/take-backup", source.version]
-      args << BACKUP_CPU_WEIGHT.to_s if postgres_timeline.walg_optimized_config_enabled?
+      args << ((source.image_family == "ubuntu-2204") ? BACKUP_CPU_WEIGHT.to_s : "idle") if postgres_timeline.walg_optimized_config_enabled?
 
       source.vm.sshable.d_run("take_postgres_backup", *args)
       postgres_timeline.update(latest_backup_started_at: Time.now, latest_backup_size_in_gib: size_gib, backup_inprogress_server_id: source.id)
