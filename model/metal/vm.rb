@@ -74,14 +74,6 @@ class Vm < Sequel::Model
         vm_storage_volumes.filter_map { it.vhost_backend_systemd_unit_name if it.vhost_block_backend }
     end
 
-    def update_spdk_version(version)
-      spdk_installation = vm_host.spdk_installations_dataset[version:]
-      fail "SPDK version #{version} not found on host" unless spdk_installation
-
-      vm_storage_volumes_dataset.update(spdk_installation_id: spdk_installation.id)
-      incr_update_spdk_dependency
-    end
-
     def ipv6_disabled?
       project.get_ff_ipv6_disabled || vm_host.ipv6_disabled
     end
