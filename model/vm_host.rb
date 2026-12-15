@@ -349,7 +349,11 @@ class VmHost < Sequel::Model
 
   def check_storage_smart(ssh_session, devices)
     devices.map { |device_name|
-      if device_name.start_with?("nvme")
+      # readlink -f prints the path itself for a missing link
+      if device_name.start_with?("disk/by-id/")
+        Clog.emit("Storage device is missing", {storage_device_missing: {vm_host_ubid: ubid, device_id: device_name.delete_prefix("disk/by-id/")}})
+        false
+      elsif device_name.start_with?("nvme")
         check_nvme_smart(ssh_session, device_name)
       else
         check_non_nvme_smart(ssh_session, device_name)
