@@ -143,10 +143,6 @@ RSpec.describe Clover, "vm" do
           ip: "1.2.3.4",
           address_id: address.id,
         )
-        spdk_installation = SpdkInstallation.create(
-          version: "1",
-          allocation_weight: 1,
-        ) { |obj| obj.id = SpdkInstallation.generate_uuid }
         storage_device = StorageDevice.create(
           name: "t",
           total_storage_gib: 147,
@@ -156,7 +152,6 @@ RSpec.describe Clover, "vm" do
           boot: true,
           size_gib: 123,
           disk_index: 1,
-          spdk_installation_id: spdk_installation.id,
           storage_device_id: storage_device.id,
         )
         vm.vm_storage_volumes_dataset.destroy

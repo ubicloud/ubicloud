@@ -33,7 +33,6 @@ RSpec.describe Prog::Test::Vm do
         boot: i == 0,
         size_gib: 20,
         disk_index: i,
-        use_bdev_ubi: false,
         storage_device_id: sd.id,
         vhost_block_backend_id: vbb.id,
         key_encryption_key_1_id: kek.id,

@@ -251,7 +251,7 @@ RSpec.describe Prog::Test::HetznerServer do
       expect(strand.reload.exitval).to eq({"msg" => "used_cores is expected to be 0, actual: 5"})
     end
 
-    it "allows the SPDK-reserved cores to remain in used_cores" do
+    it "allows the io cores to remain in used_cores" do
       2.times { |i| VmHostCpu.create(vm_host_id: vm_host.id, cpu_number: i, io: true) }
       vm_host.update(used_cores: 1)
       refresh_frame(hs_test, new_values: {"available_storage_gib" => 860})
