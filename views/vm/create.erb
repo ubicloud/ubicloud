@@ -19,7 +19,7 @@ current_usage = @project.current_resource_usage("VmVCpu")
   ]
 ) %>
 
-<% ps_description = "<p>We recommend using the default subnet for most use-cases. If you'd like to learn more about private subnets, please visit <a href='https://www.ubicloud.com/docs/networking/private-subnet'>Private Subnets</a> page.</p>"
+<% ps_description = "<p>We recommend using the default subnet for most use-cases. If you'd like to learn more about private subnets, please visit <a href='#{h(Config.docs_url)}/networking/private-subnet'>Private Subnets</a> page.</p>"
 
   form_elements = [
     {name: "name", type: "text", label: "Name", placeholder: "Enter name", required: "required", opening_tag: "<div class='half'>"},
