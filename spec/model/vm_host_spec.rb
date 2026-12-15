@@ -29,6 +29,10 @@ RSpec.describe VmHost do
     expect(VmHost::DOWN_STRAND_LABELS.map(&:to_sym) - Prog::Vm::HostNexus.labels).to eq []
   end
 
+  it "lists only paged kernel taint flags as hardware flags" do
+    expect(VmHost::KERNEL_TAINT_HARDWARE_FLAGS - VmHost::KERNEL_TAINT_PAGE_FLAGS.keys).to eq []
+  end
+
   describe "#ip6_random_vm_network" do
     it "can generate random ipv6 subnets" do
       expect(vm_host.ip6_random_vm_network.contains(vm_host.ip6)).to be false
@@ -796,6 +800,13 @@ RSpec.describe VmHost do
       expect(page.resource_id).to eq(vm_host.id)
     end
 
+    it "pages at warning for a bad page alone" do
+      stub_smartctl_sda_fails
+      stub_kernel_taint(32)
+      vm_host.check_pulse(session:, previous_pulse: {})
+      expect(Page.from_tag_parts("VmHostKernelTainted", vm_host.id).severity).to eq("warning")
+    end
+
     it "keeps an operator's resolve of the kernel taint page while the paged flags stay the same" do
       page = assemble_kernel_taint_page
       page.incr_resolve
@@ -812,6 +823,21 @@ RSpec.describe VmHost do
       stub_kernel_taint(128 | 16384)
       vm_host.check_pulse(session:, previous_pulse: {kernel_taint_flags: ["oops"]})
       expect(page.reload.summary).to eq("#{vm_host.ubid} kernel tainted (oops, soft lockup): investigate")
+      expect(page.severity).to eq("info")
+    end
+
+    it "escalates the kernel taint page to a warning when a hardware flag is added" do
+      stub_smartctl_sda_fails(times: 2)
+      stub_kernel_taint(128)
+      pulse = vm_host.check_pulse(session:, previous_pulse: {})
+      page = Page.from_tag_parts("VmHostKernelTainted", vm_host.id)
+      expect(page.severity).to eq("info")
+
+      stub_kernel_taint(128 | 16)
+      vm_host.check_pulse(session:, previous_pulse: pulse)
+      expect(page.reload.severity).to eq("warning")
+      expect(page.summary).to eq("#{vm_host.ubid} kernel tainted (machine check, oops): investigate")
+      expect(Semaphore.where(strand_id: page.id, name: "retrigger").count).to eq(1)
     end
 
     it "keeps the previous kernel taint flags when the taint cannot be read" do
