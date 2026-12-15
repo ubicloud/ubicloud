@@ -20,7 +20,6 @@ class Prog::MoveIoCpusToWholeCores < Prog::Base
 
   label def start
     pop "VmHost does not accept slices, so its io cpus need no change" unless vm_host.accepts_slices
-    pop "VmHost runs SPDK, whose reactors are pinned to the old io cpus, so its io cpus are left as they are" unless vm_host.spdk_installations_dataset.empty?
 
     hop_move_io_cpus
   end

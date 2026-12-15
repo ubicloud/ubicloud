@@ -282,8 +282,7 @@ class Prog::Vm::HostNexus < Prog::Base
     total_hugepages = Integer(total_hugepages_match.captures.first)
     free_hugepages = Integer(free_hugepages_match.captures.first)
 
-    spdk_hugepages = vm_host.spdk_installations.sum(&:hugepages)
-    fail "Used hugepages exceed SPDK hugepages" unless total_hugepages - free_hugepages <= spdk_hugepages
+    fail "Hugepages are already in use" unless total_hugepages == free_hugepages
 
     vm_host.lock! # serialize the recompute against concurrent destroys decrementing used_hugepages_1g
 
@@ -292,11 +291,11 @@ class Prog::Vm::HostNexus < Prog::Base
     else
       vm_host.active_vms_dataset.sum(:memory_gib) || 0
     end
-    fail "Not enough hugepages for VMs" unless total_hugepages - spdk_hugepages >= total_vm_mem_gib
+    fail "Not enough hugepages for VMs" unless total_hugepages >= total_vm_mem_gib
 
     vm_host.update(
       total_hugepages_1g: total_hugepages,
-      used_hugepages_1g: spdk_hugepages + total_vm_mem_gib,
+      used_hugepages_1g: total_vm_mem_gib,
     )
 
     hop_start_slices

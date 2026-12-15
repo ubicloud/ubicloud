@@ -1345,54 +1345,49 @@ RSpec.describe Prog::Vm::HostNexus do
 
     it "fails if not enough hugepages for VMs" do
       expect(sshable).to receive(:_cmd).with("cat /proc/meminfo")
-        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 5\nHugePages_Free: 2\nMemAvailable: 4194304 kB")
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100, hugepages: 4)
+        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 2\nHugePages_Free: 2\nMemAvailable: 4194304 kB")
       create_vm(vm_host_id: vm_host.id, name: "vm1", memory_gib: 1)
       create_vm(vm_host_id: vm_host.id, name: "vm2", memory_gib: 2)
       expect { nx.verify_hugepages }.to raise_error RuntimeError, "Not enough hugepages for VMs"
     end
 
-    it "fails if used hugepages exceed spdk hugepages" do
+    it "fails if hugepages are already in use" do
       expect(sshable).to receive(:_cmd).with("cat /proc/meminfo")
         .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 5\nMemAvailable: 4194304 kB")
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100, hugepages: 4)
-      expect { nx.verify_hugepages }.to raise_error RuntimeError, "Used hugepages exceed SPDK hugepages"
+      expect { nx.verify_hugepages }.to raise_error RuntimeError, "Hugepages are already in use"
     end
 
     it "calculates used memory for slices and hops" do
       expect(sshable).to receive(:_cmd).with("cat /proc/meminfo")
-        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 8\nMemAvailable: 4194304 kB")
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100, hugepages: 4)
+        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 10\nMemAvailable: 4194304 kB")
       vm_host.update(accepts_slices: true)
       create_vm_host_slice(vm_host_id: vm_host.id, name: "standard1", total_memory_gib: 2)
       create_vm_host_slice(vm_host_id: vm_host.id, name: "standard2", total_memory_gib: 3)
       expect { nx.verify_hugepages }.to hop("start_slices")
       expect(vm_host.reload.total_hugepages_1g).to eq(10)
-      expect(vm_host.used_hugepages_1g).to eq(9)
+      expect(vm_host.used_hugepages_1g).to eq(5)
     end
 
     it "updates vm_host with hugepage stats and hops" do
       expect(sshable).to receive(:_cmd).with("cat /proc/meminfo")
-        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 8\nMemAvailable: 4194304 kB")
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100, hugepages: 4)
+        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 10\nMemAvailable: 4194304 kB")
       create_vm(vm_host_id: vm_host.id, name: "vm1", memory_gib: 1)
       create_vm(vm_host_id: vm_host.id, name: "vm2", memory_gib: 2)
       expect { nx.verify_hugepages }.to hop("start_slices")
       expect(vm_host.reload.total_hugepages_1g).to eq(10)
-      expect(vm_host.used_hugepages_1g).to eq(7)
+      expect(vm_host.used_hugepages_1g).to eq(3)
     end
 
     it "does not count VMs being destroyed, so a destroy racing host reboot cannot leak hugepages" do
       expect(sshable).to receive(:_cmd).with("cat /proc/meminfo")
-        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 8\nMemAvailable: 4194304 kB")
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100, hugepages: 4)
+        .and_return("Hugepagesize: 1048576 kB\nHugePages_Total: 10\nHugePages_Free: 10\nMemAvailable: 4194304 kB")
       create_vm(vm_host_id: vm_host.id, name: "vm1", memory_gib: 1)
       # vm2 is mid-destroy: it already subtracted its 2G from the host in its own
       # transaction, but its row survives until final_clean_up. Re-counting it here
       # would clobber that decrement and leak 2G of hugepage accounting.
       create_vm(vm_host_id: vm_host.id, name: "vm2", memory_gib: 2, display_state: "deleting")
       expect { nx.verify_hugepages }.to hop("start_slices")
-      expect(vm_host.reload.used_hugepages_1g).to eq(5)
+      expect(vm_host.reload.used_hugepages_1g).to eq(1)
     end
   end
 
