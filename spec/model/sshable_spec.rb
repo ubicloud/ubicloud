@@ -571,6 +571,42 @@ LOCK
       sa.check_for_new_host_keys
       expect(sa.reload.host_keys).to be_nil
     end
+
+    [Errno::ECONNREFUSED.new, Net::SSH::AuthenticationFailed.new("testuser")].each do |error|
+      it "logs #{error.class} errors" do
+        sa.update(host_keys: ["ssh-ed25519 AAAA"])
+        expect(Net::SSH).to receive(:start).and_raise(error)
+        expect(Clog).to receive(:emit).with("unable to check for new host keys", hash_including(
+          sshable_check_for_new_host_keys_failure: {ubid: sa.ubid},
+          exception: hash_including(class: error.class.to_s),
+        )).and_call_original
+
+        sa.check_for_new_host_keys
+      end
+    end
+
+    it "logs a timeout while waiting for the host" do
+      sa.update(host_keys: ["ssh-ed25519 AAAA"])
+      session = ssh_session
+      expect(Net::SSH).to receive(:start).and_yield(session)
+      expect(session).to receive(:on_global_request).with("hostkeys-00@openssh.com")
+      expect(session).to receive(:send_global_request).with("keepalive@openssh.com")
+      expect(session).to receive(:loop).and_raise(Net::SSH::Timeout, "Timeout, server test.localhost not responding.")
+      expect(Clog).to receive(:emit).with("unable to check for new host keys", hash_including(
+        sshable_check_for_new_host_keys_failure: {ubid: sa.ubid},
+        exception: hash_including(class: "Net::SSH::Timeout"),
+      )).and_call_original
+
+      sa.check_for_new_host_keys
+    end
+
+    it "does not rescue other errors" do
+      sa.update(host_keys: ["ssh-ed25519 AAAA"])
+      expect(Net::SSH).to receive(:start).and_raise(RuntimeError, "unexpected")
+      expect(Clog).not_to receive(:emit)
+
+      expect { sa.check_for_new_host_keys }.to raise_error(RuntimeError, "unexpected")
+    end
   end
 
   describe "#cmd" do

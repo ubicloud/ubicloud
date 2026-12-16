@@ -350,6 +350,8 @@ LOCK
       sess.send_global_request("keepalive@openssh.com") { nil }
       sess.loop { !sess.pending_requests.empty? }
     end
+  rescue *SSH_CONNECTION_ERRORS, Net::SSH::Exception => ex
+    Clog.emit("unable to check for new host keys", Util.exception_to_hash(ex, into: {sshable_check_for_new_host_keys_failure: {ubid:}}))
   end
 
   def invalidate_cache_entry
