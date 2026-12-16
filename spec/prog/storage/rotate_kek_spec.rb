@@ -64,6 +64,14 @@ RSpec.describe Prog::Storage::RotateKek do
         key_2_id: StorageKeyEncryptionKey.create_random(auth_data: "k2").id)
       expect { described_class.assemble(vol.id) }.to raise_error("a key rotation is already in progress")
     end
+
+    it "fails while a remote storage server serves the volume" do
+      vol = create_volume(key_1_id: StorageKeyEncryptionKey.create_random(auth_data: "k1").id)
+      RemoteStorageServer.create(source_vm_storage_volume_id: vol.id, vm_host_id: create_vm_host.id,
+        psk: "psk", psk_identity: "identity", port: 5500)
+      expect { described_class.assemble(vol.id) }.to raise_error("storage volume is served by a remote storage server")
+      expect(vol.reload.key_encryption_key_2_id).to be_nil
+    end
   end
 
   describe "#back_up_key" do
@@ -110,6 +118,14 @@ RSpec.describe Prog::Storage::RotateKek do
       expect(strand.id).not_to eq(dv.id)
       expect([dv.reload.key_encryption_key_1.auth_data, dv.key_encryption_key_2.auth_data]).to eq([dv.ubid, dv.ubid])
       expect(described_class.new(strand).volume.id).to eq(dv.id)
+    end
+
+    it "is not rotated while a remote storage server serves the copy it left on another host" do
+      dv.update(vm_host_id: host.id)
+      RemoteStorageServer.create(source_detachable_volume_id: dv.id, vm_host_id: create_vm_host.id,
+        psk: "psk", psk_identity: "identity", port: 5500)
+      expect { described_class.assemble(dv.id) }.to raise_error("storage volume is served by a remote storage server")
+      expect(dv.reload.key_encryption_key_2_id).to be_nil
     end
 
     describe "laid out on a host" do

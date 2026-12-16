@@ -1476,6 +1476,13 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       create_stale_kek_volume
       expect { nx.wait }.to hop("rotate_storage_keys")
     end
+
+    it "leaves a stale storage KEK alone while a remote storage server serves the volume" do
+      volume = create_stale_kek_volume
+      RemoteStorageServer.create(source_vm_storage_volume_id: volume.id, vm_host_id: create_vm_host.id,
+        psk: "psk", psk_identity: "identity", port: 5500)
+      expect { nx.wait }.to nap(6 * 60 * 60)
+    end
   end
 
   describe "#rotate_storage_keys" do

@@ -11,6 +11,8 @@ class Prog::Storage::RotateKek < Prog::Base
       fail "storage volume not found" unless volume
       fail "storage volume is not encrypted" unless volume.key_encryption_key_1_id
       fail "a key rotation is already in progress" if volume.key_encryption_key_2_id
+      served = RemoteStorageServer.where(Sequel.or(source_vm_storage_volume_id: volume.id, source_detachable_volume_id: volume.id))
+      fail "storage volume is served by a remote storage server" unless served.empty?
 
       key_encryption_key = StorageKeyEncryptionKey.create_random(auth_data: volume.is_a?(VmStorageVolume) ? volume.device_id : volume.ubid)
       volume.update(key_encryption_key_2_id: key_encryption_key.id)

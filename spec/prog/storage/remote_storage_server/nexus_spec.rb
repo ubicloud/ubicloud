@@ -39,6 +39,11 @@ RSpec.describe Prog::Storage::RemoteStorageServer::Nexus do
       expect { described_class.assemble(source_volume.id) }.to raise_error("Source volume must be encrypted")
     end
 
+    it "fails if the source volume is having its key rotated" do
+      source_volume.update(key_encryption_key_2_id: StorageKeyEncryptionKey.create_random(auth_data: "x").id)
+      expect { described_class.assemble(source_volume.id) }.to raise_error("Source volume is having its key rotated")
+    end
+
     it "fails if the Vm is not in stopped_by_admin state" do
       source_vm.strand.update(label: "wait")
       expect { described_class.assemble(source_volume.id) }.to raise_error("VM isn't in stopped_by_admin state")
@@ -152,6 +157,12 @@ RSpec.describe Prog::Storage::RemoteStorageServer::Nexus do
     it "fails for a volume that is on no host" do
       volume.update(vm_host_id: nil)
       expect { described_class.assemble_for_detachable_volume(volume) }.to raise_error("Detachable volume is not on a host")
+    end
+
+    it "fails for a volume that is having its key rotated, even if it was loaded before the rotation began" do
+      Prog::Storage::RotateKek.assemble(DetachableVolume[volume.id].id)
+      expect { described_class.assemble_for_detachable_volume(volume) }.to raise_error("Detachable volume is having its key rotated")
+      expect(RemoteStorageServer.count).to eq(0)
     end
 
     it "fails for a volume that is already being moved" do

@@ -371,6 +371,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       .where(key_encryption_key_2_id: nil)
       .exclude(key_encryption_key_1_id: nil)
       .where(key_encryption_key_1_id: StorageKeyEncryptionKey.where { created_at < cutoff }.select(:id))
+      .exclude(id: RemoteStorageServer.exclude(source_vm_storage_volume_id: nil).select(:source_vm_storage_volume_id))
   end
 
   label def update_firewall_rules

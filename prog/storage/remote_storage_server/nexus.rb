@@ -17,23 +17,29 @@ class Prog::Storage::RemoteStorageServer::Nexus < Prog::Base
   # Given the volume to serve, figure out its host, pick a free port on that
   # host, create a PSK, and start the server.
   def self.assemble(vm_storage_volume_id)
-    source_volume = VmStorageVolume[vm_storage_volume_id]
-    fail "No existing VmStorageVolume" unless source_volume
-    fail "Source volume must be encrypted" unless source_volume.key_encryption_key_1
-    vm = source_volume.vm
-    vm_host = vm.vm_host
-    fail "VM isn't in stopped_by_admin state" unless vm.strand.label == "stopped_by_admin"
+    DB.transaction do
+      # Lock the volume, as starting a key rotation does, so that a rotation
+      # and a server can't both start on it.
+      source_volume = VmStorageVolume.for_update.first(id: vm_storage_volume_id)
+      fail "No existing VmStorageVolume" unless source_volume
+      fail "Source volume must be encrypted" unless source_volume.key_encryption_key_1
+      fail "Source volume is having its key rotated" if source_volume.key_encryption_key_2_id
+      vm = source_volume.vm
+      vm_host = vm.vm_host
+      fail "VM isn't in stopped_by_admin state" unless vm.strand.label == "stopped_by_admin"
 
-    create_server(vm_host, source_vm_storage_volume_id: source_volume.id)
+      create_server(vm_host, source_vm_storage_volume_id: source_volume.id)
+    end
   end
 
   def self.assemble_for_detachable_volume(volume)
     DB.transaction do
       # Lock the volume so that two concurrent moves can't both find no
       # server and assemble one each, and so the checks below see the
-      # volume's current host.
+      # volume's current host and keys.
       volume.lock!
       fail "Detachable volume is not on a host" unless volume.vm_host
+      fail "Detachable volume is having its key rotated" if volume.key_encryption_key_2_id
       fail "Detachable volume is already being moved" unless volume.remote_storage_server_dataset.empty?
 
       create_server(volume.vm_host, source_detachable_volume_id: volume.id)
