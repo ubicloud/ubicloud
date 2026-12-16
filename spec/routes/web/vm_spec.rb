@@ -649,7 +649,7 @@ RSpec.describe Clover, "vm" do
         visit "#{project.path}/vm/create?show_gpu=true"
 
         expect(page.title).to eq("Ubicloud - Create GPU Virtual Machine")
-        expect(page).to have_content "96 vCPUs / 864 GB RAM"
+        expect(page).to have_content "112 vCPUs / 992 GB RAM"
         expect(page).to have_content "4 × 1600GB"
         expect(page).to have_content "4 × 3200GB"
         expect(page.find("input[name=size][value=b300-4]").find(:xpath, "..")[:class].split).to include("form_gpu_4:3182")

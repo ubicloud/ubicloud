@@ -368,7 +368,7 @@ RSpec.describe Clover, "vm" do
 
         expect(last_response.status).to eq(200)
         vm = Vm.first(name: "test-vm")
-        expect(vm.values.slice(:vcpus, :memory_gib)).to eq(vcpus: 96, memory_gib: 864)
+        expect(vm.values.slice(:vcpus, :memory_gib)).to eq(vcpus: 112, memory_gib: 992)
         frame = vm.strand.stack.first
         expect(frame.slice("gpu_count", "gpu_device", "distinct_storage_devices")).to eq("gpu_count" => 4, "gpu_device" => "3182", "distinct_storage_devices" => true)
         expect(frame["storage_volumes"].map { it["size_gib"] }).to eq([1600] * 4)
