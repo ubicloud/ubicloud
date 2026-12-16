@@ -1193,7 +1193,7 @@ class CloverAdmin < Roda
           type: "select",
           required: true,
           options: ->(obj) do
-            Option::VmSizes.select { it.arch == obj.arch && (it.family == obj.family || (it.family == "burstable" && obj.accepts_slices)) }.map(&:name)
+            Option::VmSizes.select { it.arch == obj.arch && (it.family == obj.family || (it.family == "burstable" && obj.accepts_slices)) }.map(&:name).uniq
           end
         param :boot_image,
           typecast: :nonempty_str!,

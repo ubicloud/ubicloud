@@ -124,6 +124,21 @@ RSpec.describe Vm do
     end
   end
 
+  describe "#display_size" do
+    it "names b300 VMs of the current and the earlier per-GPU shape by their size" do
+      [[28, 248], [24, 216]].product([1, 2, 4, 8]).each do |(vcpus_per_gpu, memory_gib_per_gpu), gpu_count|
+        vcpus = gpu_count * vcpus_per_gpu
+        vm = create_vm(vcpus:, cpu_percent_limit: vcpus * 100, memory_gib: gpu_count * memory_gib_per_gpu)
+        expect(vm.display_size).to eq("b300-#{gpu_count}")
+      end
+    end
+
+    it "finds the current b300 sizes by name before the earlier shapes" do
+      expect(Option::VmSizes.select { it.name == "b300-8" }.map(&:vcpus)).to eq([224, 192])
+      expect(Validation.validate_vm_size("b300-8", "x64").vcpus).to eq(224)
+    end
+  end
+
   describe "#cloud_hypervisor_cpu_topology" do
     it "scales a single-socket hyperthreaded system" do
       vmh = create_vm_host(total_cpus: 12, total_cores: 6, total_dies: 1, total_sockets: 1)
@@ -139,8 +154,8 @@ RSpec.describe Vm do
 
     it "scales the b300 sizes on B300 hosts with a die per package or per CCD" do
       {
-        [192, 96, 2] => {"b300-1" => "2:12:1:1", "b300-2" => "2:24:1:1", "b300-4" => "2:48:1:1", "b300-8" => "2:48:1:2"},
-        [256, 128, 16] => {"b300-1" => "2:12:1:1", "b300-2" => "2:12:2:1", "b300-4" => "2:16:3:1", "b300-8" => "2:8:6:2"},
+        [256, 128, 2] => {"b300-1" => "2:14:1:1", "b300-2" => "2:28:1:1", "b300-4" => "2:56:1:1", "b300-8" => "2:56:1:2"},
+        [256, 128, 16] => {"b300-1" => "2:14:1:1", "b300-2" => "2:14:2:1", "b300-4" => "2:14:4:1", "b300-8" => "2:8:7:2"},
       }.each do |(total_cpus, total_cores, total_dies), topologies|
         vmh = create_vm_host(total_cpus:, total_cores:, total_dies:, total_sockets: 2)
         topologies.each do |size, topology|

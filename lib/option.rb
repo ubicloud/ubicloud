@@ -245,8 +245,8 @@ module Option
     storage_size_options = [it * 20, it * 40]
     VmSize.new("premium-#{it}", "premium", it, it * 100, 0, it * 4, storage_size_options, NO_IO_LIMITS, vring_workers(it), false, "x64")
   }).concat([1, 2, 4, 8].map { |gpu_count|
-    vcpus = gpu_count * 24
-    VmSize.new("b300-#{gpu_count}", "standard", vcpus, vcpus * 100, 0, gpu_count * 216, [1600, 3200], NO_IO_LIMITS, vring_workers(16), false, "x64", gpu_count, "3182", true)
+    vcpus = gpu_count * 28
+    VmSize.new("b300-#{gpu_count}", "standard", vcpus, vcpus * 100, 0, gpu_count * 248, [1600, 3200], NO_IO_LIMITS, vring_workers(16), false, "x64", gpu_count, "3182", true)
   }).concat([1, 2].map {
     storage_size_options = [it * 10, it * 20]
     io_limits = IoLimits.new(it * 50, it * 50)
@@ -265,6 +265,9 @@ module Option
       VmSize.new("#{family}-#{vcpu}", family, vcpu, vcpu * 100, 0,
         gcp_memory_gib(family, vcpu), GCP_STORAGE_SIZE_OPTIONS[family][vcpu], NO_IO_LIMITS, nil, false, config[:arch])
     }
+  }).concat([1, 2, 4, 8].map { |gpu_count|
+    vcpus = gpu_count * 24
+    VmSize.new("b300-#{gpu_count}", "standard", vcpus, vcpus * 100, 0, gpu_count * 216, [1600, 3200], NO_IO_LIMITS, vring_workers(16), false, "x64")
   }).freeze
 
   # Postgres Global Options
