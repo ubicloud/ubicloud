@@ -331,7 +331,7 @@ RSpec.describe Prog::Vnet::CertNexus do
       expect(@challenge).to receive(:status).and_return("valid")
 
       key = Clec::Cert.ec_key
-      expect(OpenSSL::PKey::EC).to receive(:generate).and_return(key)
+      expect(OpenSSL::PKey::EC).to receive(:generate).with("secp384r1").and_return(key)
       expect { nx.wait_dns_validation }.to hop("cert_finalization")
       expect(cert.reload.csr_key).not_to be_nil
     end
@@ -352,7 +352,7 @@ RSpec.describe Prog::Vnet::CertNexus do
       expect(challenge1).to receive(:status).and_return("valid")
       expect(challenge2).to receive(:status).and_return("valid")
       key = Clec::Cert.ec_key
-      expect(OpenSSL::PKey::EC).to receive(:generate).and_return(key)
+      expect(OpenSSL::PKey::EC).to receive(:generate).with("secp384r1").and_return(key)
       expect { nx.wait_dns_validation }.to hop("cert_finalization")
       expect(cert.reload.csr_key).not_to be_nil
     end
