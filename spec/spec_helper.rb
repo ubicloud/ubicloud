@@ -438,6 +438,30 @@ RSpec.configure do |config|
       sshable
     end
 
+    def expect_host_keys_session(offered, proof_response = nil)
+      algorithms = instance_double(Net::SSH::Transport::Algorithms, session_id: "test-session-id")
+      session = instance_double(Net::SSH::Connection::Session, transport: instance_double(Net::SSH::Transport::Session, algorithms:))
+      handler = nil
+      pending = []
+      requests = []
+      responses = [[false, nil]]
+      responses << proof_response if proof_response
+
+      expect(Net::SSH).to receive(:start).and_yield(session)
+      expect(session).to receive(:on_global_request).with("hostkeys-00@openssh.com") { |&block| handler = block }
+      allow(session).to receive(:send_global_request) do |*args, &block|
+        requests << args
+        pending << block
+      end
+      allow(session).to receive(:pending_requests).and_return(pending)
+      expect(session).to receive(:loop) do |&running|
+        expect(handler.call(Net::SSH::Buffer.from(*offered.flat_map { [:string, it] }), false)).to be false
+        pending.shift.call(*responses.shift) while running.call
+      end
+
+      requests
+    end
+
     # Wraps kubernetes mesh status file contents in the "<now> <mtime>" line the node emits before them.
     def kubernetes_mesh_status(content, age: 0)
       now = Time.now.to_i
