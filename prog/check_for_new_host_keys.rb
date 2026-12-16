@@ -16,11 +16,7 @@ class Prog::CheckForNewHostKeys < Prog::Base
     if (sshable = next_sshable)
       self.last_sshable_id = sshable.id
 
-      begin
-        sshable.check_for_new_host_keys
-      rescue *Sshable::SSH_CONNECTION_ERRORS, Net::SSH::Exception => ex
-        Clog.emit("unable to check for new host keys", Util.exception_to_hash(ex, into: {sshable_check_for_new_host_keys_failure: {ubid: sshable.ubid}}))
-      end
+      sshable.check_for_new_host_keys
 
       nap WAIT_BETWEEN_SSHABLES
     end

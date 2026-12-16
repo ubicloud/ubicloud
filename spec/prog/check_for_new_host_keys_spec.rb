@@ -40,28 +40,17 @@ RSpec.describe Prog::CheckForNewHostKeys do
       expect(checked).to eq [ids[0], ids[2]]
     end
 
-    [Errno::ECONNREFUSED.new, Net::SSH::AuthenticationFailed.new("testuser")].each do |error|
-      it "logs #{error.class} errors and moves past the sshable" do
-        sshable = Sshable.create(host: "host", host_keys: ["ssh-ed25519 AAAA"])
-        expect(prog).to receive(:next_sshable).and_return(sshable)
-        expect(sshable).to receive(:check_for_new_host_keys).and_raise(error)
-        expect(Clog).to receive(:emit).with("unable to check for new host keys", hash_including(
-          sshable_check_for_new_host_keys_failure: {ubid: sshable.ubid},
-          exception: hash_including(class: error.class.to_s),
-        )).and_call_original
-
-        expect { prog.check }.to nap(10 * 60)
-        expect(prog.last_sshable_id).to eq sshable.id
-      end
-    end
-
-    it "does not rescue other errors" do
+    it "logs an SSH error and moves past the sshable" do
       sshable = Sshable.create(host: "host", host_keys: ["ssh-ed25519 AAAA"])
-      expect(prog).to receive(:next_sshable).and_return(sshable)
-      expect(sshable).to receive(:check_for_new_host_keys).and_raise(RuntimeError, "unexpected")
-      expect(Clog).not_to receive(:emit)
+      prog.last_sshable_id = "00000000-0000-0000-0000-000000000000"
+      expect(Net::SSH).to receive(:start).and_raise(Errno::ECONNREFUSED)
+      expect(Clog).to receive(:emit).with("unable to check for new host keys", hash_including(
+        sshable_check_for_new_host_keys_failure: {ubid: sshable.ubid},
+        exception: hash_including(class: "Errno::ECONNREFUSED"),
+      )).and_call_original
 
-      expect { prog.check }.to raise_error(RuntimeError, "unexpected")
+      expect { prog.check }.to nap(10 * 60)
+      expect(prog.last_sshable_id).to eq sshable.id
     end
   end
 
