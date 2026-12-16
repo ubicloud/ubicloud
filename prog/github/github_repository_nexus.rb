@@ -8,6 +8,10 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
   BACKDATE_LAST_JOB_AT = (60 * 60 * 24 * 365.2425 * 1000 + 12 * 60 * 60)
   UPDATE_SCHEDULE = Sequel::Qualifier.new(:strand).transform(Strand::SCHEDULE_NO_LATER_THAN_NOW)
 
+  def self.repository_id(installation, name, default_branch, update_last_job_at: true)
+    assemble(installation, name, default_branch, update_last_job_at:).id
+  end
+
   def self.assemble(installation, name, default_branch, update_last_job_at: true)
     last_job_at = Time.now.utc
     last_job_at -= BACKDATE_LAST_JOB_AT unless update_last_job_at

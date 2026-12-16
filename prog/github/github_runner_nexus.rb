@@ -31,7 +31,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     end
 
     DB.transaction do
-      repository_id = Prog::Github::GithubRepositoryNexus.assemble(installation, repository_name, default_branch).id
+      repository_id = Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch)
       github_runner = GithubRunner.create(
         installation_id: installation.id,
         repository_name:,
