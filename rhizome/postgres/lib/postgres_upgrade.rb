@@ -55,8 +55,11 @@ class PostgresUpgrade
 
   # pg_upgrade needs user config so settings like wal_level & max_replication_slots are there for preserved logical slots
   # Reuse PostgresConfig.format so quoting matches configure's 099-user.conf
-  def apply_user_config(user_config)
-    safe_write_to_file("/etc/postgresql/#{@version}/main/conf.d/099-user.conf", PostgresConfig.format(user_config))
+  # shared_preload_libraries lives in 001-service.conf, which configure only
+  # writes after the upgrade, so carry it here until then.
+  def apply_user_config(user_config, shared_preload_libraries)
+    config = "shared_preload_libraries = #{shared_preload_libraries}\n#{PostgresConfig.format(user_config)}"
+    safe_write_to_file("/etc/postgresql/#{@version}/main/conf.d/099-user.conf", config)
   end
 
   def run_check
@@ -120,7 +123,7 @@ class PostgresUpgrade
     @logger.info("Initializing new version")
     initialize_new_version
     @logger.info("Applying user config to new cluster")
-    apply_user_config(configure_hash["user_config"])
+    apply_user_config(configure_hash["user_config"], configure_hash["configs"]["shared_preload_libraries"])
     @logger.info("Running check")
     run_check
     @logger.info("Running pg upgrade")

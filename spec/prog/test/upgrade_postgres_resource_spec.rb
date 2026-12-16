@@ -54,6 +54,7 @@ RSpec.describe Prog::Test::UpgradePostgresResource do
       expect(pg).not_to be_nil
       expect(pg.version).to eq("17")
       expect(pg.ha_type).to eq("async")
+      expect(pg.user_config["shared_preload_libraries"]).to eq("auto_explain")
       expect(pgr_test.strand.stack[0]["location_id"]).to eq(Location::HETZNER_FSN1_ID)
     end
 
@@ -491,11 +492,19 @@ RSpec.describe Prog::Test::UpgradePostgresResource do
     end
 
     it "hops to destroy if all tests pass" do
-      allow(pgr_test.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "DROP TABLE\nCREATE TABLE\nINSERT 0 10\n4159.90\n415.99\n4.1", "t", "POINT(1 2),1,t")
+      allow(pgr_test.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "DROP TABLE\nCREATE TABLE\nINSERT 0 10\n4159.90\n415.99\n4.1", "t", "POINT(1 2),1,t", "pg_cron\npg_stat_statements\nauto_explain")
       allow(pgr_test.read_replica.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "4159.90\n415.99\n4.1", "POINT(1 2),1,t")
       expect { pgr_test.test_postgres_after_upgrade }.to hop("destroy")
       refresh_frame(pgr_test)
       expect(frame_value(pgr_test, "fail_message")).to be_nil
+    end
+
+    it "fails if shared_preload_libraries does not come from 001-service.conf after upgrade" do
+      allow(pgr_test.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "DROP TABLE\nCREATE TABLE\nINSERT 0 10\n4159.90\n415.99\n4.1", "t", "POINT(1 2),1,t", "")
+      allow(pgr_test.read_replica.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "4159.90\n415.99\n4.1", "POINT(1 2),1,t")
+      expect { pgr_test.test_postgres_after_upgrade }.to hop("destroy")
+      refresh_frame(pgr_test)
+      expect(frame_value(pgr_test, "fail_message")).to eq("Unexpected shared_preload_libraries from 001-service.conf after upgrade: \"\"")
     end
 
     it "fails if an extension is not usable on the replica after upgrade" do
@@ -516,7 +525,7 @@ RSpec.describe Prog::Test::UpgradePostgresResource do
 
     it "passes when PG16 upgrade drops the logical slot" do
       refresh_frame(pgr_test, new_values: {"start_version" => "16"})
-      allow(pgr_test.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "DROP TABLE\nCREATE TABLE\nINSERT 0 10\n4159.90\n415.99\n4.1", "", "POINT(1 2),1,t")
+      allow(pgr_test.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "DROP TABLE\nCREATE TABLE\nINSERT 0 10\n4159.90\n415.99\n4.1", "", "POINT(1 2),1,t", "pg_cron\npg_stat_statements\nauto_explain")
       allow(pgr_test.read_replica.representative_server).to receive(:_run_query).and_return("4159.90\n415.99\n4.1", "4159.90\n415.99\n4.1", "POINT(1 2),1,t")
       pgr_test.postgres_resource.servers.each { |s| s.update(version: "17") }
       pgr_test.read_replica.servers.each { |s| s.update(version: "17") }

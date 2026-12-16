@@ -720,8 +720,9 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
 
     it "starts upgrade when not started" do
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
-      expect(candidate).to receive(:configure_hash).and_return({"user_config" => {"wal_level" => "logical"}})
-      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", pg.target_version, stdin: JSON.generate({"user_config" => {"wal_level" => "logical"}}))
+      configure_hash = {"configs" => {"shared_preload_libraries" => "'pg_cron,pg_stat_statements'"}, "user_config" => {"wal_level" => "logical"}}
+      expect(candidate).to receive(:configure_hash).and_return(configure_hash)
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", pg.target_version, stdin: JSON.generate(configure_hash))
       expect { nx.upgrade_standby }.to nap(5)
     end
 

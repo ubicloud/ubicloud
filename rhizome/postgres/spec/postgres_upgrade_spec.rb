@@ -104,14 +104,14 @@ RSpec.describe PostgresUpgrade do
   end
 
   describe "#apply_user_config" do
-    it "writes user config to 099-user.conf" do
-      expect(postgres_upgrade).to receive(:safe_write_to_file).with("/etc/postgresql/17/main/conf.d/099-user.conf", "wal_level = 'logical'\nmax_replication_slots = '20'")
-      postgres_upgrade.apply_user_config({"wal_level" => "logical", "max_replication_slots" => "20"})
+    it "writes shared_preload_libraries and user config to 099-user.conf" do
+      expect(postgres_upgrade).to receive(:safe_write_to_file).with("/etc/postgresql/17/main/conf.d/099-user.conf", "shared_preload_libraries = 'pg_cron,vector'\nwal_level = 'logical'\nmax_replication_slots = '20'")
+      postgres_upgrade.apply_user_config({"wal_level" => "logical", "max_replication_slots" => "20"}, "'pg_cron,vector'")
     end
 
-    it "writes an empty file when user config is empty" do
-      expect(postgres_upgrade).to receive(:safe_write_to_file).with("/etc/postgresql/17/main/conf.d/099-user.conf", "")
-      postgres_upgrade.apply_user_config({})
+    it "writes only shared_preload_libraries when user config is empty" do
+      expect(postgres_upgrade).to receive(:safe_write_to_file).with("/etc/postgresql/17/main/conf.d/099-user.conf", "shared_preload_libraries = 'pg_cron'\n")
+      postgres_upgrade.apply_user_config({}, "'pg_cron'")
     end
   end
 
@@ -230,7 +230,7 @@ RSpec.describe PostgresUpgrade do
       expect(postgres_upgrade).to receive(:wait_for_postgres_to_start).ordered
       expect(postgres_upgrade).to receive(:promote).with(16).ordered
       expect(postgres_upgrade).to receive(:initialize_new_version).ordered
-      expect(postgres_upgrade).to receive(:apply_user_config).with(user_config).ordered
+      expect(postgres_upgrade).to receive(:apply_user_config).with(user_config, "'pg_cron,pg_stat_statements'").ordered
       expect(postgres_upgrade).to receive(:run_check).ordered
       expect(postgres_upgrade).to receive(:run_pg_upgrade).ordered
       expect(postgres_upgrade).to receive(:disable_archiving).with(17).ordered
@@ -238,7 +238,7 @@ RSpec.describe PostgresUpgrade do
       expect(postgres_upgrade).to receive(:wait_for_postgres_to_start).ordered
       expect(postgres_upgrade).to receive(:run_post_upgrade_scripts).ordered
       expect(postgres_upgrade).to receive(:run_post_upgrade_extension_update).ordered
-      postgres_upgrade.upgrade({"user_config" => user_config})
+      postgres_upgrade.upgrade({"user_config" => user_config, "configs" => {"shared_preload_libraries" => "'pg_cron,pg_stat_statements'"}})
     end
   end
 end
