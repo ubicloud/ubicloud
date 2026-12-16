@@ -8,7 +8,7 @@ class Prog::Github::GithubActiveWorkflowRunNexus < Prog::Base
   def self.assemble(installation:, repository_name:, create_date:, run_id:, run_attempt:, default_branch: nil, **)
     DB.transaction do
       unless (repository_id = GithubRepository.where(installation_id: installation.id, name: repository_name).get(:id))
-        repository_id = Prog::Github::GithubRepositoryNexus.assemble(installation, repository_name, default_branch, update_last_job_at: false).id
+        repository_id = Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch, update_last_job_at: false)
       end
       return unless GithubCompletedWorkflowRun.where(repository_id:, create_date:, run_id:, run_attempt:).empty?
 
