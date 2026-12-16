@@ -5270,7 +5270,7 @@ components:
           description: Amount charged in cents of charge_currency
           type: integer
         projected_total:
-          description: Projected total for the current month in USD
+          description: Projected total for the current month in USD, if existing resources keep running and runner minutes and inference tokens are used at this month's daily average
           type: number
           nullable: true
         items:

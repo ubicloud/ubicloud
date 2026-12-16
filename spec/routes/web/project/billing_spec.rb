@@ -665,7 +665,7 @@ RSpec.describe Clover, "billing" do
         visit "#{project.path}/billing/invoice/current"
 
         expect(find_by_id("projected-total").text).to eq "Projected by November 30: #{"$%0.02f" % cost}"
-        expect(find_by_id("projected-caption").text).to eq "If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage."
+        expect(find_by_id("projected-caption").text).to eq "Estimate if you keep running existing resources until the end of the month, and use runner minutes and inference tokens at this month's daily average."
 
         data = JSON.parse(find_by_id("billing-usage-chart")["data-usage-chart"])
         expect(data["actual"].last[0]).to eq(now.to_i * 1000)
@@ -675,7 +675,7 @@ RSpec.describe Clover, "billing" do
         expect(find_by_id("billing-usage-caption").text).to eq("Before discounts, credits and VAT.")
       end
 
-      it "shows the usage chart but no projected total when nothing keeps running" do
+      it "shows the usage chart but no projected total when the free runner credit covers the projected usage" do
         allow(Time).to receive(:now).and_return(Time.utc(2026, 11, 15))
         expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return({"name" => "John Doe", "address" => {"country" => "US"}, "metadata" => {}}).once
         BillingRecord.create(
@@ -684,16 +684,16 @@ RSpec.describe Clover, "billing" do
           resource_name: "runner",
           span: Sequel::Postgres::PGRange.new(Time.utc(2026, 11, 2), Time.utc(2026, 11, 3)),
           billing_rate_id: BillingRate.from_resource_properties("GitHubRunnerMinutes", "standard-2", "global", false, BILLING_RATE_ACTIVE_AT)["id"],
-          amount: 10_000,
+          amount: 70,
         )
 
         visit "#{project.path}/billing/invoice/current"
 
         expect(page.has_css?("#projected-total")).to be false
         data = JSON.parse(find_by_id("billing-usage-chart")["data-usage-chart"])
-        expect(data["projected"].last[1]).to eq(data["actual"].last[1])
+        expect(data["projected"].last[1]).to eq((data["actual"].last[1] * 30 / 14).round(3))
         expect(data["cap_ms"]).to be_nil
-        expect(find_by_id("billing-usage-caption").text).to eq("Before discounts, credits and VAT. After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.")
+        expect(find_by_id("billing-usage-caption").text).to eq("Before discounts, credits and VAT. After today: existing resources kept running until the end of the month, runner minutes and inference tokens used at this month's daily average.")
       end
 
       it "does not show the projected total before last month's invoice is saved" do

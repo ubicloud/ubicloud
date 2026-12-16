@@ -215,6 +215,36 @@ RSpec.describe Project do
       expect(invoice.subtotal).to eq((br.amount * 672 * 60 * br.billing_rate["unit_price"]).round(3))
     end
 
+    def create_amount_billed_record(resource_type, resource_family, amount)
+      BillingRecord.create(
+        project_id: project.id,
+        resource_id: Project.generate_uuid,
+        resource_name: "usage",
+        span: Sequel.pg_range(Time.utc(2026, 11, 2)...Time.utc(2026, 11, 3)),
+        billing_rate_id: BillingRate.from_resource_properties(resource_type, resource_family, "global", false, BILLING_RATE_ACTIVE_AT)["id"],
+        amount:,
+      )
+    end
+
+    it "projects runner minutes at the daily average before applying the free credit" do
+      br = create_amount_billed_record("GitHubRunnerMinutes", "standard-4", 1000)
+
+      invoice = project.projected_invoice(now: Time.utc(2026, 11, 11))
+
+      expect(invoice.subtotal).to eq((3000 * br.billing_rate["unit_price"]).round(3))
+      expect(invoice.cost).to eq((invoice.subtotal - 2.5).round(3))
+    end
+
+    it "applies the free inference tokens to the projected tokens" do
+      br = create_amount_billed_record("InferenceTokens", "test-model2", 400_000)
+
+      invoice = project.projected_invoice(now: Time.utc(2026, 11, 11))
+
+      unit_price = br.billing_rate["unit_price"]
+      expect(invoice.subtotal).to eq((1_200_000 * unit_price).round(3))
+      expect(invoice.content["free_inference_tokens_credit"]).to eq((FreeQuota.free_quotas["inference-tokens"]["value"] * unit_price).round(3))
+    end
+
     it "projects into the next year when the current month is December" do
       invoice = project.projected_invoice(now: Time.utc(2026, 12, 15))
 

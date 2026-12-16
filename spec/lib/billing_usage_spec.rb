@@ -110,10 +110,22 @@ RSpec.describe BillingUsage do
       ])
       expect(result[:projected]).to eq([
         [ms(pinned_now), total.call(3600, runner)],
-        *(4..30).map { [ms(Time.utc(2026, 11, it)), total.call([(it - 1) * 1440, capped].min, runner)] },
-        [ms(month_end), total.call(capped, runner)],
+        *(4..30).map { [ms(Time.utc(2026, 11, it)), total.call([(it - 1) * 1440, capped].min, runner * (it - 1) / 2.5)] },
+        [ms(month_end), total.call(capped, runner * 30 / 2.5)],
       ])
       expect((result[:actual] + result[:projected]).map(&:last)).to all(be_a(Float))
+    end
+
+    it "counts the first hours of the month as a full day when projecting runner minutes" do
+      create_runner_record(1)
+      result = series(Time.utc(2026, 11, 1, 6))
+      runner = (100 * runner_rate["unit_price"]).round(3)
+
+      expect(result[:projected]).to eq([
+        [ms(Time.utc(2026, 11, 1, 6)), runner],
+        *(2..30).map { [ms(Time.utc(2026, 11, it)), (runner * (it - 1)).round(3)] },
+        [ms(month_end), (runner * 30).round(3)],
+      ])
     end
 
     it "does not grow after a record ends" do

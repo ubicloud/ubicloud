@@ -8,7 +8,7 @@ class InvoiceGenerator
 
   CURRENT_INVOICE_VERSION = 2
 
-  def initialize(begin_time, end_time, save_result: false, project_ids: [], discounts_and_credits_hashes: nil, eur_rate: nil, billing_info: nil)
+  def initialize(begin_time, end_time, save_result: false, project_ids: [], discounts_and_credits_hashes: nil, eur_rate: nil, billing_info: nil, amount_billed_scale: 1)
     @begin_time = begin_time
     @end_time = end_time
     @save_result = save_result
@@ -16,11 +16,15 @@ class InvoiceGenerator
     @discounts_and_credits_hashes = discounts_and_credits_hashes
     @eur_rate = eur_rate
     @billing_info = billing_info
+    @amount_billed_scale = amount_billed_scale
     if @save_result && !@eur_rate
       raise ArgumentError, "eur_rate must be provided when save_result is true"
     end
     if @billing_info && @project_ids.length != 1
       raise ArgumentError, "billing_info can only be used when generating an invoice for a single project"
+    end
+    if @save_result && @amount_billed_scale != 1
+      raise ArgumentError, "amount_billed_scale cannot be used when save_result is true"
     end
   end
 
@@ -253,7 +257,7 @@ class InvoiceGenerator
       .where { |br| Sequel.pg_range(br.span).overlaps(Sequel.pg_range(@begin_time...@end_time)) }
     billing_records = billing_records.where(project_id: @project_ids) unless @project_ids.empty?
 
-    self.class.priced_records(billing_records.all, @begin_time, @end_time).map do |br, duration, cost|
+    self.class.priced_records(billing_records.all, @begin_time, @end_time, amount_billed_scale: @amount_billed_scale).map do |br, amount, duration, cost|
       {
         project: br.project,
         resource_id: br.resource_id,
@@ -262,7 +266,7 @@ class InvoiceGenerator
         resource_type: br.billing_rate["resource_type"],
         resource_family: br.billing_rate["resource_family"],
         byoc: br.billing_rate["byoc"],
-        amount: br.amount,
+        amount:,
         cost:,
         duration:,
         begin_time: br.span.begin,
@@ -274,8 +278,8 @@ class InvoiceGenerator
   # Cap billable duration at 672 hours so a month costs the same regardless
   # of its length. Records sharing a (resource_id, slot) tag, such as a
   # Postgres primary scaled mid-month, share one cap.
-  # Returns [record, billable minutes, cost] for each record.
-  def self.priced_records(billing_records, begin_time, end_time)
+  # Returns [record, amount, billable minutes, cost] for each record.
+  def self.priced_records(billing_records, begin_time, end_time, amount_billed_scale: 1)
     groups = billing_records.group_by do |br|
       slot = br.resource_tags["slot"]
       slot ? [br.resource_id, slot] : br.id
@@ -287,8 +291,17 @@ class InvoiceGenerator
       scale_factor = [monthly_cap.fdiv(raw_durations.sum), 1.0].min
       group.zip(raw_durations).map do |br, raw_duration|
         duration = (raw_duration * scale_factor).round
-        [br, duration, (br.amount * duration * br.billing_rate["unit_price"]).round(3)]
+        amount = br.amount
+        amount *= amount_billed_scale if br.billing_rate["billed_by"] == "amount"
+        [br, amount, duration, (amount * duration * br.billing_rate["unit_price"]).round(3)]
       end
     end
+  end
+
+  # Factor that extends usage between begin_time and now to end_time at the
+  # same daily average. Usage in the first day counts as a full day, so the
+  # first hours of a month do not produce an extreme projection.
+  def self.amount_billed_scale(begin_time, end_time, now:)
+    (end_time - begin_time).fdiv((now - begin_time).clamp(24 * 60 * 60, nil))
   end
 end

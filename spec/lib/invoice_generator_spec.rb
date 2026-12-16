@@ -120,6 +120,10 @@ RSpec.describe InvoiceGenerator do
     expect { described_class.new(begin_time, end_time, save_result: true).run }.to raise_error(ArgumentError, "eur_rate must be provided when save_result is true")
   end
 
+  it "fails if amount_billed_scale is set when save_result is true" do
+    expect { described_class.new(begin_time, end_time, save_result: true, eur_rate: 1.1, amount_billed_scale: 2) }.to raise_error(ArgumentError, "amount_billed_scale cannot be used when save_result is true")
+  end
+
   it "fails if billing_info is provided without a single project" do
     expect {
       described_class.new(begin_time, end_time, project_ids: [p1.id, "other"], billing_info: BillingInfo.new)

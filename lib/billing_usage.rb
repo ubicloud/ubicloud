@@ -39,9 +39,10 @@ class BillingUsage
   def subtotal_at(time)
     records = @duration_billed_records.select { it.span.begin < time }
     priced_records = InvoiceGenerator.priced_records(records, @begin_time, time)
-    priced_records += @priced_amount_billed_records.select { |br, _, _| br.span.begin < time }
-    subtotal = priced_records.sum { |_, _, cost| cost }.round(3).to_f
-    capped = priced_records.any? { |br, duration, _| duration < br.duration(@begin_time, time).ceil }
+    amount_billed_cost = @priced_amount_billed_records.sum { |br, _, _, cost| (br.span.begin < time) ? cost : 0 }
+    amount_billed_cost *= InvoiceGenerator.amount_billed_scale(@begin_time, time, now: @now) if time > @now
+    subtotal = (priced_records.sum { |_, _, _, cost| cost } + amount_billed_cost).round(3).to_f
+    capped = priced_records.any? { |br, _, duration, _| duration < br.duration(@begin_time, time).ceil }
     [subtotal, capped]
   end
 end

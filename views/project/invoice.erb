@@ -32,7 +32,7 @@
          <dt class="text-right text-gray-500 col-span-2">Projected by #{month_day}:</dt>
          <dd class="text-gray-500">#{money(@projected_invoice.cost)}</dd>
        </dl>
-       <p id="projected-caption" class="max-w-sm justify-self-end text-left text-xs text-gray-500">If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage.</p>
+       <p id="projected-caption" class="max-w-sm justify-self-end text-left text-xs text-gray-500">Estimate if you keep running existing resources until the end of the month, and use runner minutes and inference tokens at this month's daily average.</p>
      CONTENT
    end %>
 
@@ -47,7 +47,7 @@
     <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
       <div class="px-4 py-5 sm:p-6">
         <div id="billing-usage-chart" class="h-80 w-full" data-usage-chart="<%= @usage_chart.to_json %>"></div>
-        <p id="billing-usage-caption" class="mt-4 text-xs text-gray-500">Before discounts, credits and VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.<% end %></p>
+        <p id="billing-usage-caption" class="mt-4 text-xs text-gray-500">Before discounts, credits and VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens used at this month's daily average.<% end %></p>
       </div>
     </div>
   <% end %>

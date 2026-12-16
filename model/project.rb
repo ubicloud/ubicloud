@@ -209,10 +209,10 @@ class Project < Sequel::Model
     cutoff_at > Time.utc(now.year, now.month)
   end
 
-  def current_invoice(since: nil, end_time: Time.now.utc, discounts_and_credits_hashes: nil, billing_info: nil)
+  def current_invoice(since: nil, end_time: Time.now.utc, discounts_and_credits_hashes: nil, billing_info: nil, amount_billed_scale: 1)
     begin_time = since || invoices_dataset.where(Sequel[:end_time] < end_time).get(:end_time) || Time.utc(end_time.year, end_time.month)
 
-    if (invoice = InvoiceGenerator.new(begin_time, end_time, project_ids: [id], discounts_and_credits_hashes:, billing_info:).run.first)
+    if (invoice = InvoiceGenerator.new(begin_time, end_time, project_ids: [id], discounts_and_credits_hashes:, billing_info:, amount_billed_scale:).run.first)
       return invoice
     end
 
@@ -233,7 +233,8 @@ class Project < Sequel::Model
   def projected_invoice(now: Time.now.utc, billing_info: nil)
     month = Date.new(now.year, now.month)
     begin_time, end_time = [month, month >> 1].map { Time.utc(it.year, it.month) }
-    current_invoice(since: begin_time, end_time:, billing_info:)
+    amount_billed_scale = InvoiceGenerator.amount_billed_scale(begin_time, end_time, now:)
+    current_invoice(since: begin_time, end_time:, billing_info:, amount_billed_scale:)
   end
 
   def current_resource_usage(resource_type)
