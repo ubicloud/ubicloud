@@ -1147,6 +1147,14 @@ RSpec.describe Prog::Vm::Aws::Nexus do
   describe "#wait_sshable" do
     before { AssignedVmAddress.create(dst_vm_id: vm.id, ip: "10.0.0.1/32") }
 
+    def ec2_requests = client.api_requests.map { [it[:operation_name], it[:params]] }
+
+    def label_entered(seconds_ago) = refresh_frame(nx, new_values: {"last_label_changed_at" => st.time_string(Time.now - seconds_ago)})
+
+    def stub_instance_status(status) = client.stub_responses(:describe_instance_status, instance_statuses: [{instance_id: "i-0123456789abcdefg", instance_status: {status:}}])
+
+    let(:status_and_reboot_requests) { [[:describe_instance_status, {instance_ids: ["i-0123456789abcdefg"]}], [:reboot_instances, {instance_ids: ["i-0123456789abcdefg"]}]] }
+
     it "naps if the port is not open yet" do
       expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).and_raise Errno::ECONNREFUSED
       expect { nx.wait_sshable }.to nap(1)
@@ -1196,6 +1204,116 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       vm.assigned_vm_address.destroy
       expect(nx.vm.ip4).to be_nil
       expect { nx.wait_sshable }.to hop("create_billing_record")
+    end
+
+    describe "when connections to the instance time out" do
+      before do
+        aws_instance
+        expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).and_raise(Errno::ETIMEDOUT)
+      end
+
+      it "naps without asking EC2 during the first 3 minutes" do
+        label_entered(60)
+        expect { nx.wait_sshable }.to nap(1)
+        expect(ec2_requests).to eq([])
+      end
+
+      it "polls every 15 seconds while EC2 does not report the instance impaired" do
+        label_entered(4 * 60)
+        stub_instance_status("initializing")
+        expect { nx.wait_sshable }.to nap(15)
+        expect(ec2_requests).to eq([[:describe_instance_status, {instance_ids: ["i-0123456789abcdefg"]}]])
+        expect(frame_value(nx, "boot_hang_reboots")).to be_nil
+      end
+
+      it "polls every 15 seconds when EC2 lists no running instance" do
+        label_entered(4 * 60)
+        client.stub_responses(:describe_instance_status, instance_statuses: [])
+        expect { nx.wait_sshable }.to nap(15)
+        expect(ec2_requests).to eq([[:describe_instance_status, {instance_ids: ["i-0123456789abcdefg"]}]])
+      end
+
+      it "does not reboot a third time" do
+        refresh_frame(nx, new_values: {"boot_hang_reboots" => 2})
+        label_entered(60 * 60)
+        expect { nx.wait_sshable }.to nap(1)
+        expect(ec2_requests).to eq([])
+      end
+
+      it "reboots an impaired instance after 3 minutes" do
+        deadline_at = st.time_string(Time.now + 5 * 60)
+        refresh_frame(nx, new_values: {"deadline_target" => "wait", "deadline_message" => "finish setup", "deadline_at" => deadline_at})
+        label_entered(4 * 60)
+        stub_instance_status("impaired")
+        expect(Clog).to receive(:emit).with("rebooting aws instance with a hung boot", [vm, {boot_hang_reboot: {vm_ubid: vm.ubid, instance_id: "i-0123456789abcdefg", reboot: 1}}]).and_call_original
+        expect { nx.wait_sshable }.to hop("wait_sshable")
+        expect(ec2_requests).to eq(status_and_reboot_requests)
+        expect(frame_value(nx, "boot_hang_reboots")).to eq(1)
+        expect(Time.new(frame_value(nx, "deadline_at"))).to be_within(60).of(Time.now + 10 * 60)
+      end
+
+      it "waits 6 minutes after the first reboot" do
+        refresh_frame(nx, new_values: {"boot_hang_reboots" => 1})
+        label_entered(4 * 60)
+        expect { nx.wait_sshable }.to nap(1)
+        expect(ec2_requests).to eq([])
+      end
+
+      it "reboots a second time when still impaired 6 minutes later" do
+        deadline_at = st.time_string(Time.now + 5 * 60)
+        refresh_frame(nx, new_values: {"boot_hang_reboots" => 1, "deadline_target" => "wait", "deadline_message" => "finish setup", "deadline_at" => deadline_at})
+        label_entered(7 * 60)
+        stub_instance_status("impaired")
+        expect(Clog).to receive(:emit).with("rebooting aws instance with a hung boot", [vm, {boot_hang_reboot: {vm_ubid: vm.ubid, instance_id: "i-0123456789abcdefg", reboot: 2}}]).and_call_original
+        expect { nx.wait_sshable }.to hop("wait_sshable")
+        expect(ec2_requests).to eq(status_and_reboot_requests)
+        expect(frame_value(nx, "boot_hang_reboots")).to eq(2)
+        expect(frame_value(nx, "deadline_at")).to eq(deadline_at)
+      end
+
+      it "stops rebooting when the credentials may not reboot" do
+        deadline_at = st.time_string(Time.now + 5 * 60)
+        refresh_frame(nx, new_values: {"deadline_target" => "wait", "deadline_message" => "finish setup", "deadline_at" => deadline_at})
+        label_entered(4 * 60)
+        stub_instance_status("impaired")
+        client.stub_responses(:reboot_instances, "UnauthorizedOperation")
+        expect(Clog).to receive(:emit).with("not permitted to recover aws instance with a hung boot", [vm, {boot_hang_reboot_unauthorized: {vm_ubid: vm.ubid, instance_id: "i-0123456789abcdefg"}}]).and_call_original
+        expect { nx.wait_sshable }.to nap(1)
+        expect(frame_value(nx, "boot_hang_reboots")).to eq(2)
+        expect(frame_value(nx, "deadline_at")).to eq(deadline_at)
+      end
+
+      it "stops when the credentials may not read the instance status" do
+        label_entered(4 * 60)
+        client.stub_responses(:describe_instance_status, "UnauthorizedOperation")
+        expect(Clog).to receive(:emit).with("not permitted to recover aws instance with a hung boot", [vm, {boot_hang_reboot_unauthorized: {vm_ubid: vm.ubid, instance_id: "i-0123456789abcdefg"}}]).and_call_original
+        expect { nx.wait_sshable }.to nap(1)
+        expect(frame_value(nx, "boot_hang_reboots")).to eq(2)
+        expect(ec2_requests).to eq([[:describe_instance_status, {instance_ids: ["i-0123456789abcdefg"]}]])
+      end
+    end
+
+    it "restarts the label clock so the next run does not reboot again" do
+      aws_instance
+      st.update(label: "wait_sshable")
+      label_entered(7 * 60)
+      stub_instance_status("impaired")
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).twice.and_raise(Errno::ETIMEDOUT)
+      expect(st.run).to be_a(Prog::Base::Hop)
+      expect(st.label).to eq("wait_sshable")
+      expect(st.stack.first["boot_hang_reboots"]).to eq(1)
+      expect(Time.new(st.stack.first["last_label_changed_at"])).to be_within(60).of(Time.now)
+      expect(st.run).to be_a(Prog::Base::Nap)
+      expect(ec2_requests.count { it[0] == :reboot_instances }).to eq(1)
+    end
+
+    it "does not reboot a guest that refuses connections even when EC2 reports it impaired" do
+      aws_instance
+      label_entered(4 * 60)
+      stub_instance_status("impaired")
+      expect(Socket).to receive(:tcp).with("10.0.0.1", 22, connect_timeout: 0.5).and_raise(Errno::ECONNREFUSED)
+      expect { nx.wait_sshable }.to nap(1)
+      expect(ec2_requests).to eq([])
     end
   end
 
