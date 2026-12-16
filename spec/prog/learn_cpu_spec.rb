@@ -171,9 +171,9 @@ JSON
   end
 
   describe "#count_dies" do
-    it "returns the number of dies" do
-      expect(lc.sshable).to receive(:_cmd).with("cat /sys/devices/system/cpu/cpu*/topology/die_id").and_return("0\n1\n0\n1\n")
-      expect(lc.count_dies(arch: "x64", total_sockets: 2)).to eq(2)
+    it "returns the number of distinct cpu sets that share a die" do
+      expect(lc.sshable).to receive(:_cmd).with("cat /sys/devices/system/cpu/cpu*/topology/die_cpus_list").and_return("0-1,8-9\n2-3,10-11\n4-5,12-13\n6-7,14-15\n" * 4)
+      expect(lc.count_dies(arch: "x64", total_sockets: 2)).to eq(4)
     end
 
     it "returns the number of sockets when on arm64" do
@@ -185,7 +185,7 @@ JSON
     def expect_cpu_commands(sshable)
       expect(sshable).to receive(:_cmd).with("common/bin/arch").and_return("x64")
       expect(sshable).to receive(:_cmd).with("/usr/bin/lscpu -Jye").and_return(eight_thread_four_core_four_numa_two_socket)
-      expect(sshable).to receive(:_cmd).with("cat /sys/devices/system/cpu/cpu*/topology/die_id").and_return("0\n1\n0\n1\n")
+      expect(sshable).to receive(:_cmd).with("cat /sys/devices/system/cpu/cpu*/topology/die_cpus_list").and_return("0-3\n" * 4 + "4-7\n" * 4)
     end
 
     it "pops with cpu info" do
