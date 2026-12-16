@@ -269,6 +269,7 @@ def wait_until(st, label = nil)
   while (loaded_st = Strand[st.id]) && loaded_st.label != label
     if loaded_st.label == "failed"
       log(st.reload, "FAILED: #{loaded_st.exitval.fetch("msg")}")
+      st.semaphores_dataset.delete
       st.destroy
       exit 1
     end
