@@ -16,6 +16,18 @@ class Prog::BootstrapRhizome < Prog::Base
     @user ||= frame.fetch("user", "root")
   end
 
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  def seconds_until_apoptosis
+    if (apoptosis_at = Thread.current[:apoptosis_at])
+      (apoptosis_at - clock_time).to_i
+    else
+      Sshable::MAX_TIMEOUT
+    end
+  end
+
   label def start
     # No transaction needed. If the UPDATE succeeds and it doesn't hop, it skips the UPDATE on next run.
     if sshable.raw_private_key_1.nil?
@@ -37,15 +49,32 @@ LOGIND
     key_data = keys.map(&:private_key)
     public_keys = keys.map(&:public_key).join("\n")
     no_bundler_install = (self.no_bundler_install == true).to_s
-    Util.rootish_ssh(sshable.host, user, key_data, <<SH, LOGIND_CONFIG:, public_keys:, no_bundler_install:)
+    step_deadline = seconds_until_apoptosis - 10
+    Util.rootish_ssh(sshable.host, user, key_data, <<SH, LOGIND_CONFIG:, public_keys:, no_bundler_install:, step_deadline:)
 set -ueo pipefail
+step_deadline=:step_deadline
+# Run an apt-get step with a timeout, unless a previous attempt already completed it.
+run_apt_get_step() {
+  local step=$1
+  shift
+  if [ -e .completed-$step ]; then
+    return 0
+  fi
+  local remaining=$((step_deadline - SECONDS))
+  if [ $remaining -le 0 ]; then
+    echo "Not enough time remaining before apoptosis to run step: $step" >&2
+    exit 1
+  fi
+  timeout $remaining sudo apt-get "$@" || exit
+  touch .completed-$step
+}
 if [ :no_bundler_install = false ] || ! command -v git >/dev/null; then
-  sudo apt-get update
+  run_apt_get_step apt-get-update update
 fi
 if [ :no_bundler_install = false ]; then
-  sudo apt-get -y install ruby-bundler
+  run_apt_get_step apt-get-install-ruby-bundler -y install ruby-bundler
 fi
-command -v git >/dev/null || sudo apt-get -y install git netcat-openbsd
+command -v git >/dev/null || run_apt_get_step apt-get-install-git -y install git netcat-openbsd
 sudo which bundle
 if id rhizome &>/dev/null; then
   procs=$(ps -u rhizome -o pid,comm,args --no-headers) || [ $? -eq 1 ]
@@ -68,6 +97,7 @@ if [ -f /etc/pam.d/sshd ] && ! grep -q 'pam_succeed_if.so quiet user = rhizome' 
 fi
 echo :public_keys | sudo tee /home/rhizome/.ssh/authorized_keys > /dev/null
 sync
+rm -f .completed-*
 SH
 
     hop_push :configure_sshd, Prog::InstallRhizome, new_frame: {"target_folder" => target_folder}
