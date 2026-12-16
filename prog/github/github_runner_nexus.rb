@@ -392,6 +392,18 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       nap [remaining_seconds, 30].max
     end
 
+    # The rate limit endpoint doesn't report the secondary rate limit.
+    if e.response_status == 429 || e.message.include?("exceeded a secondary rate limit")
+      retry_after = (e.response_headers["retry-after"] || 60).to_i
+      Clog.emit("GitHub secondary rate limit exceeded", {github_secondary_rate_limit_exceeded: {installation_ubid:, label: github_runner.label, repository_name: github_runner.repository_name, retry_after:}})
+      if destroying_set?
+        register_deadline(nil, 15 * 60, allow_extension: 60 * 60, message: "finish destroying after GitHub secondary rate limit")
+      else
+        register_deadline("wait", 10 * 60, allow_extension: 60 * 60, message: "recover from GitHub secondary rate limit")
+      end
+      nap(retry_after + rand(30))
+    end
+
     raise
   end
 

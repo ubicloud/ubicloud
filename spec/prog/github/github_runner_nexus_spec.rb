@@ -1873,7 +1873,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     end
 
     it "destroys the runner if the generate request fails due to 'Octokit::NotFound'" do
-      expect(client).to receive(:post).with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s)).and_raise(Octokit::NotFound)
+      expect(client).to receive(:post).with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s)).and_raise(Octokit::NotFound.new({status: 404}))
       expect(Clog).to receive(:emit).with("Repository not found", {repository_not_found: {installation_ubid: runner.installation.ubid, label: runner.label, repository_name: runner.repository_name}}).and_call_original
       expect { nx.register_runner }.to nap(0)
       expect(runner.destroy_set?).to be(true)
@@ -1945,7 +1945,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     it "tolerates an already removed runner while regenerating the jit config" do
       runner.update(encoded_jit_config: "OLD$", allocated_at: now - 20 * 60)
       vm.update(allocated_at: now - 20 * 60)
-      expect(client).to receive(:delete).with("/repos/#{runner.repository_name}/actions/runners/123").and_raise(Octokit::NotFound)
+      expect(client).to receive(:delete).with("/repos/#{runner.repository_name}/actions/runners/123").and_raise(Octokit::NotFound.new({status: 404}))
       expect(client).to receive(:post).with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s, labels: [runner.actual_label])).and_return({runner: {id: 456}, encoded_jit_config: "NEW$"})
       expect(vm.sshable).to receive(:_cmd).with(<<~COMMAND, stdin: "NEW$", log: :on_error)
         sudo -u runner tee /home/runner/actions-runner/.jit_token > /dev/null
@@ -2108,6 +2108,38 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(runner.destroy_set?).to be(true)
     end
 
+    def secondary_rate_limit_error(status: 429, headers: {}, body: "<!DOCTYPE html><html><body>Too many requests</body></html>")
+      Octokit::Error.from_response({method: :post, url: "https://api.github.com/repos/test-repo/actions/runners/generate-jitconfig", status:, response_headers: Faraday::Utils::Headers.new(headers), body:})
+    end
+
+    it "naps and extends the deadline without a page if the secondary rate limit is exceeded" do
+      expect(client).not_to receive(:rate_limit)
+      expect(nx).to receive(:rand).with(30).and_return(7)
+      refresh_frame(nx, new_values: {"deadline_target" => "wait", "deadline_at" => (now + 60).to_s})
+      expect { nx.rescue_common_github_api_errors { raise secondary_rate_limit_error } }.to nap(67)
+        .and not_change { Page.count }
+      expect(Time.new(nx.frame["deadline_at"])).to eq(now + 10 * 60)
+      expect(runner.destroy_set?).to be(false)
+    end
+
+    it "honors the retry-after header if the secondary rate limit is exceeded while destroying" do
+      expect(client).not_to receive(:rate_limit)
+      expect(nx).to receive(:rand).with(30).and_return(7)
+      nx.incr_destroying
+      refresh_frame(nx, new_values: {"deadline_target" => nil, "deadline_at" => (now + 60).to_s})
+      error = secondary_rate_limit_error(status: 403, headers: {"Retry-After" => "120"}, body: "You have exceeded a secondary rate limit")
+      expect { nx.rescue_common_github_api_errors { raise error } }.to nap(127)
+        .and not_change { Page.count }
+      expect(Time.new(nx.frame["deadline_at"])).to eq(now + 15 * 60)
+      expect(runner.skip_deregistration_set?).to be(false)
+    end
+
+    it "stops extending the deadline if the secondary rate limit lasts more than an hour" do
+      refresh_frame(nx, new_values: {"deadline_target" => "wait", "deadline_at" => (now + 60).to_s, "deadline_start" => (now - 58 * 60).to_s})
+      expect { nx.rescue_common_github_api_errors { raise secondary_rate_limit_error } }.to nap
+      expect(Time.new(nx.frame["deadline_at"])).to eq(now + 2 * 60)
+    end
+
     it "re-raises unexpected Octokit errors" do
       expect { nx.rescue_common_github_api_errors { raise Octokit::Error.new({body: "Unexpected error"}) } }.to raise_error Octokit::Error
     end
@@ -2142,7 +2174,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
     it "destroys runner if it does not pick a job in five minutes and already deleted" do
       runner.update(ready_at: now - 6 * 60, job_id: nil)
-      expect(client).to receive(:get).and_raise(Octokit::NotFound)
+      expect(client).to receive(:get).and_raise(Octokit::NotFound.new({status: 404}))
       expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("running")
       expect(nx).to receive(:register_deadline).twice
       expect(Clog).to receive(:emit).with("The runner did not pick a job", instance_of(GithubRunner)).and_call_original
@@ -2411,7 +2443,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     it "destroys resources and hops if runner deregistered" do
       vm.update(allocated_at: Time.now)
       expect(nx).to receive(:decr_destroy)
-      expect(client).to receive(:get).and_raise(Octokit::NotFound)
+      expect(client).to receive(:get).and_raise(Octokit::NotFound.new({status: 404}))
       expect(client).not_to receive(:delete)
       expect(nx).to receive(:collect_final_telemetry)
       ps = Prog::Vnet::SubnetNexus.assemble(vm.project_id, allow_only_ssh: true).subject
@@ -2478,7 +2510,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     it "does not collect telemetry if the vm not allocated" do
       vm.update(vm_host_id: nil)
       expect(nx).to receive(:decr_destroy)
-      expect(client).to receive(:get).and_raise(Octokit::NotFound)
+      expect(client).to receive(:get).and_raise(Octokit::NotFound.new({status: 404}))
       expect(nx).not_to receive(:collect_final_telemetry)
       expect(vm).to receive(:incr_destroy)
 
@@ -2489,7 +2521,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       runner.update(vm_id: nil, location_id: nil)
       expect(nx).to receive(:vm).and_return(nil).at_least(:once)
       expect(nx).to receive(:decr_destroy)
-      expect(client).to receive(:get).and_raise(Octokit::NotFound)
+      expect(client).to receive(:get).and_raise(Octokit::NotFound.new({status: 404}))
       expect(client).not_to receive(:delete)
 
       expect { nx.destroy }.to hop("wait_vm_destroy")
