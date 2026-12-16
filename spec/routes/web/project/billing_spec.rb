@@ -193,6 +193,15 @@ RSpec.describe Clover, "billing" do
       expect(page).to have_flash_error("empty string provided for parameter address")
     end
 
+    it "shows the VAT rate to customers in the home country of the EU issuer" do
+      expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return(
+        {"name" => "Old Inc.", "email" => "old@example.com", "address" => {"country" => "NL", "line1" => "Main Street 1"}, "metadata" => {"tax_id" => "123456"}},
+      ).at_least(:once)
+
+      visit "#{project.path}/billing"
+      expect(page).to have_content "21% VAT is collected from customers located in the Netherlands."
+    end
+
     it "can update tax id" do
       expect(customers_service).to receive(:retrieve).with(billing_info.stripe_id).and_return(
         {"name" => "Old Inc.", "email" => "old@example.com", "address" => {"country" => "NL", "line1" => "Main Street 1"}, "metadata" => {"tax_id" => "123456"}},

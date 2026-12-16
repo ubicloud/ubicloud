@@ -135,7 +135,7 @@ class Invoice < Sequel::Model
       new_content["bank_transfer_info"] = bank_transfer_info(invoice_from, usd_to_eur_rate) if content["bank_transfer_info"]
     elsif old_treatment != new_treatment
       fail ReissueError, "Reissue can't move the invoice from #{old_treatment} to #{new_treatment}"
-    elsif new_treatment == "VAT" && reverse_charge_tax_id?(bi)
+    elsif new_treatment == "VAT" && reverse_charge_tax_id?(bi, invoice_from)
       fail ReissueError, "Tax ID #{billing_info["tax_id"]} is not validated for reverse charge (valid_vat: #{bi.valid_vat.inspect})"
     end
 

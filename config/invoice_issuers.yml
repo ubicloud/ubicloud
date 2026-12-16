@@ -1,0 +1,67 @@
+# Legal entities that issue invoices. Set INVOICE_ISSUERS_FILE to use another
+# file in this format.
+#
+# Customers in the EU VAT area and customers invoiced in EUR are invoiced by
+# eu_issuer, all others by default_issuer. billing_info.invoice_from overrides
+# this for a single customer. Both can name the same issuer.
+#
+# Each issuer has:
+#   info: printed on the invoice.
+#   vat: only for issuers that charge VAT to customers in the EU VAT area.
+#     Customers from outside home_country with a validated VAT ID get a reverse
+#     charge notice and 0% VAT. Others are charged home_rate, or their local
+#     rate if ANNUAL_NON_DUTCH_EU_SALES_EXCEED_THRESHOLD is set.
+#   bank_transfer: optional, printed on invoices of customers without a payment
+#     method. eur is used for invoices in EUR and defaults to usd.
+
+default_issuer: inc
+eu_issuer: bv
+
+issuers:
+  bv:
+    info:
+      name: Ubicloud B.V.
+      address: Turfschip 267
+      country: NL
+      city: Amstelveen
+      postal_code: 1186 XK
+      tax_id: NL864651442B01
+      trade_id: "88492729"
+      in_eu_vat: true
+    vat:
+      home_country: NL
+      home_country_name: the Netherlands
+      home_rate: 21
+    bank_transfer:
+      usd:
+        Beneficiary: Ubicloud B.V.
+        IBAN: NL30REVO6759811127
+        BIC: REVONL22
+        Beneficiary address: Turfschip, 267, 1186XK, Amstelveen, Netherlands
+        Bank/Payment institution: Revolut Bank UAB
+        Bank address: Barbara Strozzilaan 201, 1083 HN, Amsterdam, Netherlands
+        Intermediary BIC: CHASGB2L
+      eur:
+        Beneficiary: Ubicloud B.V.
+        IBAN: NL30REVO6759811127
+        BIC: REVONL22
+        Beneficiary address: Turfschip, 267, 1186XK, Amstelveen, Netherlands
+        Bank/Payment institution: Revolut Bank UAB
+        Bank address: Barbara Strozzilaan 201, 1083 HN, Amsterdam, Netherlands
+
+  inc:
+    info:
+      name: Ubicloud Inc.
+      address: 310 Santa Ana Avenue
+      country: US
+      city: San Francisco
+      state: CA
+      postal_code: "94127"
+    bank_transfer:
+      usd:
+        Beneficiary: Ubicloud Inc.
+        Beneficiary address: 310 Santa Ana Ave, San Francisco, CA 94127
+        ABA/Routing number: "121145349"
+        Account number: "974842159957503"
+        Bank/Payment institution: Column NA - Brex
+        Bank address: 1 Letterman Drive Building A, Suite A4-700, San Francisco, CA 94129

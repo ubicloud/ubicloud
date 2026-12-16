@@ -164,8 +164,9 @@ end
                       <% if billing_info.valid_vat == false %>
                         The VAT ID you entered could not be verified in the VIES database. Please enter a valid VAT ID,
                         otherwise VAT may be charged even if you don't expect to pay it.
-                      <% elsif billing_info.country.alpha2 == "NL" %>
-                        21% VAT is collected from customers located in the Netherlands.
+                      <% elsif (vat = InvoiceRules.home_country_vat(billing_info.country)) %>
+                        <%= vat["home_rate"] %>% VAT is collected from customers located in
+                        <%= vat["home_country_name"] %>.
                       <% elsif stripe_data["tax_id"].to_s.strip.empty? %>
                         EU registered business can enter their VAT ID to remove VAT from future invoices.
                       <% else %>
