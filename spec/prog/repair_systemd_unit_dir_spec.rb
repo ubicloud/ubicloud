@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../model/spec_helper"
+require "open3"
 
 RSpec.describe Prog::RepairSystemdUnitDir do
   subject(:nx) { described_class.new(st) }
@@ -19,6 +20,40 @@ RSpec.describe Prog::RepairSystemdUnitDir do
 
   def host_marked?
     vm_host.repair_systemd_unit_dir_set?(cached: false)
+  end
+
+  describe "VM_UNIT_PATTERN" do
+    def grep_vm_units(names, exitstatus:)
+      out, status = Open3.capture2("grep", "-E", described_class::VM_UNIT_PATTERN, stdin_data: names.join("\n") + "\n")
+      expect(status.exitstatus).to eq(exitstatus)
+      out.lines(chomp: true)
+    end
+
+    it "matches the units and slices of VMs, prep units and partly written units" do
+      names = %w[
+        vm0a1b2c.service vm0a1b2c-dnsmasq.service vm0a1b2c-0-storage.service vm0a1b2c-metrics.service
+        vm0a1b2c-vcpu-pin.service vm0a1b2c-metadata-endpoint.service standard_vm0a1b2c.slice
+        premium_vm3d4e5f.slice burstable_vmzyxw98.slice prep_vm0a1b2c.service standard_vm0a1b2c.slice.tmp
+      ]
+      expect(grep_vm_units(names, exitstatus: 0)).to eq(names)
+    end
+
+    it "matches none of the units of a runner host without VMs" do
+      names = %w[
+        cloud-final.service.wants dbus-org.freedesktop.resolve1.service dbus-org.freedesktop.thermald.service
+        dbus-org.freedesktop.timesync1.service default.target.wants display-manager.service.wants
+        emergency.target.wants final.target.wants fstrim.service.d fstrim.timer.d getty.target.wants
+        getty@tty1.service.d hibernate.target.wants hybrid-sleep.target.wants iscsi.service logrotate.timer.d
+        mdcheck_start.timer.d mdmonitor.service.wants ModemManager multi-user.target.wants
+        network-online.target.wants node_exporter.service nvme-write-metrics.service nvme-write-metrics.timer
+        oem-config.service.wants open-vm-tools.service.requires packet-loss-probe.service packet-loss-probe.timer
+        paths.target.wants rescue.target.wants sleep.target.wants smartd.service sockets.target.wants
+        ssh.service.requires suspend.target.wants suspend-then-hibernate.target.wants sysinit.target.wants
+        syslog.service sysstat-collect.timer.d sysstat.service.wants timers.target.wants vmhost-metrics.service
+        vmhost-metrics.timer vmtoolsd.service
+      ]
+      expect(grep_vm_units(names, exitstatus: 1)).to eq([])
+    end
   end
 
   describe "#start" do

@@ -9,6 +9,11 @@ class Prog::RepairSystemdUnitDir < Prog::Base
   LEAK_MIN_DIR_BYTES = 256 * 1024
   HOST_NEXUS_BUSY_SEMAPHORES = %w[patch reboot graceful_reboot hardware_reset].freeze
 
+  # A VM's units start with its inhost name: "vm" and the next 6 characters
+  # of its UBID, which never contain i, l, o or u. Its slice is
+  # <family>_<inhost name>.slice.
+  VM_UNIT_PATTERN = '(^|_)vm[0-9a-hjkmnp-tv-z]{6}[.-]|^prep_|\.tmp$'
+
   SCRIPT = <<~SH
     set -euo pipefail
     dir=/etc/systemd/system
@@ -27,7 +32,7 @@ class Prog::RepairSystemdUnitDir < Prog::Base
     other=$(ls -f "$dir" | grep -cvE '^\\.\\.?$|\\.lock$' || true)
     [ "$other" -le 1000 ] || fail "$other entries in $dir are not lock files"
 
-    stale=$(ls -f "$dir" | grep -v '\\.lock$' | grep -E '^(vm|standard_|burstable_|prep_)|\\.tmp$' | paste -sd ' ' || true)
+    stale=$(ls -f "$dir" | grep -v '\\.lock$' | grep -E '#{VM_UNIT_PATTERN}' | paste -sd ' ' || true)
     [ -z "$stale" ] || fail "stale VM units in $dir: $stale"
 
     failed_before=$(failed_units)
