@@ -12,24 +12,23 @@ require_relative "vhost_block_backend"
 class KeyRotation
   FORMATS = [:config_v1, :config_v2].freeze
 
-  attr_reader :path, :file_format, :user, :stale_spdk_key
+  attr_reader :path, :file_format, :user
 
   def self.build_from_vm(vm_name, params)
     sp = StoragePath.new(vm_name, params["storage_device"] || DEFAULT_STORAGE_DEVICE, params["disk_index"])
     if VhostBlockBackend.new(params["vhost_block_backend_version"]).config_v2?
-      new(sp.vhost_backend_secrets_config, :config_v2, vm_name, stale_spdk_key: sp.data_encryption_key)
+      new(sp.vhost_backend_secrets_config, :config_v2, vm_name)
     else
-      new(sp.vhost_backend_config, :config_v1, vm_name, stale_spdk_key: sp.data_encryption_key)
+      new(sp.vhost_backend_config, :config_v1, vm_name)
     end
   end
 
-  def initialize(path, file_format, user = nil, stale_spdk_key: nil)
+  def initialize(path, file_format, user = nil)
     fail "unknown key file format: #{file_format}" unless FORMATS.include?(file_format)
 
     @path = path
     @file_format = file_format
     @user = user
-    @stale_spdk_key = stale_spdk_key
   end
 
   def backup(old_kek)
@@ -37,7 +36,6 @@ class KeyRotation
   end
 
   def rotate(old_kek, new_kek)
-    remove_stale_spdk_key
     source = backup_path(old_kek)
     new = "#{@path}.new"
 
@@ -117,13 +115,6 @@ class KeyRotation
     inline = secret.dig("source", "inline")
     fail "config-v2 secret #{name} has no inline value" unless inline
     StorageKeyEncryption.aes256gcm_decrypt(kek_key, name, Base64.strict_decode64(inline))
-  end
-
-  def remove_stale_spdk_key
-    return unless @stale_spdk_key && File.exist?(@stale_spdk_key)
-
-    rm_if_exists(@stale_spdk_key)
-    sync_parent_dir(@stale_spdk_key)
   end
 
   def write_file(path, content)

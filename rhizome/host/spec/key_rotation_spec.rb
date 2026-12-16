@@ -15,11 +15,10 @@ RSpec.describe KeyRotation do
   let(:dek_key2) { SecureRandom.random_bytes(32).unpack1("H*") }
   let(:dek) { {cipher: "AES_XTS", key: dek_key, key2: dek_key2} }
   let(:xts_plaintext) { [dek_key].pack("H*") + [dek_key2].pack("H*") }
-  let(:spdk_file) { File.join(dir, "data_encryption_key.json") }
   let(:v1_file) { File.join(dir, "vhost-backend.conf") }
   let(:v2_file) { File.join(dir, "vhost-backend-secrets.conf") }
-  let(:v1_rotation) { described_class.new(v1_file, :config_v1, user, stale_spdk_key: spdk_file) }
-  let(:v2_rotation) { described_class.new(v2_file, :config_v2, user, stale_spdk_key: spdk_file) }
+  let(:v1_rotation) { described_class.new(v1_file, :config_v1, user) }
+  let(:v2_rotation) { described_class.new(v2_file, :config_v2, user) }
 
   after { FileUtils.rm_rf(dir) }
 
@@ -71,19 +70,17 @@ RSpec.describe KeyRotation do
   end
 
   describe ".build_from_vm" do
-    it "rotates a legacy ubiblk volume's YAML config and clears a leftover spdk key" do
+    it "rotates a legacy ubiblk volume's YAML config" do
       rotation = described_class.build_from_vm("vm12345", {"disk_index" => 1, "storage_device" => "nvme0", "vhost_block_backend_version" => "v0.3.1"})
       expect(rotation.path).to eq("/var/storage/devices/nvme0/vm12345/1/vhost-backend.conf")
       expect(rotation.file_format).to eq(:config_v1)
       expect(rotation.user).to eq("vm12345")
-      expect(rotation.stale_spdk_key).to eq("/var/storage/devices/nvme0/vm12345/1/data_encryption_key.json")
     end
 
     it "rotates a config-v2 ubiblk volume's secrets file" do
       rotation = described_class.build_from_vm("vm12345", {"disk_index" => 0, "vhost_block_backend_version" => "v0.4.2"})
       expect(rotation.path).to eq("/var/storage/vm12345/0/vhost-backend-secrets.conf")
       expect(rotation.file_format).to eq(:config_v2)
-      expect(rotation.stale_spdk_key).to eq("/var/storage/vm12345/0/data_encryption_key.json")
     end
   end
 
@@ -121,14 +118,6 @@ RSpec.describe KeyRotation do
       write_v2(old_kek, {"xts-key" => xts_plaintext, "archive-access-key" => "AKIA-secret"})
       rotate(v2_rotation)
       expect_rotated(v2_rotation, {"xts-key" => xts_plaintext, "archive-access-key" => "AKIA-secret"})
-    end
-
-    it "removes the stale spdk key file when rotating a migrated ubiblk volume" do
-      File.write(spdk_file, "stale") # leftover from before the spdk -> ubiblk migration
-      write_v1(old_kek)
-      rotate(v1_rotation)
-      expect_rotated(v1_rotation)
-      expect(File.exist?(spdk_file)).to be(false)
     end
 
     it "is a safe no-op on retry after a completed rotation (lost ack)" do

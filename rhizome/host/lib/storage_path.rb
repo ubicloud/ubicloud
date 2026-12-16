@@ -33,10 +33,6 @@ class StoragePath
     @disk_file ||= File.join(storage_dir, "disk.raw")
   end
 
-  def data_encryption_key
-    @dek_path ||= File.join(storage_dir, "data_encryption_key.json")
-  end
-
   def vhost_sock
     @vhost_sock ||= File.join(storage_dir, "vhost.sock")
   end
