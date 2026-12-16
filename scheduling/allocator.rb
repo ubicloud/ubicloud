@@ -132,9 +132,10 @@ module Scheduling::Allocator
       (Float(adjusted_vcpus) / threads_per_core).ceil
     end
 
-    def single_ubicloud_location?
+    def single_shared_ubicloud_location?
       return false unless location_filter.one?
-      Location[location_filter.first].provider == "ubicloud"
+      location = Location[location_filter.first]
+      location.provider == "ubicloud" && !location.dedicated
     end
 
     def needs_large_storage_device?
@@ -330,7 +331,7 @@ module Scheduling::Allocator
         if request.os_filter
           apply_filter(:os) { ds = ds.where(Sequel[:vm_host][:os_version] => request.os_filter) }
         end
-        if request.gpu_count == 0 && request.host_filter.empty? && (request.vnuma || !request.single_ubicloud_location?)
+        if request.gpu_count == 0 && request.host_filter.empty? && (request.vnuma || !request.single_shared_ubicloud_location?)
           apply_filter(:non_gpu) { ds = ds.exclude { Sequel.function(:coalesce, num_gpus, 0) > 0 } }
         end
         if request.vnuma && request.gpu_count > 0
