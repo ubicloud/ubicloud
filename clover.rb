@@ -485,7 +485,6 @@ class Clover < Roda
       verify_account_redirect { "/after-login" }
       verify_account_email_sent_redirect { login_route }
       verify_account_email_recently_sent_redirect { login_route }
-      verify_account_set_password? false
       verify_account_resend_explanatory_text "You need to wait at least 5 minutes before sending another verification email. If you did not receive the email, please check your spam folder."
 
       send_verify_account_email do
@@ -586,7 +585,6 @@ class Clover < Roda
     before_create_account_route { scope.set_account_source }
     create_account_view { view "auth/create_account", "Create Account" }
     create_account_redirect { login_route }
-    create_account_set_password? true
     password_confirm_label "Password Confirmation"
     before_create_account do
       scope.handle_validation_failure("auth/create_account")
@@ -1066,6 +1064,14 @@ class Clover < Roda
       r.get "runtime-error" do
         raise "foo"
       end
+    end
+
+    hash_branch("test-check-object-exists") do |r|
+      no_authorization_needed
+      project = Project.create(name: "t")
+      project.this.delete(force: true) if typecast_params.bool("concurrently_deleted")
+      check_object_exists { project.destroy }
+      "destroyed"
     end
 
     hash_branch("oidc-groups") do |r|

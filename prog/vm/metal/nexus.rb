@@ -12,7 +12,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
   subject_is :vm
   frame_reader :distinct_storage_devices, :exclude_host_ids, :exclude_data_centers, :gpu_count, :gpu_device,
-    :force_host_id, :storage_volumes, :ch_version
+    :force_host_id, :storage_volumes, :ch_version, :vnuma
   frame_accessor :reason_determined
 
   def vm_name
@@ -119,6 +119,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
         gpu_device:,
         os_filter:,
         family_filter:,
+        vnuma: vnuma || false,
       )
     rescue Scheduling::Allocator::HostsBusy
       Clog.emit("Hosts busy", {hosts_busy: {location: Location[vm.location_id].name, arch: vm.arch, family: vm.family}})
@@ -218,7 +219,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
   def write_params_json
     host.sshable.cmd("sudo -u :vm_name tee :params_path > /dev/null", vm_name:, params_path:,
-      stdin: vm.params_json(**frame.slice("swap_size_bytes", "hugepages", "hypervisor", "ch_version", "firmware_version", "runner_metrics").transform_keys!(&:to_sym)), log: :on_error)
+      stdin: vm.params_json(**frame.slice("swap_size_bytes", "hugepages", "hypervisor", "ch_version", "firmware_version", "runner_metrics", "vnuma").transform_keys!(&:to_sym)), log: :on_error)
   end
 
   label def wait_sshable

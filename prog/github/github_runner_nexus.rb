@@ -22,6 +22,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     "GRUB_FORCE_PARTUUID set, attempting initrdless boot\\.\\s*$",
     "EFI stub: WARNING: Decompression failed: ZSTD-compressed data is corrupt",
     "EFI stub: ERROR: Failed to decompress kernel",
+    "Failed to start cloud-init-main\\.service",
   ].freeze
 
   def self.assemble(installation, repository_name:, label:, actual_label: nil, default_branch: nil, schedule: nil)
@@ -200,8 +201,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     end
 
     billed_from = github_runner.ready_at
-    if (started_at = github_runner.workflow_job["started_at"])
-      started_at = Time.new(started_at)
+    if (started_at = github_runner.job_started_at)
       observe_duration("pickup", [started_at - billed_from, 0].max)
       observe_duration("wait", started_at - github_runner.created_at)
       billed_from = [billed_from, started_at].max
@@ -1019,10 +1019,13 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   label def wait_vm_destroy
-    register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying") if vm&.prevent_destroy_set?
-    nap 10 unless vm.nil?
+    unless vm.nil?
+      # The VM strand has its own destroy deadline, so a stuck VM pages once.
+      register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying")
+      nap 10
+    end
 
-    if github_runner[:job_id] && github_runner.runner_id && github_runner.run_id && github_runner.completed_at
+    if github_runner.job_id && github_runner.runner_id && github_runner.run_id && github_runner.completed_at
       unless (workflow_run_create_date = github_runner.workflow_run_create_date)
         begin
           run = github_runner.installation.client.get("repos/#{github_runner.repository_name}/actions/runs/#{github_runner.run_id}/attempts/#{github_runner.run_attempt}")

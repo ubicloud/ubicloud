@@ -14,7 +14,7 @@ module HealthMonitorMethods
   end
 
   def page_on_sshable_failure?
-    true
+    strand.label != "unavailable"
   end
 
   def open_session_failure_page_threshold

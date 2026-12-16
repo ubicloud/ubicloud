@@ -17,11 +17,9 @@ class UbiCli
     args(1...)
 
     run do |(id, *argv), opts, command|
-      unless /\Aak[a-z0-9]{24}\z/.match?(id)
+      unless /\Aak[a-z0-9]{24}\z/.match?(id) && (@sdk_object = sdk[id])
         raise Rodish::CommandFailure, "no inference API key with id #{id} exists"
       end
-
-      @sdk_object = sdk[id]
 
       command.run(self, opts, argv)
     end

@@ -316,6 +316,18 @@ RSpec.describe PostgresResource do
         expect(gcp_resource.reload.use_separate_management_nic?).to be true
       end
 
+      it "is false with the use_single_nic semaphore even when dual NIC is enabled" do
+        create_management_subnet
+        Strand.create_with_id(gcp_resource, prog: "Postgres::PostgresResourceNexus", label: "wait")
+        allow(Config).to receive(:gcp_postgres_dual_nic).and_return(true)
+        gcp_resource.project.set_ff_postgres_gcp_dual_nic(true)
+        gcp_resource.incr_use_dual_nic
+        expect(gcp_resource.reload.use_separate_management_nic?).to be true
+
+        gcp_resource.incr_use_single_nic
+        expect(gcp_resource.reload.use_separate_management_nic?).to be false
+      end
+
       it "is false while the management subnet is missing or not ready" do
         project.set_ff_postgres_gcp_dual_nic(true)
         expect(gcp_resource.use_separate_management_nic?).to be false
@@ -355,6 +367,14 @@ RSpec.describe PostgresResource do
         gcp_resource.incr_use_dual_nic
         gcp_resource.ensure_management_subnet
         expect(PrivateSubnet.gcp_management_subnet(gcp_location).strand.label).to eq("start")
+      end
+
+      it "does not create the management subnet under the use_single_nic semaphore" do
+        Strand.create_with_id(gcp_resource, prog: "Postgres::PostgresResourceNexus", label: "wait")
+        gcp_resource.project.set_ff_postgres_gcp_dual_nic(true)
+        gcp_resource.incr_use_single_nic
+        gcp_resource.ensure_management_subnet
+        expect(PrivateSubnet.gcp_management_subnet(gcp_location)).to be_nil
       end
     end
 
@@ -459,6 +479,30 @@ RSpec.describe PostgresResource do
     expect(postgres_resource.client_ca_certificates).to be_nil
     postgres_resource.update(client_root_cert_1: "1", client_root_cert_2: nil)
     expect(postgres_resource.client_ca_certificates).to be_nil
+  end
+
+  describe "#signing_key and #client_signing_key" do
+    def set_roots(root_1_days)
+      (r1, k1), (r2, k2) = [root_1_days, 365 * 10].map { Util.create_root_certificate(common_name: "test CA", duration: 60 * 60 * 24 * it) }
+      postgres_resource.update(root_cert_1: r1, root_cert_key_1: k1, root_cert_2: r2, root_cert_key_2: k2,
+        client_root_cert_1: r1, client_root_cert_key_1: k1, client_root_cert_2: r2, client_root_cert_key_2: k2)
+      [r1, r2]
+    end
+
+    it "signs server certificates with root_cert_1 until it has a year left" do
+      r1, _ = set_roots(366)
+      expect(postgres_resource.signing_key.first.to_pem).to eq r1
+      _, r2 = set_roots(364)
+      expect(postgres_resource.signing_key.first.to_pem).to eq r2
+    end
+
+    it "signs client certificates with client_root_cert_1 until it has 366 days plus 6 months left" do
+      r1, _ = set_roots(547)
+      expect(postgres_resource.client_signing_key.first.to_pem).to eq r1
+      r1, r2 = set_roots(545)
+      expect(postgres_resource.client_signing_key.first.to_pem).to eq r2
+      expect(postgres_resource.signing_key.first.to_pem).to eq r1
+    end
   end
 
   describe "#update_target_sizes_with_replicas" do
@@ -1965,7 +2009,9 @@ RSpec.describe PostgresResource do
 
       postgres_resource.handle_storage_auto_scale
 
-      expect(Page.from_tag_parts("PGStorageAutoScaleMaxSize", postgres_resource.id).resource_id).to eq(postgres_resource.id)
+      page = Page.from_tag_parts("PGStorageAutoScaleMaxSize", postgres_resource.id)
+      expect(page.resource_id).to eq(postgres_resource.id)
+      expect(page.severity).to eq("info")
       expect(Util).to have_received(:send_email).with(
         ["test@example.com"],
         "PostgreSQL Storage Warning: pg-name at 85% capacity",
@@ -1981,7 +2027,9 @@ RSpec.describe PostgresResource do
 
       postgres_resource.handle_storage_auto_scale
 
-      expect(Page.from_tag_parts("PGStorageAutoScaleQuotaInsufficient", postgres_resource.id).resource_id).to eq(postgres_resource.id)
+      page = Page.from_tag_parts("PGStorageAutoScaleQuotaInsufficient", postgres_resource.id)
+      expect(page.resource_id).to eq(postgres_resource.id)
+      expect(page.severity).to eq("info")
       expect(Util).to have_received(:send_email).with(
         ["test@example.com"],
         "PostgreSQL Storage Warning: pg-name at 85% capacity",
@@ -2320,7 +2368,9 @@ RSpec.describe PostgresResource do
       expect(postgres_resource.target_vm_size).to eq("standard-2")
       expect(postgres_resource.target_storage_size_gib).to eq(64)
       expect(postgres_resource.storage_auto_scale_canceled_set?).to be true
-      expect(Page.from_tag_parts("PGStorageAutoScaleCanceled", postgres_resource.id).resource_id).to eq(postgres_resource.id)
+      page = Page.from_tag_parts("PGStorageAutoScaleCanceled", postgres_resource.id)
+      expect(page.resource_id).to eq(postgres_resource.id)
+      expect(page.severity).to eq("info")
       expect(Util).to have_received(:send_email).with(
         ["user@example.com"],
         "PostgreSQL Auto-Scaling Canceled: pg-name",

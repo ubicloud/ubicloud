@@ -582,6 +582,36 @@ RSpec.describe Scheduling::Allocator do
       expect(req).to be_single_ubicloud_location
       expect(cand.size).to eq(1)
     end
+
+    it "retrieves for a vnuma vm with gpus only hosts of its project" do
+      project_id = Project.create(name: "owner").id
+      hosts = [project_id, nil].map.with_index do |owner, i|
+        vmh = create_vm_host(total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2, project_id: owner)
+        StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 100, total_storage_gib: 100)
+        Address.create(cidr: "#{i + 1}.1.1.0/30", routed_to_host_id: vmh.id).populate_ipv4_addresses
+        BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
+        PciDevice.create(vm_host_id: vmh.id, slot: "01:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 0, iommu_group: 3)
+        vmh
+      end
+      req.gpu_count = 1
+      req.project_id = project_id
+
+      expect(Al::Allocation.candidate_hosts(req).map { it[:vm_host_id] }).to match_array(hosts.map(&:id))
+      req.vnuma = true
+      expect(Al::Allocation.candidate_hosts(req).map { it[:vm_host_id] }).to eq([hosts.first.id])
+    end
+
+    it "excludes hosts with gpu for a vnuma vm without gpus, even in a ubicloud provided location" do
+      loc = Location.first(provider: "ubicloud")
+      vmh = create_vm_host(location_id: loc.id, total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2)
+      StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 100, total_storage_gib: 100)
+      Address.create(cidr: "1.1.1.0/30", routed_to_host_id: vmh.id).populate_ipv4_addresses
+      PciDevice.create(vm_host_id: vmh.id, slot: "01:00.0", device_class: "0300", vendor: "vd", device: "dv1", numa_node: 0, iommu_group: 3)
+      BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
+      req.location_filter = [loc.id]
+      req.vnuma = true
+      expect(Al::Allocation.candidate_hosts(req)).to be_empty
+    end
   end
 
   describe "Allocation" do
@@ -2060,6 +2090,81 @@ RSpec.describe Scheduling::Allocator do
 
       expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 2)).numa_node).to be_nil
       expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 1)).numa_node).to eq(0)
+    end
+
+    it "GpuAllocation is vnuma only for a vnuma vm with all gpus of the host, on the numa nodes of the gpus" do
+      vh = VmHost.first
+      vm = create_vm
+      candidate_host = {vm_host_id: vh.id, num_gpus: 4, available_gpus: 4, use_gpu_partition: false,
+                        available_iommu_groups: [1, 1, 0, 0].map.with_index(3) { |numa_node, iommu_group| {"iommu_group" => iommu_group, "numa_node" => numa_node} }}
+      vnuma_req = ->(gpu_count) { create_req(vm, vol, gpu_count:).tap { it.vnuma = true } }
+
+      all_gpus = Al::GpuAllocation.new(candidate_host, vnuma_req.call(4))
+      expect(all_gpus.vnuma).to be true
+      expect(all_gpus.numa_nodes).to eq([1, 0])
+      expect(Al::GpuAllocation.new(candidate_host, vnuma_req.call(2)).vnuma).to be false
+      expect(Al::GpuAllocation.new(candidate_host, create_req(vm, vol, gpu_count: 4)).vnuma).to be false
+    end
+
+    describe "with vnuma, on a host of the vm's project with cores 0-3 on numa node 0 and cores 4-7 on numa node 1, core N being cpus 2N and 2N + 1" do
+      let(:vh) { VmHost.first }
+      let(:project) { Project.create(name: "vnuma") }
+
+      before do
+        vh.update(project_id: project.id)
+        VmHostCpu.where(vm_host_id: vh.id).update(core_number: Sequel[:cpu_number] / 2)
+        VmHostCpu.where(vm_host_id: vh.id, core_number: 0..3).update(numa_node: 0)
+        VmHostCpu.where(vm_host_id: vh.id, core_number: 4..7).update(numa_node: 1)
+      end
+
+      def add_gpus(*numa_nodes)
+        numa_nodes.each.with_index(3) do |numa_node, iommu_group|
+          PciDevice.create(vm_host_id: vh.id, slot: "0#{iommu_group}:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node:, iommu_group:)
+        end
+      end
+
+      def vnuma_allocations(vm, gpu_count)
+        create_storage_volumes(vm, vol)
+        req = create_req(vm, vol, use_slices: true, gpu_count:, project_id: project.id)
+        req.vnuma = true
+        Al::Allocation.ranked_allocations(req)
+      end
+
+      def take_cpus(*cpus)
+        Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vh, family: "standard", allowed_cpus: cpus, memory_gib: 4)
+      end
+
+      it "takes the same number of whole cores from each numa node of the gpus of a vm with all gpus of the host" do
+        add_gpus(0, 1)
+        vm = create_vm(project_id: project.id, vcpus: 12, memory_gib: 24)
+        vnuma_allocations(vm, 2).first.update(vm)
+        expect(vm.vm_host_slice.allowed_cpus_cgroup).to eq("2-13")
+        expect(vm.pci_devices.map(&:numa_node)).to contain_exactly(0, 1)
+      end
+
+      it "takes the cores of a vm with some of the gpus of the host as without vnuma, from another node if need be" do
+        add_gpus(0, 0, 1)
+        take_cpus(9, 11, 13, 15)
+        vm = create_vm(project_id: project.id, vcpus: 4, memory_gib: 16)
+        vnuma_allocations(vm, 1).first.update(vm)
+        expect(vm.vm_host_slice.allowed_cpus_cgroup).to eq("2-5")
+        expect(vm.pci_devices.map(&:numa_node)).to eq([1])
+      end
+
+      it "skips a host with a numa node that lacks free whole cores for its share, rather than take cores elsewhere" do
+        add_gpus(0, 1)
+        take_cpus(9, 11, 13, 15)
+        vm = create_vm(project_id: project.id, vcpus: 12, memory_gib: 24)
+        expect(vnuma_allocations(vm, 2)).to be_empty
+      end
+
+      it "fails if the cores of a numa node were taken after the host was ranked" do
+        add_gpus(0, 1)
+        vm = create_vm(project_id: project.id, vcpus: 12, memory_gib: 24)
+        allocation = vnuma_allocations(vm, 2).first
+        take_cpus(9, 11, 13, 15)
+        expect { allocation.update(vm) }.to raise_error "failed to allocate cpus"
+      end
     end
 
     it "keeps a slice's cpuset within a single numa node when allocating" do

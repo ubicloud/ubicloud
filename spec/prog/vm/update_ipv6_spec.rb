@@ -150,7 +150,8 @@ RSpec.describe Prog::Vm::UpdateIpv6 do
 
   it "writes params json" do
     inhost_name = vm.inhost_name
-    vm_strand.update(stack: [vm_strand.stack[0].merge("runner_metrics" => true)])
+    vm_strand.update(stack: [vm_strand.stack[0].merge("runner_metrics" => true, "vnuma" => true)])
+    expect(pr.vm).to receive(:params_json).with(hash_including(runner_metrics: true, vnuma: true)).and_call_original
     expect(sshable).to receive(:_cmd).with("sudo rm /vm/#{inhost_name}/prep.json")
     expect(sshable).to receive(:_cmd) do |cmd, **kwargs|
       expect(cmd).to eq("sudo -u #{inhost_name} tee /vm/#{inhost_name}/prep.json")

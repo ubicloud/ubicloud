@@ -707,6 +707,66 @@ RSpec.describe Vm do
       expect(JSON.parse(vm.params_json)["append_serial_console"]).to be false
     end
 
+    describe "NUMA nodes" do
+      before do
+        (0..3).each { |cpu| VmHostCpu.create(vm_host_id: vmh.id, cpu_number: cpu, io: false, numa_node: cpu % 2, core_number: cpu % 2) }
+      end
+
+      def add_gpu(slot, numa_node, iommu_group)
+        PciDevice.create(vm_host_id: vmh.id, vm_id: vm.id, slot:, device_class: "0302", vendor: "10de", device: "3182", numa_node:, iommu_group:)
+      end
+
+      def add_slice(cpus)
+        slice = Prog::Vm::VmHostSliceNexus.assemble_with_host("sl1", vmh, family: "standard", allowed_cpus: cpus, memory_gib: 8).subject
+        vm.update(vm_host_slice_id: slice.id)
+      end
+
+      it "describes none without vnuma" do
+        add_gpu("9d:00.0", 1, 217)
+        expect(JSON.parse(vm.params_json)["numa_nodes"]).to eq([])
+      end
+
+      it "describes none for a vnuma vm without gpus" do
+        expect(JSON.parse(vm.params_json(vnuma: true))["numa_nodes"]).to eq([])
+      end
+
+      it "describes none for a vnuma vm with only some of the gpus of the host" do
+        add_gpu("9d:00.0", 1, 217)
+        PciDevice.create(vm_host_id: vmh.id, slot: "1c:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 0, iommu_group: 104)
+        expect(JSON.parse(vm.params_json(vnuma: true))["numa_nodes"]).to eq([])
+      end
+
+      it "describes a NUMA node for each socket, with an even share of the memory, the cpus of each core together and its gpus, without the other devices" do
+        gpu = add_gpu("9d:00.0", 1, 217)
+        add_gpu("1c:00.0", 0, 104)
+        PciDevice.create(vm_host_id: vmh.id, vm_id: vm.id, slot: "9a:00.0", device_class: "0207", vendor: "15b3", device: "1023", numa_node: 1, iommu_group: 214, gpu_id: gpu.id)
+        PciDevice.create(vm_host_id: vmh.id, vm_id: vm.id, slot: "9d:00.1", device_class: "0403", vendor: "10de", device: "22e8", numa_node: nil, iommu_group: 217)
+        add_slice([0, 1, 2, 3])
+        expect(vm).to receive(:cloud_hypervisor_cpu_topology).and_return(Vm::CloudHypervisorCpuTopo.new(2, 1, 1, 2))
+        expect(JSON.parse(vm.params_json(vnuma: true))["numa_nodes"]).to eq([
+          {"host_node" => 0, "mem_gib" => 4, "cpus" => [0, 2], "pci_devices" => ["1c:00.0"]},
+          {"host_node" => 1, "mem_gib" => 4, "cpus" => [1, 3], "pci_devices" => ["9d:00.0"]},
+        ])
+      end
+
+      it "fails if the NUMA nodes don't match the sockets" do
+        add_gpu("9d:00.0", 1, 217)
+        add_gpu("1c:00.0", 0, 104)
+        expect { vm.params_json(vnuma: true) }.to raise_error RuntimeError, "BUG: 2 NUMA nodes for 1 sockets"
+      end
+
+      it "fails without a slice" do
+        add_gpu("9d:00.0", 1, 217)
+        expect { vm.params_json(vnuma: true) }.to raise_error RuntimeError, "BUG: guest NUMA nodes need a slice"
+      end
+
+      it "fails if the cpus of the slice on a NUMA node don't match the vCPUs of its socket" do
+        add_gpu("9d:00.0", 1, 217)
+        add_slice([1])
+        expect { vm.params_json(vnuma: true) }.to raise_error RuntimeError, "BUG: 1 cpus on NUMA node 1 for 2 vCPUs"
+      end
+    end
+
     it "passes whether the vm gets the runner metrics disk" do
       expect(JSON.parse(vm.params_json(runner_metrics: true))["runner_metrics"]).to be true
     end

@@ -414,6 +414,10 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     end
 
     hop_cleanup_roles
+  rescue Aws::EC2::Errors::RequestLimitExceeded => e
+    Clog.emit("AWS throttled instance termination", {aws_throttled_instance_termination: {vm: vm.ubid, location: vm.location.name, error_message: e.message}})
+    register_deadline(nil, 10 * 60, allow_extension: 60 * 60, message: "finish destroying")
+    nap rand(30..90)
   end
 
   label def cleanup_roles

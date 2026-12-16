@@ -14,6 +14,7 @@ class KubernetesNode < Sequel::Model
   include MetricsTargetMethods
 
   MESH_STATUS_FILE_PATH = "/var/lib/ubicsi/mesh_status.json"
+  MAX_MESH_STATUS_SIZE = 1024 * 1024
 
   def sshable
     vm.sshable
@@ -78,6 +79,12 @@ class KubernetesNode < Sequel::Model
     super
   end
 
+  MAX_SCRAPE_FILE_SIZE = 2 * 1024 * 1024
+
+  def read_scrape_file(session, file)
+    sshable.cmd("cat :metrics_dir/done/:file", metrics_dir:, file:, session: session[:ssh_session], timeout: 10, max_output: MAX_SCRAPE_FILE_SIZE, log: false)
+  end
+
   def check_pulse(session:, previous_pulse:)
     reading = begin
       available_result = check_mesh_availability(session[:ssh_session])
@@ -113,9 +120,9 @@ class KubernetesNode < Sequel::Model
   def check_mesh_availability(ssh_session = nil)
     command = "echo $(date +%s) $(stat -c %Y :MESH_STATUS_FILE_PATH 2>/dev/null || echo 0); cat :MESH_STATUS_FILE_PATH 2>/dev/null || echo -n"
     output = if ssh_session
-      ssh_session.exec!(command, MESH_STATUS_FILE_PATH:)
+      sshable.cmd(command, MESH_STATUS_FILE_PATH:, session: ssh_session, max_output: MAX_MESH_STATUS_SIZE, log: false)
     else
-      sshable.cmd(command, MESH_STATUS_FILE_PATH:)
+      sshable.cmd(command, MESH_STATUS_FILE_PATH:, max_output: MAX_MESH_STATUS_SIZE)
     end
     timestamps, file_content = output.split("\n", 2)
     now, modified_at = timestamps.split.map! { Integer(it, 10) }

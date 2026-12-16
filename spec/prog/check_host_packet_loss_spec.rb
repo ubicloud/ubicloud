@@ -63,7 +63,9 @@ RSpec.describe Prog::CheckHostPacketLoss do
   end
 
   def open_page(data_center, hosts)
-    Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => hosts}).subject
+    page = Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", location_id, data_center], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => hosts}).subject
+    refresh_frame(nx, new_values: {"listed" => {page.tag => hosts}})
+    page
   end
 
   def page_for(data_center)
@@ -72,6 +74,10 @@ RSpec.describe Prog::CheckHostPacketLoss do
 
   def entry(host, loss_percent, since)
     {"ubid" => host.ubid, "loss_percent" => loss_percent, "since" => since}
+  end
+
+  def listed_hosts(page)
+    page.details["hosts"].map { it.slice("ubid", "loss_percent", "since", "unavailable") }
   end
 
   describe "#wait" do
@@ -254,6 +260,8 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect(entries.first["ubid"]).to eq a.ubid
       expect(entries.first["loss_percent"]).to eq 0.2
       expect(Time.parse(entries.first["since"])).to be_within(5).of(Time.now)
+      expect(nx.listed.keys).to eq ["HostPacketLoss-#{location_id}-fsn1-dc8"]
+      expect(nx.listed.fetch("HostPacketLoss-#{location_id}-fsn1-dc8").map { it["ubid"] }).to eq [a.ubid]
     end
 
     it "does not page when the host is below the configured page percent" do
@@ -335,7 +343,7 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect { nx.wait }.to nap(5 * 60)
       page.reload
       expect(page.resolve_set?(cached: false)).to be false
-      expect(page.details["hosts"]).to eq [entry(a, 0.2, since).merge("unavailable" => true)]
+      expect(listed_hosts(page)).to eq [entry(a, 0.2, since).merge("unavailable" => true)]
     end
 
     it "ignores pairs that touch a host in a down label" do
@@ -405,7 +413,7 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect { nx.wait }.to nap(5 * 60)
       page.reload
       expect(page.resolve_set?(cached: false)).to be false
-      expect(page.details["hosts"]).to eq [entry(a, 0.2, since)]
+      expect(listed_hosts(page)).to eq [entry(a, 0.2, since)]
     end
 
     it "lists only the down host that was already listed" do
@@ -421,7 +429,7 @@ RSpec.describe Prog::CheckHostPacketLoss do
 
       expect { nx.wait }.to nap(5 * 60)
       page.reload
-      expect(page.details["hosts"]).to eq [entry(a, 0.2, since).merge("unavailable" => true)]
+      expect(listed_hosts(page)).to eq [entry(a, 0.2, since).merge("unavailable" => true)]
       expect(page.resolve_set?(cached: false)).to be false
     end
 
@@ -480,6 +488,19 @@ RSpec.describe Prog::CheckHostPacketLoss do
 
       expect { nx.wait }.to nap(5 * 60)
       expect(page.resolve_set?(cached: false)).to be true
+      expect(nx.listed).to eq({})
+    end
+
+    it "evaluates the hosts of an open page at the page threshold when the frame has no listing" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      x = create_host
+      since = (Time.now.utc - 3600).iso8601
+      page = Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", location_id, "fsn1-dc8"], [], resource_id: location_id, severity: "warning", extra_data: {"hosts" => [entry(a, 0.5, since)]}).subject
+      stub_pairs([[a.ubid, x.ubid]], lost: ->(_s, _d) { 11 })
+
+      expect { nx.wait }.to nap(5 * 60)
+      expect(page.resolve_set?(cached: false)).to be true
     end
 
     it "resolves a listed host below the configured resolve percent" do
@@ -505,7 +526,7 @@ RSpec.describe Prog::CheckHostPacketLoss do
       expect { nx.wait }.to nap(5 * 60)
       page.reload
       expect(page.resolve_set?(cached: false)).to be false
-      expect(page.details["hosts"]).to eq [entry(a, 0.2, since)]
+      expect(listed_hosts(page)).to eq [entry(a, 0.2, since)]
     end
 
     it "keeps a listed host with no usable pairs unchanged" do
@@ -518,7 +539,9 @@ RSpec.describe Prog::CheckHostPacketLoss do
 
       expect { nx.wait }.to nap(5 * 60)
       page.reload
-      expect(page.details["hosts"]).to eq [entry(a, 0.3, since)]
+      expect(listed_hosts(page)).to eq [entry(a, 0.3, since)]
+      expect(page.details["hosts"].first["probed_links"]).to eq []
+      expect(page.details["hosts"].first).not_to have_key("bystander")
       expect(page.resolve_set?(cached: false)).to be false
     end
 
@@ -564,6 +587,124 @@ RSpec.describe Prog::CheckHostPacketLoss do
 
       expect { nx.wait }.to nap(5 * 60)
       expect(page_for("fsn1-dc8").details["hosts"].map { it["ubid"] }).to eq [a.ubid]
+      expect(page_for("fsn1-dc8").details["hosts"].first["probed_links"]).to eq ["0.2% #{b.ubid}"]
+    end
+
+    it "lists the unaffected hosts of the data center with their loss" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      c = create_host(peer_ids: [VmHost.generate_uuid, VmHost.generate_uuid])
+      d = create_host(peer_ids: [VmHost.generate_uuid])
+      create_host(peer_ids: [VmHost.generate_uuid])
+      stub_pairs([[a.ubid, c.ubid], [c.ubid, d.ubid]], lost: ->(src, _dst) { (src == a.ubid) ? 30 : 3 })
+
+      expect { nx.wait }.to nap(5 * 60)
+      page = page_for("fsn1-dc8")
+      expect(page.summary).to eq "Packet loss on 1 of 4 hosts in eu-central-h1 fsn1-dc8, worst #{a.ubid} at 0.2%"
+      expect(page.details["hosts"].map { it["ubid"] }).to eq [a.ubid]
+      expect(page.details["unaffected"]).to contain_exactly({"ubid" => c.ubid, "loss_percent" => 0.02}, {"ubid" => d.ubid, "loss_percent" => 0.02})
+    end
+
+    it "shows at most 10 affected hosts and remembers all of them" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      x = create_host
+      b = Array.new(11) { create_host(peer_ids: [VmHost.generate_uuid]) }
+      losses = b.each_with_index.to_h { |host, index| [host.ubid, 30 + index] }
+      stub_pairs(losses.keys.map { |ubid| [ubid, x.ubid] }, lost: ->(src, _dst) { losses.fetch(src) })
+
+      expect { nx.wait }.to nap(5 * 60)
+      page = page_for("fsn1-dc8")
+      expect(page.details["hosts"].map { it["ubid"] }).to eq b.last(10).reverse.map(&:ubid)
+      expect(page.summary).to eq "Packet loss on 11 of 11 hosts in eu-central-h1 fsn1-dc8, worst #{b[10].ubid} at 0.267%"
+      expect(nx.listed["HostPacketLoss-#{location_id}-fsn1-dc8"].size).to eq 11
+      expect(page.details["unaffected"]).to eq []
+    end
+
+    it "shows the 5 cleanest unaffected hosts" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      x = create_host
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      c = Array.new(6) { create_host(peer_ids: [VmHost.generate_uuid]) }
+      losses = c.each_with_index.to_h { |host, index| [host.ubid, 3 + index] }
+      stub_pairs([[a.ubid, x.ubid], *losses.keys.map { |ubid| [ubid, x.ubid] }], lost: ->(src, _dst) { (src == a.ubid) ? 30 : losses.fetch(src) })
+
+      expect { nx.wait }.to nap(5 * 60)
+      unaffected = page_for("fsn1-dc8").details["unaffected"]
+      expect(unaffected.map { it["ubid"] }).to eq c.first(5).map(&:ubid)
+      expect(unaffected.map { it["loss_percent"] }).to eq [0.02, 0.027, 0.033, 0.04, 0.047]
+    end
+
+    it "lists probed links lossiest first and marks a bystander" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      peer_ids = [VmHost.generate_uuid, VmHost.generate_uuid]
+      b1 = create_host(data_center: "fsn1-dc19", peer_ids:)
+      b2 = create_host(data_center: "fsn1-dc19", peer_ids:)
+      c1 = create_host(data_center: "fsn1-dc19", peer_ids:)
+      c2 = create_host(data_center: "fsn1-dc19", peer_ids:)
+      x = create_host(data_center: "fsn1-dc19", peer_ids:)
+      y = create_host(data_center: "fsn1-dc18", peer_ids:)
+      losses = {
+        [b1.ubid, c1.ubid] => 45,
+        [b1.ubid, b2.ubid] => 30,
+        [y.ubid, b1.ubid] => 60,
+        [b2.ubid, c2.ubid] => 36,
+        [y.ubid, b2.ubid] => 18,
+      }
+      pairs = [[b1.ubid, c1.ubid], [b1.ubid, b2.ubid], [y.ubid, b1.ubid], [b2.ubid, c2.ubid], [y.ubid, b2.ubid], [c1.ubid, c2.ubid], [c1.ubid, x.ubid], [c2.ubid, x.ubid]]
+      stub_pairs(pairs, lost: ->(src, dst) { losses.fetch([src, dst], 3) })
+
+      expect { nx.wait }.to nap(5 * 60)
+      dc19 = page_for("fsn1-dc19")
+      entries = dc19.details["hosts"]
+      expect(dc19.summary).to eq "Packet loss on 2 of 5 hosts in eu-central-h1 fsn1-dc19, worst #{b1.ubid} at 0.25%"
+      expect(entries.map { it["ubid"] }).to eq [b1.ubid, b2.ubid]
+      expect(entries.map { it["loss_percent"] }).to eq [0.25, 0.16]
+      expect(entries.first["probed_links"]).to eq ["0.4% #{y.ubid} fsn1-dc18 affected", "0.3% #{c1.ubid} fsn1-dc19", "0.2% #{b2.ubid} fsn1-dc19 affected"]
+      expect(entries.last["probed_links"]).to eq ["0.24% #{c2.ubid} fsn1-dc19", "0.2% #{b1.ubid} fsn1-dc19 affected", "0.12% #{y.ubid} fsn1-dc18 affected"]
+      expect(entries.flat_map(&:keys)).not_to include("bystander")
+      expect(dc19.details["unaffected"].map { it["ubid"] }).to contain_exactly(c1.ubid, c2.ubid, x.ubid)
+      dc18 = page_for("fsn1-dc18")
+      expect(dc18.summary).to eq "Packet loss on 1 of 1 hosts in eu-central-h1 fsn1-dc18, worst #{y.ubid} at 0.12%"
+      y_entry = dc18.details["hosts"].first
+      expect(y_entry["bystander"]).to be true
+      expect(y_entry["probed_links"]).to eq ["0.4% #{b1.ubid} fsn1-dc19 affected", "0.12% #{b2.ubid} fsn1-dc19 affected"]
+      expect(dc18.details["unaffected"]).to eq []
+      expect(nx.listed["HostPacketLoss-#{location_id}-fsn1-dc19"].map(&:keys).uniq).to eq [%w[ubid loss_percent since]]
+      expect(dc19.details["hosts"].flat_map(&:keys).uniq - %w[ubid loss_percent since probed_links bystander]).to be_empty
+      expect(dc19.details.keys).to contain_exactly("hosts", "unaffected", "related_resources")
+    end
+
+    it "marks no bystander when the loss is between two data centers" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      peer_ids = [VmHost.generate_uuid, VmHost.generate_uuid]
+      a1 = create_host(data_center: "fsn1-dc8", peer_ids:)
+      a2 = create_host(data_center: "fsn1-dc8", peer_ids:)
+      b1 = create_host(data_center: "fsn1-dc9", peer_ids:)
+      b2 = create_host(data_center: "fsn1-dc9", peer_ids:)
+      cross = [[a1.ubid, b1.ubid], [a1.ubid, b2.ubid], [a2.ubid, b1.ubid], [a2.ubid, b2.ubid]]
+      stub_pairs(cross + [[a1.ubid, a2.ubid], [b1.ubid, b2.ubid]], lost: ->(src, dst) { cross.include?([src, dst]) ? 30 : 3 })
+
+      expect { nx.wait }.to nap(5 * 60)
+      entries = [*page_for("fsn1-dc8").details["hosts"], *page_for("fsn1-dc9").details["hosts"]]
+      expect(entries.map { it["loss_percent"] }).to eq [0.11, 0.11, 0.11, 0.11]
+      expect(entries.flat_map(&:keys)).not_to include("bystander")
+      a1_entry = page_for("fsn1-dc8").details["hosts"].find { |entry| entry["ubid"] == a1.ubid }
+      expect(a1_entry["probed_links"].last).to eq "0.02% #{a2.ubid} fsn1-dc8 affected"
+      expect(a1_entry["probed_links"].first(2)).to contain_exactly("0.2% #{b1.ubid} fsn1-dc9 affected", "0.2% #{b2.ubid} fsn1-dc9 affected")
+    end
+
+    it "shows at most 12 probed links" do
+      expect(Config).to receive(:victoria_metrics_endpoint_override).twice.and_return(endpoint)
+      a = create_host(peer_ids: [VmHost.generate_uuid])
+      peers = Array.new(13) { VmHost.generate_ubid.to_s }
+      losses = peers.each_with_index.to_h { |peer, index| [peer, 30 + index] }
+      stub_pairs(peers.map { |peer| [a.ubid, peer] }, lost: ->(_src, dst) { losses.fetch(dst) })
+
+      expect { nx.wait }.to nap(5 * 60)
+      links = page_for("fsn1-dc8").details["hosts"].first["probed_links"]
+      expect(links.size).to eq 12
+      expect(links.first).to eq "0.28% #{peers[12]}"
+      expect(links.select { |link| link.include?(peers[0]) }).to be_empty
     end
 
     it "pages only the affected data center of a location" do

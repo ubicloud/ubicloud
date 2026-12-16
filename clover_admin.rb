@@ -1288,7 +1288,7 @@ class CloverAdmin < Roda
     RolloutRhizome
     RolloutSemaphore
   ].freeze
-  ROLLOUT_PROGS = [*ROLLOUT_START_PROGS, "RolloutPatch", "RolloutSshdConfig"].freeze
+  ROLLOUT_PROGS = [*ROLLOUT_START_PROGS, "RolloutPatch", "RolloutSshdConfig", "RolloutSystemdUnitDirRepair"].freeze
 
   LOCAL_E2E_PROGS = Prog::Test::LocalE2eLoop::ALLOWED_PROGS
   LOCAL_E2E_PROVIDERS = %w[
@@ -2464,8 +2464,13 @@ class CloverAdmin < Roda
     end
 
     r.get "cogs" do
-      @rate = BigDecimal(typecast_params.nonempty_str("rate") || "1.09", exception: false)
-      fail CloverError.new(400, "InvalidRequest", "invalid conversion rate") unless @rate&.positive?
+      if (@rate = BigDecimal(typecast_params.nonempty_str("rate") || "1.09", exception: false))
+        unless @rate.positive? && @rate.finite? && @rate.exponent.between?(0, 1)
+          fail CloverError.new(400, "InvalidRequest", "invalid conversion rate")
+        end
+      else
+        fail CloverError.new(400, "InvalidRequest", "invalid conversion rate")
+      end
 
       minio_host_ids = Vm.where(id: MinioServer.select(:vm_id)).exclude(vm_host_id: nil).select(:vm_host_id)
       pg_vm = Sequel[id: DB[:postgres_server].select(:vm_id)]

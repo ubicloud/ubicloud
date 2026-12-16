@@ -29,7 +29,7 @@ class VmHost < Sequel::Model
   plugin SemaphoreMethods, :checkup, :reboot, :hardware_reset, :destroy, :graceful_reboot, :configure_metrics, :patch,
     :enable_csum_guard, :disable_csum_guard, :enable_veth_gro, :disable_veth_gro,
     :upgrade_ubiblk, :configure_storage_trim, :configure_log_limits,
-    :enable_packet_loss_probe, :disable_packet_loss_probe
+    :enable_packet_loss_probe, :disable_packet_loss_probe, :repair_systemd_unit_dir
   include HealthMonitorMethods
   include MetricsTargetMethods
 
@@ -447,7 +447,7 @@ class VmHost < Sequel::Model
 
   # The reboot deadline pages if the host does not come back.
   def page_on_sshable_failure?
-    strand.label != "reboot"
+    super && strand.label != "reboot"
   end
 
   def init_health_monitor_session
@@ -607,6 +607,7 @@ class VmHost < Sequel::Model
   end
 
   KERNEL_TAINT_PAGE_FLAGS = {"machine check" => 1 << 4, "bad page" => 1 << 5, "oops" => 1 << 7, "soft lockup" => 1 << 14}.freeze
+  KERNEL_TAINT_HARDWARE_FLAGS = ["machine check", "bad page"].freeze
 
   # The flags stay set until reboot, so act only when they change: paging
   # on every pulse would cancel an operator's resolve of the page.
@@ -625,7 +626,8 @@ class VmHost < Sequel::Model
       if flags.empty?
         Page.from_tag_parts("VmHostKernelTainted", id)&.incr_resolve
       else
-        Prog::PageNexus.assemble("#{ubid} kernel tainted (#{flags.join(", ")}): investigate", ["VmHostKernelTainted", id], ubid, resource_id: id, severity: "warning", extra_data: {"taint" => taint})
+        severity = flags.intersect?(KERNEL_TAINT_HARDWARE_FLAGS) ? "warning" : "info"
+        Prog::PageNexus.assemble("#{ubid} kernel tainted (#{flags.join(", ")}): investigate", ["VmHostKernelTainted", id], ubid, resource_id: id, severity:, extra_data: {"taint" => taint})
       end
     end
 

@@ -25,10 +25,12 @@ class VmSetup
   # Pinned high so the NIC keeps its slot and its ens3 name.
   RUNNER_METRICS_DISK_PCI_SLOT = 30
   RUNNER_METRICS_AGENT_ROOT = "/opt/runner-metrics"
+  NUMA_NODE_PREALLOC_THREADS = 16
 
-  def initialize(vm_name, hugepages: true, hypervisor: "ch", ch_version: nil, firmware_version: nil, append_serial_console: false, ib_devices: [], runner_metrics: false)
+  def initialize(vm_name, hugepages: true, hypervisor: "ch", ch_version: nil, firmware_version: nil, append_serial_console: false, ib_devices: [], runner_metrics: false, numa_nodes: [])
     @vm_name = vm_name
     @ib_devices = ib_devices
+    @numa_nodes = numa_nodes
     @hugepages = hugepages
     @hypervisor = hypervisor
     @ch_version = CloudHypervisor::Version[ch_version] || no_valid_ch_version
@@ -184,6 +186,7 @@ add element inet drop_unused_ip_packets allowed_ipv4_addresses { #{ip_net} }
     rm_if_exists(service + ".d")
     rm_if_exists(vp.dnsmasq_service)
     rm_if_exists(vp.runner_metrics_service)
+    rm_if_exists(vp.vcpu_pin_service)
     r "systemctl daemon-reload"
     rm_if_exists(vp.runner_metrics_disk)
 
@@ -781,6 +784,11 @@ DNSMASQ_SERVICE
       "Wants=#{@vm_name}-metrics.service"
     end
 
+    vcpu_pin_wants = unless @numa_nodes.empty?
+      install_vcpu_pin_service
+      "Wants=#{@vm_name}-vcpu-pin.service"
+    end
+
     vm_header = <<~VM_HEADER
       [Unit]
       Description=#{@vm_name}
@@ -792,6 +800,7 @@ DNSMASQ_SERVICE
       #{vhost_user_block_requires}
       Wants=#{@vm_name}-dnsmasq.service
       #{runner_metrics_wants}
+      #{vcpu_pin_wants}
     VM_HEADER
 
     vm_footer = <<~VM_FOOTER
@@ -881,6 +890,26 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RUNNER_METRICS_SERVICE
+  end
+
+  def install_vcpu_pin_service
+    bin = File.expand_path("../bin/pin-vm-vcpus", __dir__)
+    cpus = @numa_nodes.flat_map { |node| node.fetch("cpus") }
+
+    vp.write_vcpu_pin_service <<VCPU_PIN_SERVICE
+[Unit]
+Description=Pin the vCPUs of #{@vm_name} to their host cpus
+After=#{@vm_name}.service
+BindsTo=#{@vm_name}.service
+PartOf=#{@vm_name}.service
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=10min
+ExecStart=#{bin} #{@vm_name} #{cpus.join(",")}
+VCPU_PIN_SERVICE
   end
 
   def enable_bursting(slice_name, cpu_burst_percent_limit)
@@ -991,7 +1020,10 @@ RUNNER_METRICS_SERVICE
     ]
 
     mem_parts =
-      if @hugepages
+      if !@numa_nodes.empty?
+        fail "BUG: guest NUMA nodes need hugepages" unless @hugepages
+        qemu_numa_parts(mem_gib)
+      elsif @hugepages
         size = "#{mem_gib}G"
         [
           "-object memory-backend-memfd,id=mem0,size=#{size},hugetlb=on,hugetlbsize=1G,prealloc=on,share=on",
@@ -1021,8 +1053,12 @@ RUNNER_METRICS_SERVICE
     unpaired = @ib_devices.reject { |_, _, gpu_group| pci_devices.any? { |_, g| g == gpu_group } }
     fail "BUG: no GPU for #{unpaired.map(&:first).join(", ")}" unless unpaired.empty?
 
+    guest_node_by_slot = @numa_nodes.each_with_index.flat_map { |node, guest_node| node.fetch("pci_devices").map { |slot| [slot, guest_node] } }.to_h
+    expander_parts = @numa_nodes.each_index.map { |guest_node| "-device pxb-pcie,id=pxb#{guest_node},bus_nr=#{64 * (guest_node + 1)},numa_node=#{guest_node},bus=pcie.0" }
+
     pci_parts = pci_devices.map.with_index(1) do |(bdf, iommu_group), i|
-      root_port = "-device pcie-root-port,id=rp#{i},slot=#{i},chassis=#{i},bus=pcie.0,hotplug=off"
+      bus = (guest_node = guest_node_by_slot[bdf]) ? "pxb#{guest_node}" : "pcie.0"
+      root_port = "-device pcie-root-port,id=rp#{i},slot=#{i},chassis=#{i},bus=#{bus},hotplug=off"
       nics = @ib_devices.select { |_, _, gpu_group| gpu_group == iommu_group }
       if nics.empty?
         [root_port, "-device vfio-pci,host=0000:#{bdf},bus=rp#{i},addr=0x0"]
@@ -1053,13 +1089,35 @@ RUNNER_METRICS_SERVICE
   NetworkNamespacePath=/var/run/netns/#{@vm_name}
 
   ExecStart=qemu-system-#{Arch.render(x64: "x86_64", arm64: "aarch64")} \\
-  #{(kernel_parts + mem_parts + cpu_parts + disk_parts + net_parts + pci_parts + serial_parts + monitor_parts).join(" \\\n")}
+  #{(kernel_parts + mem_parts + cpu_parts + disk_parts + net_parts + expander_parts + pci_parts + serial_parts + monitor_parts).join(" \\\n")}
 
   KillSignal=SIGTERM
   TimeoutStopSec=30s
 
   #{footer}
     SERVICE
+  end
+
+  def qemu_numa_parts(mem_gib)
+    objects = @numa_nodes.each_with_index.flat_map do |node, guest_node|
+      host_node = node.fetch("host_node")
+      [
+        "-object thread-context,id=tc#{guest_node},node-affinity=#{host_node}",
+        "-object memory-backend-memfd,id=mem#{guest_node},size=#{node.fetch("mem_gib")}G,hugetlb=on,hugetlbsize=1G,prealloc=on,share=on," \
+          "host-nodes=#{host_node},policy=bind,prealloc-threads=#{NUMA_NODE_PREALLOC_THREADS},prealloc-context=tc#{guest_node}",
+      ]
+    end
+    nodes = @numa_nodes.each_index.map { |guest_node| "-numa node,nodeid=#{guest_node},memdev=mem#{guest_node}" }
+    cpus = @numa_nodes.each_index.map { |guest_node| "-numa cpu,node-id=#{guest_node},socket-id=#{guest_node}" }
+    distances = @numa_nodes.each_index.to_a.combination(2).map do |src, dst|
+      "-numa dist,src=#{src},dst=#{dst},val=#{host_numa_distance(@numa_nodes[src].fetch("host_node"), @numa_nodes[dst].fetch("host_node"))}"
+    end
+
+    objects + nodes + cpus + distances + ["-m #{mem_gib}G"]
+  end
+
+  def host_numa_distance(from, to)
+    File.read("/sys/devices/system/node/node#{from}/distance").split.fetch(to).to_i
   end
 
   def qemu_smp(cpu_topology, max_vcpus)

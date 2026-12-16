@@ -1161,6 +1161,18 @@ RSpec.describe CloverAdmin do
     expect(page).to have_content "clover.rb:2"
   end
 
+  it "omits the probed links from the details of active pages on index page" do
+    page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil, extra_data: {"hosts" => [{"loss_percent" => 0.2, "probed_links" => ["0.2% to a peer"]}]}).subject
+    visit "/"
+    expect(page_data).to eq [
+      ["", "some problem", "[]", "{\"hosts\" => [{\"loss_percent\" => 0.2}]}"],
+    ]
+    expect(page).to have_no_content "0.2% to a peer"
+
+    click_link page1.summary
+    expect(page).to have_content "0.2% to a peer"
+  end
+
   it "hides snoozed pages on index page and shows a note about them" do
     page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil).subject
     page2 = Prog::PageNexus.assemble("another problem", %w[b].freeze, nil, resource_id: nil).subject
@@ -2373,6 +2385,49 @@ RSpec.describe CloverAdmin do
     expect(notes).to eq ["second snooze", "waiting for replication to catch up"]
   end
 
+  it "shows the IP, provider and server number of the hosts on a HostPacketLoss Page" do
+    a = create_vm_host
+    c = create_vm_host
+    a.sshable.update(host: "192.0.2.1")
+    c.sshable.update(host: "192.0.2.3")
+    HostProvider.create do
+      it.id = a.id
+      it.provider_name = HostProvider::HETZNER_PROVIDER_NAME
+      it.server_identifier = "111"
+    end
+    p = Prog::PageNexus.assemble("Packet loss on 1 of 2 hosts", ["HostPacketLoss", Location::HETZNER_FSN1_ID, "fsn1-dc8"], [], resource_id: Location::HETZNER_FSN1_ID, severity: "warning", extra_data: {"hosts" => [{"ubid" => a.ubid, "loss_percent" => 0.25, "since" => "2026-12-14T09:35:12Z", "probed_links" => ["0.3% #{c.ubid} fsn1-dc8"], "bystander" => true}], "unaffected" => [{"ubid" => c.ubid, "loss_percent" => 0.02}]}).subject
+
+    visit "/model/Page/#{p.ubid}"
+
+    expect(page.all(".page-affected-hosts-table thead th").map(&:text)).to eq ["Host", "Loss %", "Bystander", "IP", "Provider", "Server Number"]
+    expect(page.all(".page-affected-hosts-table tbody tr").map { it.all("td").map(&:text) }).to eq [[a.ubid, "0.25", "yes", "192.0.2.1", "hetzner", "111"]]
+    expect(page.all(".page-unaffected-hosts-table thead th").map(&:text)).to eq ["Host", "Loss %", "IP", "Provider", "Server Number"]
+    expect(page.all(".page-unaffected-hosts-table tbody tr").map { it.all("td").map(&:text) }).to eq [[c.ubid, "0.02", "192.0.2.3", "", ""]]
+
+    within(".page-affected-hosts-table") { click_link a.ubid }
+    expect(page.title).to eq "Ubicloud Admin - VmHost #{a.ubid}"
+  end
+
+  it "shows the hosts of a HostPacketLoss Page written without unaffected hosts" do
+    a = create_vm_host
+    p = Prog::PageNexus.assemble("packet loss", ["HostPacketLoss", Location::HETZNER_FSN1_ID, "fsn1-dc8"], [], resource_id: Location::HETZNER_FSN1_ID, severity: "warning", extra_data: {"hosts" => [{"ubid" => a.ubid, "loss_percent" => 0.2, "since" => "2026-12-14T09:35:12Z"}]}).subject
+
+    visit "/model/Page/#{p.ubid}"
+
+    expect(page.all(".page-affected-hosts-table tbody tr").map { it.all("td").map(&:text) }).to eq [[a.ubid, "0.2", "", "", "", ""]]
+    expect(page).to have_content "No data available for Unaffected Hosts table"
+  end
+
+  it "shows no host tables on other Pages" do
+    p = Prog::PageNexus.assemble("some problem", ["Deadline"], [], resource_id: nil, extra_data: {"hosts" => [{"ubid" => VmHost.generate_ubid.to_s, "loss_percent" => 0.2}]}).subject
+
+    visit "/model/Page/#{p.ubid}"
+
+    expect(page).to have_no_css(".page-affected-hosts-table")
+    expect(page).to have_no_css(".page-unaffected-hosts-table")
+    expect(page).to have_no_content "Unaffected Hosts"
+  end
+
   it "limits a Page snooze to 2 days" do
     p = Prog::PageNexus.assemble("XYZ has an expired deadline!", ["Deadline"], Vm.generate_ubid.to_s, resource_id: nil).subject
 
@@ -3022,6 +3077,17 @@ RSpec.describe CloverAdmin do
       click_button "Destroy"
       expect(page).to have_flash_notice("Strand #{st.ubid} destroyed")
       expect(st.semaphores.map(&:name)).to eq ["destroy"]
+    end
+
+    it "shows systemd unit dir repair rollout strands and allows pausing them" do
+      vm_host = create_vm_host(location_id: Location::GITHUB_RUNNERS_ID)
+      st = Prog::RolloutSystemdUnitDirRepair.assemble(vm_host_ids: [vm_host.id], concurrency: 1, started_by: "admin")
+      page.refresh
+      expect(page.all(".rollouts-table td").map(&:text)).to eq ["RolloutSystemdUnitDirRepair", "wait", "0", st.ubid, "admin", "{\"remaining\" => 1, \"in_progress\" => 0, \"repaired\" => 0, \"skipped\" => 0, \"failed\" => 0}", "", "", ""]
+
+      click_button "Pause"
+      expect(page).to have_flash_notice("Strand #{st.ubid} paused")
+      expect(st.semaphores.map(&:name)).to eq ["pause"]
     end
 
     it "allows destroying strands" do
@@ -4652,9 +4718,23 @@ RSpec.describe CloverAdmin do
       ]
     end
 
+    it "accepts conversion rates at the bounds of the allowed range" do
+      visit "/cogs?rate=0.1"
+      expect(find_by_id("rate").value).to eq "0.1"
+      visit "/cogs?rate=9.99"
+      expect(find_by_id("rate").value).to eq "9.99"
+    end
+
     it "raises for an invalid conversion rate" do
       expect { visit "/cogs?rate=abc" }.to raise_error(CloverError, "invalid conversion rate")
       expect { visit "/cogs?rate=0" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=-1" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=NaN" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=Infinity" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=0.09" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=10" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=1e1000000" }.to raise_error(CloverError, "invalid conversion rate")
+      expect { visit "/cogs?rate=1e-1000000" }.to raise_error(CloverError, "invalid conversion rate")
     end
   end
 

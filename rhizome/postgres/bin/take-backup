@@ -7,8 +7,9 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
 fi
 
 v=$1
-if [ "${2:-0}" -gt 0 ]; then
-    set -- systemd-run --scope --collect -p "CPUWeight=$2"
+weight=${2:-0}
+if [ "$weight" = idle ] || [ "$weight" -gt 0 ]; then
+    set -- systemd-run --scope --collect -p "CPUWeight=$weight"
 else
     set --
 fi

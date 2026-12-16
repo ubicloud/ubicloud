@@ -165,15 +165,8 @@ class Clover < Roda
     ubid_type = object.class.ubid_type
 
     object_ids = Array(objects).map do
-      case it
-      when Sequel::Model
+      if Sequel::Model === it
         it.id
-      when String
-        if it.length == 26
-          UBID.to_uuid(it)
-        else
-          it
-        end
       else
         it
       end
@@ -252,6 +245,13 @@ class Clover < Roda
         request.halt
       end
     end
+  end
+
+  def check_object_exists
+    yield
+  rescue Sequel::NoExistingObject
+    # Concurrent deletion, treat as if the object was not found
+    check_found_object(nil)
   end
 
   def check_found_object(obj)

@@ -7,6 +7,7 @@ class PostgresTimeline < Sequel::Model
   one_to_one :strand, key: :id, read_only: true
   many_to_one :parent, class: self
   one_to_one :leader, class: :PostgresServer, key: :timeline_id, conditions: {timeline_access: "push"}, is_used: true
+  many_to_one :backup_inprogress_server, class: :PostgresServer, read_only: true
   many_to_one :location, read_only: true
 
   plugin ResourceMethods, encrypted_columns: :secret_key
@@ -50,7 +51,38 @@ class PostgresTimeline < Sequel::Model
       return false
     end
 
-    leader.vm.sshable.d_check("take_postgres_backup") != "InProgress"
+    backup_server.vm.sshable.d_check("take_postgres_backup") != "InProgress"
+  end
+
+  def backup_server
+    server = backup_inprogress_server
+    (server.nil? || backup_server_gone?(server)) ? leader : server
+  end
+
+  # A server going away cannot report on its backup, and nothing else clears it
+  # until its row is gone, which for a standby can take until converge replaces
+  # it. Stop tracking it so the next backup starts elsewhere.
+  def backup_server_gone?(server)
+    server.destroy_set? || server.recycle_unavailable_server_set?
+  end
+
+  # nil while a failover or fence is under way, so the caller waits.
+  def backup_candidate_server
+    resource = leader.resource
+    return leader unless backup_from_standby
+    return if resource.ongoing_failover? || leader.fenced_or_locked_out?
+
+    resource.servers(eager: [:semaphores, :strand]).select {
+      it.standby? &&
+        it.timeline_id == id &&
+        it.synchronization_status == "ready" &&
+        it.strand.label == "wait" &&
+        !it.destroy_set? &&
+        !it.recycle_set? &&
+        !it.recycle_unavailable_server_set? &&
+        !it.recycle_by_user_request_set? &&
+        it.lsn_caught_up
+    }.min_by { [it.needs_recycling? ? 1 : 0, -it.created_at.to_f] } || leader
   end
 
   def backup_slot_open_at
@@ -83,6 +115,20 @@ class PostgresTimeline < Sequel::Model
     validates_includes(0..23, :backup_window_start_at, allow_nil: true, message: "must be between 0 and 23")
     validates_includes(1..35, :backup_retention_days, allow_nil: true, message: "must be between 1 and 35")
     validates_includes(BACKUP_PERIOD_HOURS_OPTIONS, :backup_period_hours, allow_nil: true, message: "must be one of #{BACKUP_PERIOD_HOURS_OPTIONS.join(", ")}")
+  end
+
+  # Best effort: must not block the failover or upgrade calling it. Only a
+  # standby backup can hold up the server being promoted or upgraded, so
+  # timelines backing up on the leader keep leaving theirs to fail.
+  def cancel_ongoing_backup
+    return unless (server = backup_inprogress_server)
+
+    update(backup_inprogress_server_id: nil)
+    return if !backup_from_standby || backup_server_gone?(server)
+
+    server.vm.sshable.cmd("sudo postgres/bin/cancel-ongoing-backup")
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Could not stop the postgres backup", Util.exception_to_hash(ex, into: {ubid:}))
   end
 
   # wal-g segment names are `<timeline 8hex><log 8hex><seg 8hex>`; .history
@@ -199,19 +245,21 @@ end
 
 # Table: postgres_timeline
 # Columns:
-#  id                        | uuid                     | PRIMARY KEY
-#  created_at                | timestamp with time zone | NOT NULL DEFAULT now()
-#  parent_id                 | uuid                     |
-#  access_key                | text                     |
-#  secret_key                | text                     |
-#  latest_backup_started_at  | timestamp with time zone |
-#  location_id               | uuid                     |
-#  cached_earliest_backup_at | timestamp with time zone |
-#  backup_period_hours       | smallint                 | NOT NULL DEFAULT 24
-#  latest_backup_size_in_gib | bigint                   |
-#  latest_backup_lsn         | pg_lsn                   |
-#  backup_window_start_at    | smallint                 |
-#  backup_retention_days     | smallint                 | NOT NULL DEFAULT 7
+#  id                          | uuid                     | PRIMARY KEY
+#  created_at                  | timestamp with time zone | NOT NULL DEFAULT now()
+#  parent_id                   | uuid                     |
+#  access_key                  | text                     |
+#  secret_key                  | text                     |
+#  latest_backup_started_at    | timestamp with time zone |
+#  location_id                 | uuid                     |
+#  cached_earliest_backup_at   | timestamp with time zone |
+#  backup_period_hours         | smallint                 | NOT NULL DEFAULT 24
+#  latest_backup_size_in_gib   | bigint                   |
+#  latest_backup_lsn           | pg_lsn                   |
+#  backup_window_start_at      | smallint                 |
+#  backup_retention_days       | smallint                 | NOT NULL DEFAULT 7
+#  backup_inprogress_server_id | uuid                     |
+#  backup_from_standby         | boolean                  | NOT NULL DEFAULT false
 # Indexes:
 #  postgres_timeline_pkey | PRIMARY KEY btree (id)
 # Foreign key constraints:

@@ -211,8 +211,15 @@ class Clover
                   action_id = nil if action_id == ""
                   object_id = nil if object_id == ""
 
-                  next unless subject_id
-                  check_ace_subject(UBID.to_uuid(subject_id)) unless deleted
+                  next unless subject_id && (subject_id = UBID.to_uuid(subject_id))
+                  if action_id
+                    next unless (action_id = UBID.to_uuid(action_id))
+                  end
+                  if object_id
+                    next unless (object_id = UBID.to_uuid(object_id))
+                  end
+
+                  check_ace_subject(subject_id) unless deleted
 
                   if ubid == "template"
                     next if deleted == "true"
@@ -228,7 +235,7 @@ class Clover
                     end
                     audit_action = "update"
                   end
-                  ace.update_from_ubids(subject_id:, action_id:, object_id:)
+                  ace.update(subject_id:, action_id:, object_id:)
                   audit_log(ace, audit_action, [subject_id, action_id, object_id])
                 end
               end

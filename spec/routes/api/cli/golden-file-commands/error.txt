@@ -9,6 +9,7 @@
 --confirm sk684jk5sa027g4mmr3rrwmakr sk sk684jk5sa027g4mmr3rrwmakr destroy
 --confirm foo sk spk destroy
 --confirm foo vm eu-central-h1/test-vm destroy
+ai api-key ak000000000000000000000000 show
 ai api-key badc0j48r8kj4nharh6yagf3eb show
 ai endpoint list -f invalid
 bi show-invoice foo

@@ -31,6 +31,12 @@ RSpec.describe Sshable do
     expect(sa.raw_private_key_1).to eq(key)
   end
 
+  it "loads a P-384 key stored through the encrypted column" do
+    p384 = SshKey.new(OpenSSL::PKey::EC.generate("secp384r1"))
+    sa.update(raw_private_key_1: p384.keypair)
+    expect(described_class[sa.id].keys.map(&:public_key)).to eq [p384.public_key]
+  end
+
   it "opens SSH connections with Nagle's algorithm off" do
     socket = instance_double(Socket)
     expect(Socket).to receive(:tcp).with("test.localhost", 22, "192.0.2.1", nil, connect_timeout: 10).and_return(socket)
@@ -244,6 +250,16 @@ LOCK
 
       expect(described_class.reset_cache.first).to be_a Sshable::SshError
       expect(Thread.current[:clover_ssh_cache]).to eq({})
+    end
+  end
+
+  describe Sshable::KnownHosts do
+    it "returns a known P-384 host key first and keeps the order of the others" do
+      ed25519_pub = -> { "ssh-ed25519 #{[Net::SSH::Buffer.from(:string, "ssh-ed25519", :string, Ed25519::SigningKey.generate.verify_key.to_bytes).to_s].pack("m0")}" }
+      p384 = OpenSSL::PKey::EC.generate("secp384r1")
+      pubs = [ed25519_pub.call, "#{p384.ssh_type} #{[p384.to_blob].pack("m0")}", ed25519_pub.call]
+      keys = described_class.new(pubs, []).search_for("test.localhost")
+      expect(keys.map { "#{it.ssh_type} #{[it.to_blob].pack("m0")}" }).to eq pubs.values_at(1, 0, 2)
     end
   end
 
