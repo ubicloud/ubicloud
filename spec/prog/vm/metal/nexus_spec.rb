@@ -369,10 +369,12 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(st.stack.first["gpu_count"]).to eq(0)
     end
 
-    it "records whether the project has vnuma" do
-      expect(Prog::Vm::Nexus.assemble("some_ssh key", project.id, size: "standard-2").stack.first["vnuma"]).to be(false)
-      project.set_ff_vnuma(true)
-      expect(Prog::Vm::Nexus.assemble("some_ssh key", project.id, size: "standard-2").stack.first["vnuma"]).to be(true)
+    it "gives vnuma to vms of gpu sizes in dedicated locations" do
+      dedicated_location_id = Location[name: "us-west-u1-dedicated"].id
+      vnuma = ->(size, location_id) { Prog::Vm::Nexus.assemble("some_ssh key", project.id, size:, location_id:).stack.first["vnuma"] }
+      expect(vnuma.call("b300-8", dedicated_location_id)).to be(true)
+      expect(vnuma.call("standard-2", dedicated_location_id)).to be(false)
+      expect(vnuma.call("b300-8", Location::HETZNER_FSN1_ID)).to be(false)
     end
 
     it "fails if same host is forced and excluded" do

@@ -118,13 +118,15 @@ class Vm < Sequel::Model
         ipv6_disabled: ipv6_disabled?,
         append_serial_console: location_id == Location::GITHUB_RUNNERS_ID,
         runner_metrics:,
-        numa_nodes: vnuma ? numa_nodes(topo) : [],
+        numa_nodes: vnuma ? numa_nodes(topo, hypervisor) : [],
       )
     end
 
-    def numa_nodes(topo)
+    def numa_nodes(topo, hypervisor)
       gpus = pci_devices.select(&:is_gpu)
       return [] if gpus.empty? || gpus.size < vm_host.pci_devices.count(&:is_gpu)
+
+      fail "BUG: guest NUMA nodes need QEMU" unless hypervisor == "qemu"
 
       nodes = gpus.group_by(&:numa_node).sort_by(&:first)
       fail "BUG: #{nodes.size} NUMA nodes for #{topo.packages} sockets" unless nodes.size == topo.packages

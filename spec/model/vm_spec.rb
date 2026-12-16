@@ -745,6 +745,12 @@ RSpec.describe Vm do
         expect { vm.params_json(vnuma: true) }.to raise_error RuntimeError, "BUG: guest NUMA nodes need a slice"
       end
 
+      it "fails on cloud hypervisor" do
+        add_gpu("9d:00.0", 1, 217)
+        add_slice([0, 1])
+        expect { vm.params_json(vnuma: true, hypervisor: "ch") }.to raise_error RuntimeError, "BUG: guest NUMA nodes need QEMU"
+      end
+
       it "fails if the cpus of the slice on a NUMA node don't match the vCPUs of its socket" do
         add_gpu("9d:00.0", 1, 217)
         add_slice([1])
