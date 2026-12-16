@@ -3,7 +3,7 @@
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
   semaphore :retry_upgrade
-  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :upgrade_rhizome_installed
+  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :upgrade_rhizome_installed, :upgrade_failed_at
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
@@ -170,7 +170,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       nap 5 if upgrade_retryable && !postgres_resource.ready_for_upgrade_retry?
       decr_retry_upgrade
       if upgrade_retryable
-        delete_from_stack("upgrade_error", "upgrade_error_details", "upgrade_retryable", "deadline_notified")
+        delete_from_stack("upgrade_error", "upgrade_error_details", "upgrade_retryable", "upgrade_failed_at", "deadline_notified")
         unregister_deadline(deadline_target)
         Page.from_tag_parts("PostgresUpgradeFailed", postgres_resource.id)&.incr_resolve
         hop_start
@@ -311,6 +311,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     self.upgrade_error = message
     self.upgrade_error_details = details
     self.upgrade_retryable = retryable
+    self.upgrade_failed_at = time_string(Time.now)
     Prog::PageNexus.assemble("#{postgres_resource.ubid} upgrade failed", ["PostgresUpgradeFailed", postgres_resource.id], postgres_resource.ubid,
       resource_id: postgres_resource.id, extra_data: {upgrade_error: message, upgrade_error_details: details})
     hop_upgrade_failed

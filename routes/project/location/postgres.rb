@@ -826,7 +826,7 @@ class Clover
             raise CloverError.new(400, "InvalidRequest", "End time must be after start time")
           end
 
-          if start_time.to_i < now.to_i - 7 * 24 * 60 * 60
+          if start_time.to_i < now.to_i - Option::POSTGRES_LOG_MAX_AGE
             raise CloverError.new(400, "InvalidRequest", "Cannot query logs older than 7 days")
           end
 

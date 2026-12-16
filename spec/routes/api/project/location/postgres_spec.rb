@@ -1867,6 +1867,28 @@ RSpec.describe Clover, "postgres" do
         expect(pg.reload.target_version).to eq("17")
       end
 
+      it "returns the failure time of a failed upgrade" do
+        failed_at = Time.now.utc.floor - 2 * 60 * 60
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", stack: [{"upgrade_failed_at" => failed_at.strftime("%F %T.%6N %z")}])
+        get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to include(
+          "upgrade_status" => "failed", "upgrade_failed_at" => failed_at.iso8601,
+          "upgrade_logs_start" => (failed_at - 60 * 60).iso8601, "upgrade_logs_end" => (failed_at + 60).iso8601,
+        )
+      end
+
+      it "returns no log time range once the logs of the failure are too old to query" do
+        failed_at = Time.now.utc.floor - Option::POSTGRES_LOG_MAX_AGE - 60 * 60
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", stack: [{"upgrade_failed_at" => failed_at.strftime("%F %T.%6N %z")}])
+        get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(JSON.parse(last_response.body)).to include("upgrade_failed_at" => failed_at.iso8601, "upgrade_logs_start" => nil, "upgrade_logs_end" => nil)
+      end
+
       it "no ongoing upgrade" do
         get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
 

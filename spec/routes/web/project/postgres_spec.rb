@@ -2083,7 +2083,20 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "Database upgrade failed"
         expect(page).to have_css('[role="alert"]', text: "Database upgrade failed")
         expect(page).to have_no_css('[id^="upgrade-stage-"]')
+        expect(page).to have_link "upgrade logs", href: "#{project.path}#{pg.path}/logs?stream_name=upgrade&server_role=&max_log_lines=500"
         expect(page).to have_no_button("Retry Upgrade")
+      end
+
+      it "shows no upgrade logs link once the logs of the failure are too old to query" do
+        pg.strand.update(label: "wait")
+        pg.update(target_version: "17")
+        failed_at = Time.now - Option::POSTGRES_LOG_MAX_AGE - 60 * 60
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_failed_at" => failed_at.strftime("%F %T.%6N %z")}])
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content "Database upgrade failed"
+        expect(page).to have_no_link "upgrade logs"
       end
 
       it "shows latest version message if the database is already on the latest version" do
