@@ -479,6 +479,15 @@ RSpec.describe Clover, "github" do
         expect(entry.reload.committed_at).not_to be_nil
       end
 
+      it "fails if the cache entry is deleted while completing multipart upload" do
+        entry = GithubCacheEntry.create(key: "cache-key", version: "key-version", scope: "dev", repository_id: repository.id, created_by: runner.id, upload_id: "upload-id", size: 100)
+        expect(blob_storage_client).to receive(:complete_multipart_upload) { entry.this.delete(force: true) }
+        post "/runtime/github/caches/commit", {etags: ["etag-1", "etag-2"], uploadId: "upload-id", size: 100}
+
+        expect(last_response.status).to eq(204)
+        expect(Page.count).to eq(0)
+      end
+
       it "discards the cache entry if the cache scope is for a run with an unknown pull request" do
         entry = GithubCacheEntry.create(key: "cache-key", version: "key-version", scope: "refs/pull/unknown-run-111/merge", repository_id: repository.id, created_by: runner.id, upload_id: "upload-id", size: 100)
         expect(blob_storage_client).not_to receive(:complete_multipart_upload)
