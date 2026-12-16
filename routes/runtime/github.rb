@@ -204,7 +204,11 @@ class Clover
         # If the size can not be set with reserveCache, we set it here.
         updates[:size] = size if entry.size.nil?
 
-        entry.update(updates)
+        begin
+          entry.update(updates)
+        rescue Sequel::NoExistingObject
+          next 204
+        end
 
         {}
       end
