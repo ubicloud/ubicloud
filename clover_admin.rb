@@ -2302,14 +2302,14 @@ class CloverAdmin < Roda
       if typecast_params.str("period") == "week"
         @period = "week"
         period_days = 7
+        end_date = Date.today + 8 - Date.today.cwday
       else
         @period = "day"
         period_days = 1
+        end_date = Date.today + 1
       end
       runner_rates = BillingRate.from_resource_type("GitHubRunnerMinutes").to_h { [it["id"], it] }
       @first_day = Date.new(2026, 11, 24)
-      current_period = (Date.today - @first_day).to_i / period_days
-      end_date = @first_day + period_days * (current_period + 1)
       billed_since = runner_rates.each_value.map { it["active_from"] }.min.to_date
       max_count = (end_date - billed_since).to_i / period_days
       @count = [typecast_params.pos_int("count") || 8, max_count].min

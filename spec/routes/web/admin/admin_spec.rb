@@ -3805,11 +3805,11 @@ RSpec.describe CloverAdmin do
     expect(page.title).to eq "Ubicloud Admin - GithubInstallation #{us_only.ubid}"
   end
 
-  it "shows daily and weekly GitHub runner revenue through today on metal and spilled to AWS and GCP, with weeks starting on the first recorded day and only the total before it" do
+  it "shows daily and weekly GitHub runner revenue through today on metal and spilled to AWS and GCP, with weeks starting on Monday and only the total before the first recorded day" do
     rows = -> { page.all(".github-runner-revenue-table tbody tr").map { it.all("td").map(&:text) } }
 
     today = Date.new(2026, 11, 26)
-    this_week = Date.new(2026, 11, 24)
+    this_week = Date.new(2026, 11, 23)
     week_label = ->(week) { (this_week - 7 * week).to_s }
     day_label = ->(day) { (today - day).to_s }
     empty_day = ->(day) { [day_label.call(day), "$0", "$0", "$0", "$0", "$0", "-"] }
@@ -3818,15 +3818,14 @@ RSpec.describe CloverAdmin do
     expect(Date).to receive(:today).at_least(:once) { today }
     click_link "GitHub Runner Revenue"
     expect(page.title).to eq "Ubicloud Admin - GitHub Runner Revenue"
-    expect(page).to have_content "Weeks start on Tuesday."
     expect(rows.call).to eq [empty_day.call(0), empty_day.call(1), empty_day.call(2), *(3..7).map { total_only.call(day_label.call(it)) }]
 
     select "Week", from: "Period"
     click_button "Show Revenue"
-    expect(rows.call).to eq [[week_label.call(0), "$0", "$0", "$0", "$0", "$0", "-"], *(1..7).map { total_only.call(week_label.call(it)) }]
+    expect(rows.call).to eq (0..7).map { total_only.call(week_label.call(it)) }
 
     today = Date.new(2026, 12, 26)
-    this_week = Date.new(2026, 12, 22)
+    this_week = Date.new(2026, 12, 21)
     project = Project.create(name: "customer")
     resource_id = GithubInstallation.generate_uuid
     runner_rate_id = ->(family) { BillingRate.from_resource_properties("GitHubRunnerMinutes", family, "global")["id"] }
@@ -3851,9 +3850,8 @@ RSpec.describe CloverAdmin do
       *recent_weeks,
       [week_label.call(2), "$0", "$0", "$0", "$0", "$0", "-"],
       [week_label.call(3), "$1,000", "$0", "$0", "$0", "$1,000", "0.0%"],
-      [week_label.call(4), "$0", "$0", "$0", "$0", "$0", "-"],
-      total_only.call(week_label.call(5), "$500"),
-      *(6..7).map { total_only.call(week_label.call(it)) },
+      total_only.call(week_label.call(4), "$500"),
+      *(5..7).map { total_only.call(week_label.call(it)) },
     ]
 
     fill_in "Count", with: "2"
@@ -3882,6 +3880,15 @@ RSpec.describe CloverAdmin do
       total_only.call(day_label.call(33), "$500"),
       *(34..59).map { total_only.call(day_label.call(it)) },
     ]
+
+    today = Date.new(2026, 12, 27)
+    visit "/github-runner-revenue?period=week&count=2"
+    expect(rows.call).to eq recent_weeks
+
+    today = Date.new(2026, 12, 28)
+    create_record.call(runner_rate_id.call("standard-2"), 0, 800000)
+    visit "/github-runner-revenue?period=week&count=2"
+    expect(rows.call).to eq [["2026-12-28", "$1,000", "$0", "$0", "$0", "$1,000", "0.0%"], recent_weeks.first]
   end
 
   it "shows metal VMs that waited for capacity longer than one minute, oldest first" do
