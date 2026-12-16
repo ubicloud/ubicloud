@@ -47,6 +47,13 @@
   </div>
 <% end %>
 
+<% if @runner_count %>
+  <div id="runner-limit" class="mb-3 flex items-center gap-1.5 text-xs text-gray-500">
+    <%== part("components/icon", name: "hero-information-circle", classes: "h-4 w-4 shrink-0 text-gray-400") %> Showing
+    the newest <%= @runners.length %> of <%= @runner_count %> active runners. The vCPU totals include all of them.
+  </div>
+<% end %>
+
 <div class="grid gap-6">
   <% free_upgrade_badge = if @installation.free_runner_upgrade?
       <<~CONTENT

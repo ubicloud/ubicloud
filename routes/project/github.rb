@@ -104,13 +104,30 @@ class Clover
 
       r.on web?, "runner" do
         r.get true do
-          @runners = @installation.runners_dataset.eager(:vm).eager_graph(:strand)
+          limit = 500
+          runners_ds = @installation.runners_dataset
             .exclude(Sequel[:strand][:prog] => "Github::GithubRunnerNexus", Sequel[:strand][:label] => ["destroy", "wait_vm_destroy"])
+          @runners = runners_ds.eager(:vm).eager_graph(:strand)
             .reverse(Sequel[:github_runner][:created_at])
+            .limit(limit + 1)
             .all
 
-          @requested_vcpus = @runners.sum { Github.runner_labels[it.label]["vcpus"] }
-          @allocated_vcpus = @runners.sum { it.vm&.allocated_at ? it.vm.vcpus : 0 }
+          if @runners.length > limit
+            @runners.pop
+            label_stats = runners_ds
+              .association_left_join(:strand, :vm)
+              .naked
+              .group_and_count(Sequel[:github_runner][:label])
+              .select_append { sum(Sequel[:vm][:vcpus]).filter(Sequel.~(Sequel[:vm][:allocated_at] => nil)).as(:allocated_vcpus) }
+              .all
+            @runner_count = label_stats.sum { it[:count] }
+            @requested_vcpus = label_stats.sum { Github.runner_labels[it[:label]]["vcpus"] * it[:count] }
+            @allocated_vcpus = label_stats.sum { it[:allocated_vcpus] || 0 }
+          else
+            @requested_vcpus = @runners.sum { Github.runner_labels[it.label]["vcpus"] }
+            @allocated_vcpus = @runners.sum { it.vm&.allocated_at ? it.vm.vcpus : 0 }
+          end
+
           date = Date.today
           today_begin = date.to_time
           today_end = (date + 1).to_time

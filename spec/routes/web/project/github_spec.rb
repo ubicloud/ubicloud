@@ -413,6 +413,31 @@ RSpec.describe Clover, "github" do
         ["Today", "$0.02"],
         ["Last 30 Days", "$1600.02"],
       ]
+      expect(page).to have_no_css "#runner-limit"
+    end
+
+    it "lists the newest 500 active runners and counts the vCPUs of all active runners" do
+      now = Time.now
+      allocated_vm = create_vm(project_id: project.id, name: "allocated-vm", vcpus: 8, allocated_at: now, location_id: Location::GITHUB_RUNNERS_ID)
+      unallocated_vm = create_vm(project_id: project.id, name: "unallocated-vm", vcpus: 4, location_id: Location::GITHUB_RUNNERS_ID)
+      ids = Array.new(502) { GithubRunner.generate_uuid }
+      vm_ids = {1 => unallocated_vm.id, 501 => allocated_vm.id}
+      GithubRunner.dataset.import(
+        [:id, :installation_id, :repository_name, :label, :created_at, :vm_id, :location_id],
+        ids.each_with_index.map { |id, i| [id, installation.id, "my-repo", i.even? ? "ubicloud-standard-2" : "ubicloud-standard-4", now - i, vm_ids[i], (Location::GITHUB_RUNNERS_ID if vm_ids[i])] },
+      )
+      Strand.dataset.import([:id, :prog, :label], ids.each_with_index.map { |id, i| [id, "Github::GithubRunnerNexus", i.zero? ? "destroy" : "wait"] })
+
+      visit "#{project.path}/github/#{installation.ubid}/runner"
+
+      expect(page.status_code).to eq(200)
+      runner_row_ids = page.all("table.min-w-full tbody tr").map { it[:id] }
+      expect(runner_row_ids).to eq ids[1..500].map { "runner-#{UBID.to_ubid(it)}" }
+      expect(page.find_by_id("runner-limit").text).to eq "Showing the newest 500 of 501 active runners. The vCPU totals include all of them."
+      expect(page.all("#current-usages div").map { it.text.split("\n") }.first(2)).to eq [
+        ["Allocated vCPU", "8 vCPU"],
+        ["Requested vCPU", "1504 vCPU"],
+      ]
     end
 
     it "can terminate runner" do
