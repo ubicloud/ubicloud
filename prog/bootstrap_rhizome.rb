@@ -33,9 +33,11 @@ KillUserProcesses=yes
 LOGIND
 
   label def setup
-    key_data = sshable.keys.map(&:private_key)
+    keys = sshable.keys
+    key_data = keys.map(&:private_key)
+    public_keys = keys.map(&:public_key).join("\n")
     no_bundler_install = (self.no_bundler_install == true).to_s
-    Util.rootish_ssh(sshable.host, user, key_data, <<SH, LOGIND_CONFIG:, public_keys: sshable.keys.map(&:public_key).join("\n"), no_bundler_install:)
+    Util.rootish_ssh(sshable.host, user, key_data, <<SH, LOGIND_CONFIG:, public_keys:, no_bundler_install:)
 set -ueo pipefail
 if [ :no_bundler_install = false ] || ! command -v git >/dev/null; then
   sudo apt-get update
