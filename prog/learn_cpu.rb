@@ -31,8 +31,9 @@ class Prog::LearnCpu < Prog::Base
     # Linux kernel doesn't provide die_id information for arm64.
     return total_sockets if arch == "arm64"
 
-    die_ids = sshable.cmd("cat /sys/devices/system/cpu/cpu*/topology/die_id").split("\n")
-    die_ids.uniq.count
+    # die_id can restart at 0 in each socket, so identify a die by its cpus.
+    die_cpus = sshable.cmd("cat /sys/devices/system/cpu/cpu*/topology/die_cpus_list").split("\n")
+    die_cpus.uniq.count
   end
 
   label def start
