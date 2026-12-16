@@ -8,12 +8,21 @@ class Prog::BootstrapRhizome < Prog::Base
 
   frame_reader :target_folder, :no_bundler_install
 
+  def transaction_around_run?
+    false
+  end
+
   def user
     @user ||= frame.fetch("user", "root")
   end
 
   label def start
-    sshable.update(raw_private_key_1: SshKey.generate.keypair) if sshable.raw_private_key_1.nil?
+    # No transaction needed. If the UPDATE succeeds and it doesn't hop, it skips the UPDATE on next run.
+    if sshable.raw_private_key_1.nil?
+      allow_database_modifications!
+      sshable.raw_private_key_1 = SshKey.generate.keypair
+      sshable.save_changes(transaction: false)
+    end
     hop_setup
   end
 
