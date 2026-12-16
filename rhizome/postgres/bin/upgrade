@@ -5,12 +5,11 @@ require "json"
 require_relative "../../common/lib/util"
 require_relative "../lib/postgres_upgrade"
 
-unless [1, 2].include?(ARGV.count)
-  fail "Wrong number of arguments. Expected 1 or 2, Given #{ARGV.count}"
+if ARGV.count != 2
+  fail "Wrong number of arguments. Expected 2, Given #{ARGV.count}"
 end
 
 v, prev_v = ARGV
-prev_v ||= Integer(v) - 1
 configure_hash = JSON.parse($stdin.read)
 
 PostgresUpgrade.new(v, prev_v, Logger.new($stdout)).upgrade(configure_hash)

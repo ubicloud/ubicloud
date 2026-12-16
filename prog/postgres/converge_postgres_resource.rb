@@ -3,7 +3,7 @@
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
   semaphore :retry_upgrade
-  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step
+  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :upgrade_rhizome_installed
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
@@ -65,6 +65,11 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       hop_wait_reindex_decision
     end
 
+    if upgrading? && !upgrade_rhizome_installed
+      upgrade_candidate.incr_install_rhizome
+      hop_wait_upgrade_candidate_rhizome
+    end
+
     window_applies = !postgres_resource.project.get_ff_postgres_maintenance_window_platform_only || postgres_resource.pending_platform_maintenance?
     if window_applies && !postgres_resource.in_maintenance_window? && !postgres_resource.bypass_maintenance_window_set?
       ignore_window = begin
@@ -113,7 +118,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       fail_upgrade("Database upgrade failed. We have reverted the database to the previous version, and it is now available again.")
     when "NotStarted"
       upgrade_candidate.timeline.cancel_ongoing_backup
-      upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, stdin: JSON.generate(upgrade_candidate.configure_hash))
+      upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, postgres_resource.version, stdin: JSON.generate(upgrade_candidate.configure_hash))
     end
 
     nap 5
@@ -126,6 +131,16 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     upgrade_candidate.incr_restart
 
     hop_wait_upgrade_candidate
+  end
+
+  # The candidate can be a standby bootstrapped with an older rhizome, so
+  # install the current one, which takes the source version, before fencing.
+  label def wait_upgrade_candidate_rhizome
+    hop_provision_servers unless postgres_resource.has_enough_fresh_servers?
+    nap 5 if upgrade_candidate.install_rhizome_set? || upgrade_candidate.strand.label != "wait"
+
+    self.upgrade_rhizome_installed = true
+    hop_wait_for_maintenance_window
   end
 
   label def wait_reindex_decision

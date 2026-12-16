@@ -527,8 +527,17 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
 
   describe "#wait_for_maintenance_window" do
     before do
-      strand.update(label: "wait_for_maintenance_window")
+      strand.update(label: "wait_for_maintenance_window", stack: [strand.stack.first.merge("upgrade_rhizome_installed" => true)])
       pg.update(maintenance_window_start_at: nil)
+    end
+
+    it "installs the current rhizome on the upgrade candidate before fencing" do
+      strand.update(stack: [strand.stack.first.except("upgrade_rhizome_installed")])
+      server = create_server(is_representative: true, version: "16")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      expect { nx.wait_for_maintenance_window }.to hop("wait_upgrade_candidate_rhizome")
+      expect(candidate.install_rhizome_set?(cached: false)).to be true
+      expect(server.fence_set?(cached: false)).to be false
     end
 
     it "hops to provision_servers if there are not enough fresh servers" do
@@ -732,19 +741,30 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     end
 
     it "starts upgrade when not started" do
+      create_server(is_representative: true, version: "17")
+      pg.update(target_version: "18")
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
-      expect(candidate).to receive(:configure_hash).and_return({"user_config" => {"wal_level" => "logical"}})
-      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", pg.target_version, stdin: JSON.generate({"user_config" => {"wal_level" => "logical"}}))
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "17", stdin: JSON.generate(candidate.configure_hash))
+      expect { nx.upgrade_standby }.to nap(5)
+    end
+
+    it "passes the older source version when skipping major versions" do
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "18")
+      expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "16", stdin: JSON.generate(candidate.configure_hash))
       expect { nx.upgrade_standby }.to nap(5)
     end
 
     it "cancels the timeline's in-flight backup before starting pg_upgrade" do
+      create_server(is_representative: true, version: "17")
+      pg.update(target_version: "18")
       candidate.timeline.update(backup_inprogress_server_id: create_server.id, backup_from_standby: true)
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
       expect(candidate.timeline.backup_inprogress_server.vm.sshable).to receive(:_cmd)
         .with("sudo postgres/bin/cancel-ongoing-backup").and_return("").ordered
       expect(candidate).to receive(:configure_hash).and_return({})
-      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", pg.target_version, stdin: "{}").ordered
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "17", stdin: "{}").ordered
 
       expect { nx.upgrade_standby }.to nap(5)
       expect(timeline.reload.backup_inprogress_server_id).to be_nil
@@ -815,6 +835,38 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     it "hops to wait_for_maintenance_window if the family candidate is gone" do
       candidate.update(image_family: "ubuntu-2204")
       expect { nx.wait_reindex_decision }.to hop("wait_for_maintenance_window")
+    end
+  end
+
+  describe "#wait_upgrade_candidate_rhizome" do
+    let(:candidate) { create_server(version: "16", upgrade_candidate: true) }
+
+    before do
+      strand.update(label: "wait_upgrade_candidate_rhizome")
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "18")
+      candidate
+    end
+
+    it "naps until the candidate picks up the rhizome install" do
+      candidate.incr_install_rhizome
+      expect { nx.wait_upgrade_candidate_rhizome }.to nap(5)
+      expect(strand.stack.first["upgrade_rhizome_installed"]).to be_nil
+    end
+
+    it "naps while the candidate installs the rhizome" do
+      candidate.strand.update(label: "install_rhizome")
+      expect { nx.wait_upgrade_candidate_rhizome }.to nap(5)
+    end
+
+    it "hops to provision_servers when the candidate is gone" do
+      candidate.destroy
+      expect { nx.wait_upgrade_candidate_rhizome }.to hop("provision_servers")
+    end
+
+    it "marks the rhizome installed and hops to wait_for_maintenance_window once the candidate is back in wait" do
+      expect { nx.wait_upgrade_candidate_rhizome }.to hop("wait_for_maintenance_window")
+      expect(nx.strand.stack.first["upgrade_rhizome_installed"]).to be true
     end
   end
 
