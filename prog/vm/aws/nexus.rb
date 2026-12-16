@@ -24,7 +24,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
 
   label def start
     nap 1 unless vm.nics.all? { it.strand.label == "wait" }
-    register_deadline("wait", 10 * 60, message: "finish setup")
+    register_deadline("wait", 15 * 60, message: "finish setup")
     # Cloudwatch is not needed for runner instances
     hop_create_instance if is_runner?
 
@@ -349,7 +349,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
             nap 1
           end
 
-          register_deadline("wait", 10 * 60, message: "finish setup", allow_extension: true) if reboots == 0
+          register_deadline("wait", 15 * 60, message: "finish setup", allow_extension: true) if reboots == 0
           self.boot_hang_reboots = reboots + 1
           Clog.emit("rebooting aws instance with a hung boot", [vm, {boot_hang_reboot: {vm_ubid: vm.ubid, instance_id:, reboot: reboots + 1}}])
           hop_wait_sshable

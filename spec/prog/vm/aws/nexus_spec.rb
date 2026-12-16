@@ -1249,7 +1249,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
         expect { nx.wait_sshable }.to hop("wait_sshable")
         expect(ec2_requests).to eq(status_and_reboot_requests)
         expect(frame_value(nx, "boot_hang_reboots")).to eq(1)
-        expect(Time.new(frame_value(nx, "deadline_at"))).to be_within(60).of(Time.now + 10 * 60)
+        expect(Time.new(frame_value(nx, "deadline_at"))).to be_within(60).of(Time.now + 15 * 60)
       end
 
       it "waits 6 minutes after the first reboot" do
