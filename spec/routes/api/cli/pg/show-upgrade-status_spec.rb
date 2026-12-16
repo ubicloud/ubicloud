@@ -41,6 +41,8 @@ RSpec.describe Clover, "cli pg show-upgrade-status" do
 
       To find the cause of the failure, see the upgrade logs:
         ubi pg #{@ref} get-logs --stream-name upgrade -l 500
+      To stay on the current version, or to start again after you fix the cause, cancel the upgrade:
+        ubi pg #{@ref} cancel-upgrade
     OUTPUT
   end
 
@@ -56,6 +58,8 @@ RSpec.describe Clover, "cli pg show-upgrade-status" do
 
       To find the cause of the failure, see the upgrade logs:
         ubi pg #{@ref} get-logs --stream-name upgrade -l 500 --start #{(failed_at - 60 * 60).iso8601} --end #{(failed_at + 60).iso8601}
+      To stay on the current version, or to start again after you fix the cause, cancel the upgrade:
+        ubi pg #{@ref} cancel-upgrade
     OUTPUT
   end
 
@@ -68,6 +72,9 @@ RSpec.describe Clover, "cli pg show-upgrade-status" do
       Major version upgrade of PostgreSQL database #{@pg.ubid} to version 17
       Status: failed
       Stage: upgrade_failed
+
+      To stay on the current version, or to start again after you fix the cause, cancel the upgrade:
+        ubi pg #{@ref} cancel-upgrade
     OUTPUT
   end
 

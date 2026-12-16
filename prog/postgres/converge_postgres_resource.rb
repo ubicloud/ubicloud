@@ -2,8 +2,8 @@
 
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
-  semaphore :retry_upgrade
-  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :upgrade_rhizome_installed, :upgrade_failed_at
+  semaphore :retry_upgrade, :cancel_upgrade
+  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :upgrade_rhizome_installed, :upgrade_failed_at, :upgrade_candidate_id
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
@@ -118,6 +118,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       fail_upgrade("Database upgrade failed. We have reverted the database to the previous version, and it is now available again.")
     when "NotStarted"
       upgrade_candidate.timeline.cancel_ongoing_backup
+      self.upgrade_candidate_id = upgrade_candidate.id
       upgrade_candidate.vm.sshable.d_run("upgrade_postgres", "sudo", "postgres/bin/upgrade", postgres_resource.target_version, postgres_resource.version, stdin: JSON.generate(upgrade_candidate.configure_hash))
     end
 
@@ -184,7 +185,34 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       postgres_resource.representative_server.incr_unfence
     end
 
+    when_cancel_upgrade_set? do
+      hop_wait_cancel_upgrade
+    end
+
     nap 6 * 60 * 60
+  end
+
+  label def wait_cancel_upgrade
+    nap 5 if postgres_resource.representative_server.strand.label == "wait_in_fence"
+    hop_cancel_upgrade
+  end
+
+  # Only a candidate that pg_upgrade ran on is destroyed: it promoted itself
+  # and cannot rejoin as a standby. A failure before that leaves a healthy
+  # standby. The recorded id, not a new lookup, finds the candidate, so a
+  # candidate that is already gone does not stand in for another standby.
+  label def cancel_upgrade
+    decr_cancel_upgrade
+    register_deadline(nil, 10 * 60, message: "destroy the server of the canceled upgrade")
+    candidate = upgrade_candidate_id && PostgresServer[upgrade_candidate_id]
+    candidate&.incr_destroy
+    self.servers_to_destroy = Array(candidate&.id)
+
+    postgres_resource.update(target_version: postgres_resource.version)
+    postgres_resource.read_replicas_dataset.update(target_version: postgres_resource.version)
+    Page.from_tag_parts("PostgresUpgradeFailed", postgres_resource.id)&.incr_resolve
+
+    hop_wait_prune_servers
   end
 
   label def recycle_representative_server

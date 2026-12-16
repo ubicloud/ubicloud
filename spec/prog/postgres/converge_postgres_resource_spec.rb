@@ -747,6 +747,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
       expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "17", stdin: JSON.generate(candidate.configure_hash))
       expect { nx.upgrade_standby }.to nap(5)
+      expect(nx.strand.stack[0]["upgrade_candidate_id"]).to eq(candidate.id)
     end
 
     it "passes the older source version when skipping major versions" do
@@ -1026,6 +1027,91 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.upgrade_failed }.to nap(6 * 60 * 60)
 
       expect(primary.unfence_set?(cached: false)).to be false
+    end
+
+    it "hops to wait_cancel_upgrade when a cancel is requested" do
+      primary.strand.update(label: "wait")
+      Semaphore.incr(strand.id, :cancel_upgrade)
+
+      expect { nx.upgrade_failed }.to hop("wait_cancel_upgrade")
+    end
+  end
+
+  describe "#wait_cancel_upgrade" do
+    let(:primary) { create_server(is_representative: true, version: "16") }
+    let(:candidate) { create_server(version: "16", upgrade_candidate: true) }
+
+    before do
+      pg.update(target_version: "17")
+      strand.update(label: "wait_cancel_upgrade")
+      Semaphore.incr(strand.id, :cancel_upgrade)
+    end
+
+    it "waits without changes while the primary is fenced" do
+      primary.strand.update(label: "wait_in_fence")
+      candidate
+
+      expect { nx.wait_cancel_upgrade }.to nap(5)
+      expect(Semaphore.where(strand_id: strand.id, name: "cancel_upgrade").count).to eq(1)
+      expect(candidate.destroy_set?(cached: false)).to be false
+      expect(pg.reload.target_version).to eq("17")
+    end
+
+    it "hops to cancel_upgrade once the primary is unfenced" do
+      primary.strand.update(label: "wait")
+
+      expect { nx.wait_cancel_upgrade }.to hop("cancel_upgrade")
+    end
+  end
+
+  describe "#cancel_upgrade" do
+    before do
+      strand.update(label: "cancel_upgrade")
+      Semaphore.incr(strand.id, :cancel_upgrade)
+    end
+
+    it "destroys the candidate, reverts the target version and resolves the page" do
+      primary = create_server(is_representative: true, version: "16")
+      pg.update(target_version: "18")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      strand.update(stack: [strand.stack.first.merge("upgrade_candidate_id" => candidate.id)])
+      replica = create_postgres_resource(project:, location_id:)
+      replica.update(parent_id: pg.id, target_version: "18")
+      Prog::PageNexus.assemble("#{pg.ubid} upgrade failed", ["PostgresUpgradeFailed", pg.id], pg.ubid, resource_id: pg.id)
+
+      expect { nx.cancel_upgrade }.to hop("wait_prune_servers")
+      expect(candidate.destroy_set?(cached: false)).to be true
+      expect(primary.destroy_set?(cached: false)).to be false
+      expect(nx.strand.stack[0]).to include("servers_to_destroy" => [candidate.id], "deadline_target" => nil, "deadline_message" => "destroy the server of the canceled upgrade")
+      expect(nx.strand.stack[0]["deadline_at"]).not_to be_nil
+      expect(pg.reload.target_version).to eq("16")
+      expect(replica.reload.target_version).to eq("16")
+      expect(Page.from_tag_parts("PostgresUpgradeFailed", pg.id).resolve_set?).to be true
+      expect(Semaphore.where(strand_id: strand.id, name: "cancel_upgrade").count).to eq(0)
+    end
+
+    it "keeps the candidate when pg_upgrade never ran on it, as after a retryable failure" do
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "17")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      strand.update(stack: [strand.stack.first.merge("upgrade_retryable" => true)])
+
+      expect { nx.cancel_upgrade }.to hop("wait_prune_servers")
+      expect(candidate.destroy_set?(cached: false)).to be false
+      expect(nx.strand.stack[0]["servers_to_destroy"]).to eq([])
+      expect(pg.reload.target_version).to eq("16")
+    end
+
+    it "destroys no other standby when the recorded candidate is already gone" do
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "17")
+      standby = create_server(version: "16", upgrade_candidate: true)
+      strand.update(stack: [strand.stack.first.merge("upgrade_candidate_id" => PostgresServer.generate_uuid)])
+
+      expect { nx.cancel_upgrade }.to hop("wait_prune_servers")
+      expect(standby.destroy_set?(cached: false)).to be false
+      expect(nx.strand.stack[0]["servers_to_destroy"]).to eq([])
+      expect(pg.reload.target_version).to eq("16")
     end
   end
 
