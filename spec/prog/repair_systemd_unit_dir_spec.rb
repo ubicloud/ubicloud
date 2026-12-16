@@ -170,10 +170,11 @@ RSpec.describe Prog::RepairSystemdUnitDir do
       expect(vm_host.reload.allocation_state).to eq("draining")
     end
 
-    it "exits with the failure and keeps the host draining when the repair fails" do
+    it "exits with the failure, cleans up the unit and keeps the host draining when the repair fails" do
       refresh_frame(nx, new_values: {"accepting_before_repair" => true})
       expect_check("Failed")
       expect(sshable).to receive(:_cmd).with(journal_cmd).and_return("repair failed: stale VM units\n")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean repair_systemd_unit_dir")
       expect { nx.repair }.to exit({"msg" => "repair failed: stale VM units"})
       expect(host_marked?).to be false
       expect(vm_host.reload.allocation_state).to eq("draining")
@@ -182,6 +183,7 @@ RSpec.describe Prog::RepairSystemdUnitDir do
     it "exits with a failure when the journal has no result" do
       expect_check("Failed")
       expect(sshable).to receive(:_cmd).with(journal_cmd).and_return("Killed\n")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean repair_systemd_unit_dir")
       expect { nx.repair }.to exit({"msg" => "repair failed: no result in the journal"})
       expect(host_marked?).to be false
     end

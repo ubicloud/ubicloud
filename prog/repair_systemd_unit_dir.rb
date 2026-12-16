@@ -93,7 +93,9 @@ class Prog::RepairSystemdUnitDir < Prog::Base
       restore_allocation_state
       finish result
     when "Failed"
-      finish result_line
+      result = result_line
+      sshable.d_clean(UNIT)
+      finish result
     when "InProgress"
       nap 15
     else
