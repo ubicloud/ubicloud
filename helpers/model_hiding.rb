@@ -32,6 +32,7 @@ class Clover < Roda
         ::LockedDomain => [:with_pk],
         ::ObjectTag => [:options_for_project],
         ::OidcProvider => [:[], :name_for_ubid, :identity_name_hash, :with_pk!],
+        ::Page => [:record_pagerduty_event],
         ::ParseableResource => [:client_for_project],
         ::PaymentMethod => [:fraud?],
         ::PostgresLogDestination => [:url_prefix],

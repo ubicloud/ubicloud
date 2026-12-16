@@ -53,6 +53,10 @@ class Page < Sequel::Model
       end
     end
 
+    def deduplication_key(tag)
+      OpenSSL::HMAC.hexdigest("SHA256", "ubicloud-page-key", tag)
+    end
+
     private
 
     def pagerduty_incident(tag)
@@ -61,10 +65,6 @@ class Page < Sequel::Model
 
     def incidentio_uri
       "https://api.incident.io/v2/alert_events/http/#{Config.incidentio_alert_source_config_id}"
-    end
-
-    def deduplication_key(tag)
-      OpenSSL::HMAC.hexdigest("SHA256", "ubicloud-page-key", tag)
     end
   end
 
@@ -143,6 +143,22 @@ class Page < Sequel::Model
     @client ||= Client.new
   end
 
+  def self.record_pagerduty_event(event)
+    occurred_at = event["occurred_at"]
+    acknowledgement = if event["event_type"] == "incident.acknowledged"
+      {acknowledged_at: occurred_at, acknowledged_by: event.dig("agent", "summary")}
+    elsif event.dig("data", "status") == "triggered"
+      {acknowledged_at: nil, acknowledged_by: nil}
+    else
+      return
+    end
+
+    incident_key = event["data"]["incident_key"]
+    if (tag = active.select_map(:tag).find { client.deduplication_key(it) == incident_key })
+      active.where(tag:) { created_at <= occurred_at }.update(acknowledgement)
+    end
+  end
+
   plugin SemaphoreMethods, :resolve, :retrigger
   plugin ResourceMethods
 
@@ -198,14 +214,16 @@ end
 
 # Table: page
 # Columns:
-#  id          | uuid                     | PRIMARY KEY
-#  created_at  | timestamp with time zone | NOT NULL DEFAULT CURRENT_TIMESTAMP
-#  resolved_at | timestamp with time zone |
-#  summary     | text                     |
-#  tag         | text                     | NOT NULL
-#  details     | jsonb                    | NOT NULL DEFAULT '{}'::jsonb
-#  severity    | page_severity            | NOT NULL DEFAULT 'error'::page_severity
-#  resource_id | uuid                     |
+#  id              | uuid                     | PRIMARY KEY
+#  created_at      | timestamp with time zone | NOT NULL DEFAULT CURRENT_TIMESTAMP
+#  resolved_at     | timestamp with time zone |
+#  summary         | text                     |
+#  tag             | text                     | NOT NULL
+#  details         | jsonb                    | NOT NULL DEFAULT '{}'::jsonb
+#  severity        | page_severity            | NOT NULL DEFAULT 'error'::page_severity
+#  resource_id     | uuid                     |
+#  acknowledged_at | timestamp with time zone |
+#  acknowledged_by | text                     |
 # Indexes:
 #  page_pkey              | PRIMARY KEY btree (id)
 #  page_tag_index         | UNIQUE btree (tag) WHERE resolved_at IS NULL

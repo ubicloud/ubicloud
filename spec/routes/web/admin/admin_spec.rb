@@ -11,7 +11,7 @@ RSpec.describe CloverAdmin do
   def page_data
     page.all(".page-table tbody tr").map do
       tds = it.all("td").map(&:text)
-      tds.delete_at(-4)
+      tds.delete_at(-5)
       tds
     end
   end
@@ -1112,7 +1112,7 @@ RSpec.describe CloverAdmin do
     page.refresh
     expect(page).to have_content "1 Active Pages"
     expect(page_data).to eq [
-      ["", "some problem", "[]", "{}"],
+      ["", "", "some problem", "[]", "{}"],
     ]
     click_link page1.summary
     expect(page.title).to eq "Ubicloud Admin - Page #{page1.ubid}"
@@ -1121,8 +1121,8 @@ RSpec.describe CloverAdmin do
     visit "/"
     expect(page).to have_content "2 Active Pages"
     expect(page_data).to eq [
-      ["", "some problem", "[]", "{}"],
-      ["another problem", "[\"#{vm_pool.ubid}\"]", "{}"],
+      ["", "", "some problem", "[]", "{}"],
+      ["", "another problem", "[\"#{vm_pool.ubid}\"]", "{}"],
     ]
     click_link vm_pool.ubid
     expect(page.title).to eq "Ubicloud Admin - VmPool #{vm_pool.ubid}"
@@ -1135,9 +1135,9 @@ RSpec.describe CloverAdmin do
     visit "/"
     expect(page).to have_content "3 Active Pages"
     expect(page_data).to eq [
-      [vmh.ubid, "third problem", "[\"#{vm.ubid}\"]", "{}"],
-      ["", "some problem", "[]", "{}"],
-      ["another problem", "[\"#{vm_pool.ubid}\"]", "{}"],
+      [vmh.ubid, "", "third problem", "[\"#{vm.ubid}\"]", "{}"],
+      ["", "", "some problem", "[]", "{}"],
+      ["", "another problem", "[\"#{vm_pool.ubid}\"]", "{}"],
     ]
 
     click_link vmh.ubid
@@ -1152,7 +1152,7 @@ RSpec.describe CloverAdmin do
     page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil, extra_data: {"exception" => {"class" => "RuntimeError", "backtrace" => ["clover.rb:1"]}, "causes" => [{"class" => "KeyError", "backtrace" => ["clover.rb:2"]}]}).subject
     visit "/"
     expect(page_data).to eq [
-      ["", "some problem", "[]", "{\"causes\" => [{\"class\" => \"KeyError\"}], \"exception\" => {\"class\" => \"RuntimeError\"}}"],
+      ["", "", "some problem", "[]", "{\"causes\" => [{\"class\" => \"KeyError\"}], \"exception\" => {\"class\" => \"RuntimeError\"}}"],
     ]
     expect(page).to have_no_content "clover.rb:"
 
@@ -1165,12 +1165,24 @@ RSpec.describe CloverAdmin do
     page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil, extra_data: {"hosts" => [{"loss_percent" => 0.2, "probed_links" => ["0.2% to a peer"]}]}).subject
     visit "/"
     expect(page_data).to eq [
-      ["", "some problem", "[]", "{\"hosts\" => [{\"loss_percent\" => 0.2}]}"],
+      ["", "", "some problem", "[]", "{\"hosts\" => [{\"loss_percent\" => 0.2}]}"],
     ]
     expect(page).to have_no_content "0.2% to a peer"
 
     click_link page1.summary
     expect(page).to have_content "0.2% to a peer"
+  end
+
+  it "shows who acknowledged a page and when" do
+    page1 = Prog::PageNexus.assemble("some problem", %w[a].freeze, nil, resource_id: nil).subject
+    acknowledged_at = Time.new(2026, 12, 15, 10)
+    page1.update(acknowledged_at:, acknowledged_by: "Alice Smith")
+    visit "/"
+    expect(page_data).to eq [
+      ["", "Alice Smith #{acknowledged_at.strftime("%F %T")}", "some problem", "[]", "{}"],
+    ]
+    click_link "some problem"
+    expect(object_data).to include(acknowledged_by: "Alice Smith", acknowledged_at: acknowledged_at.strftime("%F %T"))
   end
 
   it "hides snoozed pages on index page and shows a note about them" do

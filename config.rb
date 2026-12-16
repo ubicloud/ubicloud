@@ -212,6 +212,7 @@ module Config
   # Pagerduty
   optional :pagerduty_key, string, clear: true
   optional :pagerduty_log_link, string
+  optional :pagerduty_webhook_secret, match?(/./), clear: true
 
   # incident.io
   optional :incidentio_key, string, clear: true
