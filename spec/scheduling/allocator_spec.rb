@@ -638,36 +638,6 @@ RSpec.describe Scheduling::Allocator do
       expect(req).not_to be_single_shared_ubicloud_location
       expect(Al::Allocation.candidate_hosts(req).map { it[:vm_host_id] }).to eq([hosts.first.id])
     end
-
-    it "retrieves for a vnuma vm with gpus only hosts of its project" do
-      project_id = Project.create(name: "owner").id
-      hosts = [project_id, nil].map.with_index do |owner, i|
-        vmh = create_vm_host(total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2, project_id: owner)
-        StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 100, total_storage_gib: 100)
-        Address.create(cidr: "#{i + 1}.1.1.0/30", routed_to_host_id: vmh.id).populate_ipv4_addresses
-        BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
-        PciDevice.create(vm_host_id: vmh.id, slot: "01:00.0", device_class: "0302", vendor: "10de", device: "3182", numa_node: 0, iommu_group: 3)
-        vmh
-      end
-      req.gpu_count = 1
-      req.project_id = project_id
-
-      expect(Al::Allocation.candidate_hosts(req).map { it[:vm_host_id] }).to match_array(hosts.map(&:id))
-      req.vnuma = true
-      expect(Al::Allocation.candidate_hosts(req).map { it[:vm_host_id] }).to eq([hosts.first.id])
-    end
-
-    it "excludes hosts with gpu for a vnuma vm without gpus, even in a ubicloud provided location" do
-      loc = Location.first(provider: "ubicloud")
-      vmh = create_vm_host(location_id: loc.id, total_cpus: 14, total_cores: 7, used_cores: 4, total_hugepages_1g: 10, used_hugepages_1g: 2)
-      StorageDevice.create(vm_host_id: vmh.id, name: "stor1", available_storage_gib: 100, total_storage_gib: 100)
-      Address.create(cidr: "1.1.1.0/30", routed_to_host_id: vmh.id).populate_ipv4_addresses
-      PciDevice.create(vm_host_id: vmh.id, slot: "01:00.0", device_class: "0300", vendor: "vd", device: "dv1", numa_node: 0, iommu_group: 3)
-      BootImage.create(name: "ubuntu-jammy", version: "20220202", vm_host_id: vmh.id, activated_at: Time.now, size_gib: 3)
-      req.location_filter = [loc.id]
-      req.vnuma = true
-      expect(Al::Allocation.candidate_hosts(req)).to be_empty
-    end
   end
 
   describe "Allocation" do

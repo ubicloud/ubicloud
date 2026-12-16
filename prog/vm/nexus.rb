@@ -206,7 +206,7 @@ class Prog::Vm::Nexus < Prog::Base
           "ch_version" => ch_version,
           "firmware_version" => firmware_version,
           "runner_metrics" => runner_metrics,
-          "vnuma" => project.get_ff_vnuma || false,
+          "vnuma" => location.dedicated && !vm_size.gpu_count.nil?,
           "alternative_families" => alternative_families,
           "nested_virtualization" => nested_virtualization,
           "private_subnet_id" => subnet.id,

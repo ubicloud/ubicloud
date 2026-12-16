@@ -331,11 +331,8 @@ module Scheduling::Allocator
         if request.os_filter
           apply_filter(:os) { ds = ds.where(Sequel[:vm_host][:os_version] => request.os_filter) }
         end
-        if request.gpu_count == 0 && request.host_filter.empty? && (request.vnuma || !request.single_shared_ubicloud_location?)
+        if request.gpu_count == 0 && request.host_filter.empty? && !request.single_shared_ubicloud_location?
           apply_filter(:non_gpu) { ds = ds.exclude { Sequel.function(:coalesce, num_gpus, 0) > 0 } }
-        end
-        if request.vnuma && request.gpu_count > 0
-          apply_filter(:vnuma) { ds = ds.where(Sequel[:vm_host][:project_id] => request.project_id) }
         end
 
         if request.minimum_vhost_block_backend_version
