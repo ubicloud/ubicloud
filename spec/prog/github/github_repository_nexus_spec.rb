@@ -79,6 +79,86 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
     end
   end
 
+  describe ".repository_id" do
+    let(:far_future) { now + 60 * 60 * 24 * 365 * 1000 }
+
+    def create_repository(last_job_at:, default_branch: "main", schedule: far_future)
+      repository = GithubRepository.create(installation_id: installation.id, name: "ubicloud/ubicloud", last_job_at:, default_branch:)
+      strand = Strand.create_with_id(repository, prog: "Github::GithubRepositoryNexus", label: "wait", schedule:)
+      [repository, strand]
+    end
+
+    it "creates the repository and strand if the repository does not exist" do
+      id = described_class.repository_id(installation, "ubicloud/ubicloud", "main")
+      repository = GithubRepository[id]
+      expect(repository.name).to eq("ubicloud/ubicloud")
+      expect(repository.default_branch).to eq("main")
+      expect(repository.last_job_at).to eq(now)
+      expect(Strand[id].label).to eq("wait")
+    end
+
+    it "creates a backdated repository if the repository does not exist and update_last_job_at is false" do
+      id = described_class.repository_id(installation, "ubicloud/ubicloud", nil, update_last_job_at: false)
+      repository = GithubRepository[id]
+      expect(repository.last_job_at).to be < GithubRepository::NO_RUNNER_LAST_JOB_CUTOFF
+      expect(repository.default_branch).to be_nil
+      expect(Strand[id].label).to eq("wait")
+    end
+
+    it "does not update the repository or strand if last_job_at is recent and default branch is unchanged" do
+      repository, strand = create_repository(last_job_at: now - 60)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", "main")).to eq(repository.id)
+      expect(repository.reload.last_job_at).to eq(now - 60)
+      expect(repository.default_branch).to eq("main")
+      expect(strand.reload.schedule).to eq(far_future)
+    end
+
+    it "does not update the repository or strand if last_job_at is recent and default branch is nil" do
+      repository, strand = create_repository(last_job_at: now - 60)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", nil)).to eq(repository.id)
+      expect(repository.reload.last_job_at).to eq(now - 60)
+      expect(repository.default_branch).to eq("main")
+      expect(strand.reload.schedule).to eq(far_future)
+    end
+
+    it "updates last_job_at and schedules the strand if last_job_at is not recent" do
+      repository, strand = create_repository(last_job_at: now - 2 * 60 * 60)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", nil)).to eq(repository.id)
+      expect(repository.reload.last_job_at).to be_within(60).of(Time.now)
+      expect(repository.default_branch).to eq("main")
+      expect(strand.reload.schedule).to be < far_future
+    end
+
+    it "updates last_job_at and wakes the strand of a repository that has not had runners" do
+      repository, strand = create_repository(last_job_at: now - described_class::BACKDATE_LAST_JOB_AT, default_branch: nil)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", "main")).to eq(repository.id)
+      expect(repository.reload.last_job_at).to be_within(60).of(Time.now)
+      expect(repository.default_branch).to eq("main")
+      expect(GithubRepository.with_runners.all).to eq [repository]
+      expect(strand.reload.schedule).to be < far_future
+    end
+
+    it "updates default branch and last_job_at and schedules the strand if default branch changed" do
+      repository, strand = create_repository(last_job_at: now - 60)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", "develop")).to eq(repository.id)
+      expect(repository.reload.default_branch).to eq("develop")
+      expect(repository.last_job_at).not_to eq(now - 60)
+      expect(repository.last_job_at).to be_within(60).of(Time.now)
+      expect(strand.reload.schedule).to be < far_future
+    end
+
+    it "does not update the repository or strand of an existing repository if update_last_job_at is false" do
+      last_job_at = now - 2 * 60 * 60
+      repository, strand = create_repository(last_job_at:)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", "main", update_last_job_at: false)).to eq(repository.id)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", nil, update_last_job_at: false)).to eq(repository.id)
+      expect(described_class.repository_id(installation, "ubicloud/ubicloud", "develop", update_last_job_at: false)).to eq(repository.id)
+      expect(repository.reload.last_job_at).to eq(last_job_at)
+      expect(repository.default_branch).to eq("main")
+      expect(strand.reload.schedule).to eq(far_future)
+    end
+  end
+
   describe ".check_queued_jobs" do
     it "creates extra runner if needed" do
       GithubCustomLabel.create(installation_id: installation.id, name: "custom-label-1", alias_for: "ubicloud-standard-4")
