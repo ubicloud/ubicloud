@@ -86,7 +86,13 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
       return
     end
     return if project.cutoff?
-    deadline = clock_time + 80
+
+    deadline = if (apoptosis_at = Thread.current[:apoptosis_at])
+      apoptosis_at - 30
+    else
+      clock_time + 60
+    end
+
     client = github_repository.installation.client(auto_paginate: true)
     created_after = (Time.now - 7 * 24 * 60 * 60).utc.strftime("%Y-%m-%d")
     queued_runs = client.repository_workflow_runs(github_repository.name, {status: "queued", created: ">=#{created_after}"})[:workflow_runs]
@@ -105,7 +111,7 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
 
     queued_labels = Hash.new(0)
     queued_runs.first(200).each do |run|
-      raise "strand runtime too long, exiting to avoid apoptosis" if deadline < clock_time
+      break if deadline < clock_time
       jobs = client.workflow_run_attempt_jobs(github_repository.name, run[:id], run[:run_attempt])[:jobs]
 
       jobs.each do |job|
