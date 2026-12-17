@@ -6,12 +6,10 @@ class Prog::Github::GithubActiveWorkflowRunNexus < Prog::Base
   MAX_SECONDS = 60 * 60 * 24 * 35
 
   def self.assemble(installation:, repository_name:, create_date:, run_id:, run_attempt:, default_branch: nil, **)
-    DB.transaction do
-      unless (repository_id = GithubRepository.where(installation_id: installation.id, name: repository_name).get(:id))
-        repository_id = Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch, update_last_job_at: false)
-      end
-      return unless GithubCompletedWorkflowRun.where(repository_id:, create_date:, run_id:, run_attempt:).empty?
+    repository_id = Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch, update_last_job_at: false)
+    return unless GithubCompletedWorkflowRun.where(repository_id:, create_date:, run_id:, run_attempt:).empty?
 
+    DB.transaction do
       workflow_run = GithubActiveWorkflowRun.new(installation_id: installation.id, repository_id:, repository_name:, create_date:, run_id:, run_attempt:, **)
       workflow_run.skip_auto_validations(:unique) do
         workflow_run.insert_conflict(target: [:repository_id, :run_id, :run_attempt], update: {repository_id:}).save_changes
