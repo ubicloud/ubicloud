@@ -1971,7 +1971,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
 
       vm.cores = 0
 
-      expect { nx.destroy_units }.to raise_error(RuntimeError, "BUG: Number of cores cannot be zero when VM is runing without a slice")
+      expect { catch(:prog_return) { nx.destroy_units }.call }.to raise_error(RuntimeError, "BUG: Number of cores cannot be zero when VM is runing without a slice")
     end
 
     it "skips updating host if host is nil" do
