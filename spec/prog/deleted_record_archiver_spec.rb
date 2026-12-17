@@ -143,8 +143,8 @@ RSpec.describe Prog::DeletedRecordArchiver do
   describe "slice upload" do
     before do
       DeletedRecord.create_partition(day)
-      add_rows(3, day_start + 1800)
-      add_rows(1, day_start + (23 * 3600) + 1800)
+      add_rows(3, day_start + 300)
+      add_rows(1, day_end - 300)
       prog.open_day(day)
     end
 
@@ -157,16 +157,16 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect(slices.first[:row_count]).to eq 4
     end
 
-    it "copies an hour into one gzipped object and commits its manifest row" do
+    it "copies a window into one gzipped object and commits its manifest row" do
       expect { prog.archive }.to nap(1)
 
       expect(uploads.length).to eq 1
-      expect(uploads[0][:key]).to eq "date=#{day}/0000-0100.csv.gz"
+      expect(uploads[0][:key]).to eq "date=#{day}/0000-0010.csv.gz"
 
       csv = uncompressed(uploads[0])
       expect(csv.count("\n")).to eq 3
       expect(csv).to include("Vm")
-      expect(csv.lines.first).to start_with "#{day} 00:30:00+00,Vm,"
+      expect(csv.lines.first).to start_with "#{day} 00:05:00+00,Vm,"
       expect(csv.scan('"{""name"": ""vm-1"", ""note"": ""a,b\""c""}"').length).to eq 3
 
       slice = slices.first
@@ -174,22 +174,22 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect(slice[:bytes]).to eq uploads[0][:content_length]
       expect(slice[:etag]).to eq "\"stub-etag\""
       expect(prog.archived_through(day)).to eq slice[:period].end
-      expect(slice[:period]).to eq(day_start...day_start + 3600)
+      expect(slice[:period]).to eq(day_start...day_start + 600)
 
       expect { prog.archive }.to nap(1)
       expect(uploads.map { it[:key] }).to eq [
-        "date=#{day}/0000-0100.csv.gz",
-        "date=#{day}/0100-0200.csv.gz",
+        "date=#{day}/0000-0010.csv.gz",
+        "date=#{day}/0010-0020.csv.gz",
       ]
       expect(slices.select_map(:row_count)).to eq [3, 0]
       expect(uncompressed(uploads[1])).to eq ""
     end
 
     it "labels the window that ends the day 2400" do
-      slices.insert(day:, period: period(day_start, day_end - 3600),
-        object_key: "date=#{day}/0000-2300.csv.gz", row_count: 0, bytes: 0)
+      slices.insert(day:, period: period(day_start, day_end - 600),
+        object_key: "date=#{day}/0000-2350.csv.gz", row_count: 0, bytes: 0)
       expect { prog.archive }.to nap(1)
-      expect(uploads[0][:key]).to eq "date=#{day}/2300-2400.csv.gz"
+      expect(uploads[0][:key]).to eq "date=#{day}/2350-2400.csv.gz"
       expect(prog.archived_through(day)).to eq day_end
     end
 
@@ -197,7 +197,7 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect { prog.archive }.to nap(1)
       first = uploads[0]
 
-      slices.where(period: period(day_start, day_start + 3600)).delete
+      slices.where(period: period(day_start, day_start + 600)).delete
 
       expect { prog.archive }.to nap(1)
       expect(uploads[1][:key]).to eq first[:key]
@@ -214,17 +214,17 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect(slices.first[:row_count]).to eq 3
     end
 
-    it "cuts the hour down when a shorter window is configured" do
-      allow(Config).to receive(:deleted_record_archive_window_seconds).and_return(15 * 60)
+    it "cuts the window down when a shorter window is configured" do
+      allow(Config).to receive(:deleted_record_archive_window_seconds).and_return(5 * 60)
 
       expect { prog.archive }.to nap(1)
       expect { prog.archive }.to nap(1)
 
       expect(uploads.map { it[:key] }).to eq [
-        "date=#{day}/0000-0015.csv.gz",
-        "date=#{day}/0015-0030.csv.gz",
+        "date=#{day}/0000-0005.csv.gz",
+        "date=#{day}/0005-0010.csv.gz",
       ]
-      expect(prog.archived_through(day)).to eq day_start + (30 * 60)
+      expect(prog.archived_through(day)).to eq day_start + (10 * 60)
     end
 
     it "picks up a window length that changed partway through a day" do
@@ -233,8 +233,8 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect { prog.archive }.to nap(1)
 
       expect(uploads.map { it[:key] }).to eq [
-        "date=#{day}/0000-0100.csv.gz",
-        "date=#{day}/0100-0115.csv.gz",
+        "date=#{day}/0000-0010.csv.gz",
+        "date=#{day}/0010-0015.csv.gz",
       ]
     end
 
@@ -251,7 +251,7 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect { prog.archive }.to nap(1)
 
       expect {
-        slices.insert(day:, period: period(day_start, day_start + 3600),
+        slices.insert(day:, period: period(day_start, day_start + 600),
           object_key: "date=#{day}/other.csv.gz", row_count: 3, bytes: 1)
       }.to raise_error(Sequel::UniqueConstraintViolation)
     end
@@ -260,8 +260,8 @@ RSpec.describe Prog::DeletedRecordArchiver do
       expect { prog.archive }.to nap(1)
 
       expect {
-        slices.insert(day:, period: period(day_start + 1800, day_start + 5400),
-          object_key: "date=#{day}/0030-0130.csv.gz", row_count: 0, bytes: 0)
+        slices.insert(day:, period: period(day_start + 300, day_start + 900),
+          object_key: "date=#{day}/0005-0015.csv.gz", row_count: 0, bytes: 0)
       }.to raise_error(Sequel::Postgres::ExclusionConstraintViolation)
     end
 
@@ -272,14 +272,14 @@ RSpec.describe Prog::DeletedRecordArchiver do
       }.to raise_error(Sequel::CheckConstraintViolation)
     end
 
-    it "snaps a manifest that ends off the hour grid back onto it" do
+    it "snaps a manifest that ends off the window grid back onto it" do
       slices.insert(day:, period: period(day_start, day_start + 60),
         object_key: "date=#{day}/0000-0001.csv.gz", row_count: 0, bytes: 0)
 
       expect { prog.archive }.to nap(1)
 
-      expect(uploads.map { it[:key] }).to eq ["date=#{day}/0001-0100.csv.gz"]
-      expect(prog.archived_through(day)).to eq day_start + 3600
+      expect(uploads.map { it[:key] }).to eq ["date=#{day}/0001-0010.csv.gz"]
+      expect(prog.archived_through(day)).to eq day_start + 600
     end
   end
 
@@ -288,7 +288,7 @@ RSpec.describe Prog::DeletedRecordArchiver do
       DeletedRecord.create_partition(day)
       add_rows(2, day_start + 1800)
       prog.open_day(day)
-      24.times { expect { prog.archive }.to nap(1) }
+      144.times { expect { prog.archive }.to nap(1) }
       expect(prog.archived_through(day)).to eq day_end
     end
 
