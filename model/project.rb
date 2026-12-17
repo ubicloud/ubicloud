@@ -239,8 +239,8 @@ class Project < Sequel::Model
   def current_resource_usage(resource_type)
     case resource_type
     when "VmVCpu" then vms_dataset.exclude(location_id: dedicated_location_ids_dataset).sum(:vcpus) || 0
-    when "GithubRunnerVCpu" then GithubRunner.where(installation_id: github_installations_dataset.select(:id)).exclude(Sequel.like(Sequel[:github_runner][:label], "%-arm%")).metal_active_runner_vcpus
-    when "GithubRunnerVCpuArm" then GithubRunner.where(installation_id: github_installations_dataset.select(:id)).where(Sequel.like(Sequel[:github_runner][:label], "%-arm%")).metal_active_runner_vcpus
+    when "GithubRunnerVCpu" then quota_runner_vcpus(GithubRunner.where(installation_id: github_installations_dataset.select(:id)).exclude(Sequel.like(Sequel[:github_runner][:label], "%-arm%")))
+    when "GithubRunnerVCpuArm" then quota_runner_vcpus(GithubRunner.where(installation_id: github_installations_dataset.select(:id)).where(Sequel.like(Sequel[:github_runner][:label], "%-arm%")))
     when "GithubRunnerVCpuAws" then GithubRunner.where(installation_id: github_installations_dataset.select(:id)).exclude(Sequel.like(Sequel[:github_runner][:label], "%-arm%")).aws_active_runner_vcpus
     when "GithubRunnerVCpuArmAws" then GithubRunner.where(installation_id: github_installations_dataset.select(:id)).where(Sequel.like(Sequel[:github_runner][:label], "%-arm%")).aws_active_runner_vcpus
     when "PostgresVCpu" then postgres_resources_dataset.association_join(servers: :vm).sum(:vcpus) || 0
@@ -251,6 +251,11 @@ class Project < Sequel::Model
     else
       raise "Unknown resource type: #{resource_type}"
     end
+  end
+
+  # The quota is a share of the metal fleet, so alien runners count only toward a hard limit.
+  def quota_runner_vcpus(runners)
+    get_ff_hard_runner_concurrency_limit ? runners.total_active_runner_vcpus : runners.metal_active_runner_vcpus
   end
 
   def effective_quota_value(resource_type)
