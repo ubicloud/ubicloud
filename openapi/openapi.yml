@@ -1127,7 +1127,11 @@ paths:
                 - name
       responses:
         '200':
-          $ref: '#/components/responses/LoadBalancer'
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoadBalancer'
         default:
           $ref: '#/components/responses/Error'
       tags:
@@ -2047,7 +2051,11 @@ paths:
       summary: Promote a PostgreSQL read replica (deprecated, use promote-read-replica)
       responses:
         '200':
-          $ref: '#/components/responses/PostgresDatabase'
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostgresDatabase'
         default:
           $ref: '#/components/responses/Error'
       deprecated: true
@@ -2063,7 +2071,11 @@ paths:
       summary: Promote a PostgreSQL read replica
       responses:
         '200':
-          $ref: '#/components/responses/PostgresDatabase'
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostgresDatabase'
         default:
           $ref: '#/components/responses/Error'
       tags:
@@ -2155,7 +2167,11 @@ paths:
                 - name
       responses:
         '200':
-          $ref: '#/components/responses/PostgresDatabase'
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostgresDatabase'
         default:
           $ref: '#/components/responses/Error'
       tags:
@@ -2790,7 +2806,11 @@ paths:
                 - name
       responses:
         '200':
-          $ref: '#/components/responses/Vm'
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vm'
         default:
           $ref: '#/components/responses/Error'
       tags:
@@ -3972,6 +3992,9 @@ components:
         name:
           description: Name of the firewall
           type: string
+        path:
+          description: Path of the firewall
+          type: string
       additionalProperties: false
       required:
         - description
@@ -4600,6 +4623,36 @@ components:
         - id
         - name
         - type
+        - url
+    PostgresMetricDestination:
+      type: object
+      properties:
+        id:
+          description: ID of the metric destination
+          type: string
+          example: md000000000000000000000000
+          pattern: ^md[0-9a-hj-km-np-tv-z]{24}$
+        auth_methods:
+          description: Authentication methods of the destination
+          type: array
+          items:
+            type: string
+            enum:
+              - basic_auth
+              - authorization
+              - headers
+        username:
+          description: Username for basic authentication
+          type: string
+          nullable: true
+        url:
+          description: Destination URL
+          type: string
+      additionalProperties: false
+      required:
+        - id
+        - auth_methods
+        - username
         - url
     PostgresPrivateLinkServiceCreate:
       description: Neutral settings at the top level; everything provider-shaped under the provider's key, matching the response. The subnet is the database's.
@@ -5415,10 +5468,10 @@ components:
         application/json:
           schema:
             type: object
-            additionalProperties: false
             allOf:
               - $ref: '#/components/schemas/Firewall'
-              - properties:
+              - type: object
+                properties:
                   private_subnets:
                     description: List of private subnets
                     type: array
@@ -5649,17 +5702,18 @@ components:
         application/json:
           schema:
             type: object
-            additionalProperties: false
             allOf:
               - $ref: '#/components/schemas/LoadBalancer'
-              - properties:
+              - type: object
+                properties:
                   subnet:
                     description: Subnet of the Load Balancer
                     type: string
                   vms:
+                    description: IDs of the VMs attached to the Load Balancer
                     type: array
                     items:
-                      $ref: '#/components/schemas/Vm'
+                      type: string
                 additionalProperties: false
                 required:
                   - location
@@ -5709,10 +5763,10 @@ components:
         application/json:
           schema:
             type: object
-            additionalProperties: false
             allOf:
               - $ref: '#/components/schemas/PostgresDatabase'
-              - additionalProperties: false
+              - type: object
+                additionalProperties: false
                 properties:
                   connection_string:
                     description: Connection string to the Postgres database
@@ -5746,6 +5800,21 @@ components:
                   latest_restore_time:
                     description: Latest restore time (if primary)"
                     type: string
+                  metric_destinations:
+                    description: List of metric destinations
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PostgresMetricDestination'
+                  read_replicas:
+                    description: List of read replicas
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PostgresDatabase'
+                  log_destinations:
+                    description: List of log destinations
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PostgresLogDestination'
                   primary:
                     description: Is the database primary
                     type: boolean
@@ -5784,9 +5853,10 @@ components:
                   - username
                   - password
                   - hostname
-                  - earliest_restore_time
                   - firewall_rules
-                  - latest_restore_time
+                  - metric_destinations
+                  - read_replicas
+                  - log_destinations
                   - primary
                   - maintenance_window_start_at
                   - tags
@@ -6015,10 +6085,10 @@ components:
         application/json:
           schema:
             type: object
-            additionalProperties: false
             allOf:
               - $ref: '#/components/schemas/Vm'
-              - additionalProperties: false
+              - type: object
+                additionalProperties: false
                 properties:
                   firewalls:
                     description: List of firewalls
@@ -6029,19 +6099,23 @@ components:
                     description: Private IPv4 address
                     type: string
                     format: ipv4
+                    nullable: true
                   private_ipv6:
                     description: Private IPv6 address
                     type: string
                     format: ipv6
+                    nullable: true
                   subnet:
                     description: Subnet of the VM
                     type: string
+                    nullable: true
                   unix_user:
                     description: Unix user of the VM
                     type: string
                   gpu:
                     description: GPU configuration
                     type: string
+                    nullable: true
                 required:
                   - firewalls
                   - private_ipv4
@@ -6153,7 +6227,6 @@ components:
         application/json:
           schema:
             type: object
-            additionalProperties: false
             allOf:
               - $ref: '#/components/schemas/KubernetesCluster'
     KubernetesClusters:
@@ -6179,7 +6252,6 @@ components:
         application/json:
           schema:
             type: object
-            additionalProperties: false
             allOf:
               - $ref: '#/components/schemas/KubernetesNodepool'
   securitySchemes:
