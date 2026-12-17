@@ -14,7 +14,7 @@ module NetworkMetering
       BASE_BUCKETS = %w[intra_region inter_region_t1 excluded_svc].freeze
       TIERED_BUCKETS = %w[inter_region_t2 inter_region_t3 inter_region_t4 inter_region_unknown].freeze
 
-      def self.provided_ids(provider_config = {})
+      def self.provided_ids(provider_config = {}.freeze)
         return BASE_BUCKETS unless provider_config && provider_config["gcp_tier_map"]
         (BASE_BUCKETS + TIERED_BUCKETS).freeze
       end
@@ -26,7 +26,7 @@ module NetworkMetering
         }
       end
 
-      def classify_ranges(ranges, region, provider_config = {})
+      def classify_ranges(ranges, region, provider_config = {}.freeze)
         tier_map = provider_config&.[]("gcp_tier_map")
         IP_VERSION_CIDR_KEYS.transform_values { |cidr_key| classify_version_ranges(ranges, cidr_key, region, tier_map) }
       end

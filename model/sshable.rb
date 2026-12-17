@@ -309,7 +309,7 @@ LOCK
       Net::SSH::HostKeys.new(keys, host, self, options)
     end
 
-    def add(host, key, options = {})
+    def add(host, key, options = {}.freeze)
       new_host_keys << "#{key.ssh_type} #{[key.to_blob].pack("m0")}"
     end
   end

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::PrivateSubnet < Serializers::Base
-  def self.serialize_internal(ps, options = {})
+  def self.serialize_internal(ps, options = {}.freeze)
     {
       id: ps.ubid,
       name: ps.name,

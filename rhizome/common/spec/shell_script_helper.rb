@@ -7,7 +7,7 @@ module ShellScriptHelper
   Result = Struct.new(:out, :err, :status, :calls)
 
   # Each stub logs its name and arguments to calls, then runs its body
-  def run_script(path, *args, stubs: {})
+  def run_script(path, *args, stubs: {}.freeze)
     script = File.expand_path("../../#{path}", __dir__)
     Dir.mktmpdir do |bin|
       calls = File.join(bin, "calls")

@@ -43,12 +43,12 @@ RSpec.describe Prog::Postgres::AuditResourceCollation do
 
   # Stubs the details query for one database. Each row is [kind, name,
   # collation, provider, locale, ctype, deterministic, unique, size_bytes].
-  def stub_details(sshable, dbname, rows = [])
+  def stub_details(sshable, dbname, rows = [].freeze)
     expect(sshable).to receive(:_cmd).with(cmd_for(dbname), stdin: described_class::DETAILS_SQL).and_return(rows.map { it.join(",") }.join("\n") + "\n")
   end
 
   # Stubs the case-mapping query for one database. Each row is [kind, object, source].
-  def stub_ctype(sshable, dbname, rows = [])
+  def stub_ctype(sshable, dbname, rows = [].freeze)
     expect(sshable).to receive(:_cmd).with(cmd_for(dbname), stdin: described_class::CTYPE_SQL).and_return(rows.map { it.join(",") }.join("\n") + "\n")
   end
 

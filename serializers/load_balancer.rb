@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::LoadBalancer < Serializers::Base
-  def self.serialize_internal(lb, options = {})
+  def self.serialize_internal(lb, options = {}.freeze)
     base = {
       id: lb.ubid,
       name: lb.name,

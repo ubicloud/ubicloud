@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::PostgresUpgrade < Serializers::Base
-  def self.serialize_internal(postgres_resource, options = {})
+  def self.serialize_internal(postgres_resource, options = {}.freeze)
     failure = postgres_resource.upgrade_failure
     {
       current_version: postgres_resource.version,

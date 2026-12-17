@@ -4,7 +4,7 @@ require "excon"
 require "json"
 
 class OtelBatcher
-  def initialize(endpoint, default_resource_attrs: {}, flush_interval: 0.5, max_batch_size: 5)
+  def initialize(endpoint, default_resource_attrs: {}.freeze, flush_interval: 0.5, max_batch_size: 5)
     @flush_interval = flush_interval
     @max_batch_size = max_batch_size
     @input_queue = Queue.new

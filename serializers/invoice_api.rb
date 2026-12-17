@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::InvoiceApi < Serializers::Base
-  def self.serialize_internal(inv, options = {})
+  def self.serialize_internal(inv, options = {}.freeze)
     content = inv.content
     h = {
       status: inv.status,

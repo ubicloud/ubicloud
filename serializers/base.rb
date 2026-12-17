@@ -34,7 +34,7 @@ module Serializers
       end
     end
 
-    def self.serialize_internal(object, options = {})
+    def self.serialize_internal(object, options = {}.freeze)
       raise NoMethodError
     end
   end

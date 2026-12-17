@@ -118,7 +118,7 @@ module Util
     raise CloverError.new(400, "InvalidRequest", "Invalid email address used")
   end
 
-  def self.aws_tags(name, additional_tags = {})
+  def self.aws_tags(name, additional_tags = {}.freeze)
     [{key: "Ubicloud", value: Config.provider_resource_tag_value}, {key: "Name", value: name}].concat(additional_tags.map { |k, v| {key: k.to_s, value: v.to_s} })
   end
 

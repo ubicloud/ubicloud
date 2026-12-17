@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::PrivateLinkService < Serializers::Base
-  def self.serialize_internal(pls, options = {})
+  def self.serialize_internal(pls, options = {}.freeze)
     base = {
       id: pls.ubid,
       name: pls.name,
