@@ -29,6 +29,8 @@ class Prog::Test::GithubRunner < Prog::Test::Base
       location = Location.create_with_id(Config.github_runner_gcp_location_id, name: "gcp-europe-west3", provider: "gcp", project_id: service_project.id, display_name: "gcp-e2e", ui_name: "gcp-e2e", visible: true)
       Prog::Test::Base.ensure_gcp_e2e_credential(location)
       Prog::Vnet::SubnetNexus.assemble(service_project.id, name: PrivateSubnet::GCP_GITHUB_RUNNER_SUBNET_NAME, location_id: location.id, ipv4_range_size: 16, allow_only_ssh: true, id: Config.github_runner_gcp_private_subnet_id)
+    else
+      customer_project.set_ff_no_alien_runners(true)
     end
 
     cache_proxy_urls = {}
