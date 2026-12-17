@@ -1351,7 +1351,7 @@ class CloverAdmin < Roda
     metal
   ].freeze
 
-  SETUP_VM_HOST_PROVIDERS = HostProvider::API_PROVIDER_NAMES
+  SETUP_VM_HOST_PROVIDERS = [*HostProvider::API_PROVIDER_NAMES, HostProvider::BACLOUD_PROVIDER_NAME].freeze
   SETUP_VM_HOST_CUSTOM_KERNELS = Prog::Vm::HostNexus::CUSTOM_KERNELS.keys.map(&:last).uniq.freeze
 
   plugin :autoforme do
@@ -2209,7 +2209,7 @@ class CloverAdmin < Roda
         custom_kernel_version = typecast_params.nonempty_str("custom_kernel_version")
 
         hosts = hosts_input.lines.map(&:strip).reject(&:empty?).map do |line|
-          unless /\A(?<server_identifier>[^,\s]+)\s*,\s*(?<host>[^,\s]+)\z/ =~ line
+          unless /\A(?<server_identifier>[^,\s]+)\s*,\s*(?<host>[^,\s]+)(?:\s*,\s*(?<ipv4_subnet>[^,\s]+))?(?:\s*,\s*(?<net6>[^,\s]+))?\z/ =~ line
             fail CloverError.new(400, "InvalidRequest", "invalid host line: #{line}")
           end
 
@@ -2219,23 +2219,41 @@ class CloverAdmin < Roda
             fail CloverError.new(400, "InvalidRequest", "invalid IPv4 address: #{host}")
           end
 
-          [server_identifier, host, VmHost.generate_uuid]
+          if ipv4_subnet
+            begin
+              ipv4_subnet = NetAddr::IPv4Net.parse(ipv4_subnet).to_s
+            rescue NetAddr::ValidationError
+              fail CloverError.new(400, "InvalidRequest", "invalid IPv4 subnet: #{ipv4_subnet}")
+            end
+          end
+
+          if net6
+            begin
+              net6 = NetAddr::IPv6Net.parse(net6).to_s
+            rescue NetAddr::ValidationError
+              fail CloverError.new(400, "InvalidRequest", "invalid IPv6 subnet: #{net6}")
+            end
+          end
+
+          [server_identifier, host, ipv4_subnet, net6, VmHost.generate_uuid]
         end
 
-        hosts.each do |server_identifier, _, id|
-          HostProvider.new do |hp|
-            hp.id = id
-            hp.provider_name = provider_name
-            hp.server_identifier = server_identifier
-          end.api.set_server_name(UBID.to_ubid(id))
+        if HostProvider::API_PROVIDER_NAMES.include?(provider_name)
+          hosts.each do |server_identifier, _, _, _, id|
+            HostProvider.new do |hp|
+              hp.id = id
+              hp.provider_name = provider_name
+              hp.server_identifier = server_identifier
+            end.api.set_server_name(UBID.to_ubid(id))
+          end
         end
 
         started = DB.ignore_duplicate_queries do
           DB.transaction do
-            hosts.map do |server_identifier, host, id|
+            hosts.map do |server_identifier, host, ipv4_subnet, net6, id|
               st = Prog::Vm::HostNexus.assemble(host, location_id:, family:, provider_name:,
                 server_identifier:, vhost_block_backend_version:, default_boot_images:, install_os:,
-                id:, set_server_name: false, custom_kernel_version:)
+                id:, set_server_name: false, custom_kernel_version:, ipv4_subnets: Array(ipv4_subnet), net6:)
               "#{st.ubid} (#{provider_name} #{server_identifier})"
             end
           end

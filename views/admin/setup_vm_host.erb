@@ -25,7 +25,7 @@ end %>
     <p class="rollout-desc">Create host records and start a HostNexus strand to prepare each server.</p>
 
     <% form({method: "post", id: "setup-vm-host", class: "rollout-form"}, button: "Setup VM Hosts", wrapper: :div) do |f| %>
-      <%== f.input(:textarea, key: :hosts, label: "Hosts", required: true, rows: 4, placeholder: "One host per line as serverID,IPv4. For example:\n2345678,1.2.3.4\n2345679,1.2.3.5") %>
+      <%== f.input(:textarea, key: :hosts, label: "Hosts", required: true, rows: 6, placeholder: "One host per line in this format. The last two fields are optional:\nServer ID,IPv4,IPv4 subnet,IPv6 subnet\nFor example:\n2345678,1.2.3.4\n2345679,1.2.3.5,5.6.7.0/28,2a01:4f8::/64") %>
       <%== f.input(:select, key: :location_id, label: "Location", required: true, add_blank: true, options: Location.exclude(provider: %w[aws gcp]).order(:name).select_map([:name, :id]).each { it[1] = UBID.to_ubid(it[1]) }, value: UBID.to_ubid(Location::GITHUB_RUNNERS_ID)) %>
       <%== f.input(:select, key: :family, label: "Family", required: true, options: %w[standard premium], value: "standard") %>
       <%== f.input(:select, key: :provider_name, label: "Provider", required: true, add_blank: true, options: SETUP_VM_HOST_PROVIDERS, value: HostProvider::HETZNER_PROVIDER_NAME) %>

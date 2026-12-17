@@ -3676,7 +3676,7 @@ RSpec.describe CloverAdmin do
       location_options = find_by_id("location_id").all("option").map(&:text)
       expect(location_options).to include("hetzner-fsn1", "leaseweb-wdc02")
       expect(location_options).not_to include("us-east-1")
-      expect(find_by_id("provider_name").all("option").map(&:text)).to eq ["", "hetzner", "leaseweb", "leaseweb-eu"]
+      expect(find_by_id("provider_name").all("option").map(&:text)).to eq ["", "hetzner", "leaseweb", "leaseweb-eu", "bacloud"]
       expect(find_by_id("custom_kernel_version").all("option").map(&:text)).to eq ["", "6.8.0-151.151+ubi1"]
       expect(page).to have_select("Location", selected: "github-runners")
       expect(page).to have_select("Provider", selected: "hetzner")
@@ -3758,6 +3758,37 @@ RSpec.describe CloverAdmin do
       expect([vmh1.location_id, vmh2.location_id]).to eq [Location::GITHUB_RUNNERS_ID] * 2
     end
 
+    it "allows setting up bacloud vm hosts with ipv4 subnet and net6" do
+      fill_in "Hosts", with: "12345,1.2.3.4,5.6.7.8/28,2a01:4f8:10a::/64\n54321,1.2.3.5,5.6.8.0/30"
+      select "premium", from: "Family"
+      select "bacloud", from: "Provider"
+      click_button "Setup VM Hosts"
+
+      vmh1 = VmHost.first(sshable: Sshable.where(host: "1.2.3.4"))
+      vmh2 = VmHost.first(sshable: Sshable.where(host: "1.2.3.5"))
+      expect(page).to have_flash_notice("VM host setup started: #{vmh1.ubid} (bacloud 12345), #{vmh2.ubid} (bacloud 54321)")
+      expect(vmh1.provider_name).to eq "bacloud"
+      expect(vmh1.provider.server_identifier).to eq "12345"
+      expect(vmh1.assigned_subnets.map { it.cidr.to_s }).to contain_exactly("1.2.3.4/32", "5.6.7.0/28")
+      expect(vmh1.net6.to_s).to eq "2a01:4f8:10a::/64"
+      expect(vmh2.assigned_subnets.map { it.cidr.to_s }).to contain_exactly("1.2.3.5/32", "5.6.8.0/30")
+      expect(vmh2.net6).to be_nil
+    end
+
+    it "raises error for an invalid ipv4 subnet or net6" do
+      {
+        "12345,1.2.3.4,2a01::/64" => "invalid IPv4 subnet: 2a01::/64",
+        "12345,1.2.3.4,not-a-subnet" => "invalid IPv4 subnet: not-a-subnet",
+        "12345,1.2.3.4,5.6.7.0/28,5.6.8.0/28" => "invalid IPv6 subnet: 5.6.8.0/28",
+      }.each do |line, message|
+        visit "/setup-vm-host"
+        fill_in "Hosts", with: line
+        select "bacloud", from: "Provider"
+        expect { click_button "Setup VM Hosts" }.to raise_error(CloverError, message)
+      end
+      expect(VmHost.count).to eq 0
+    end
+
     it "raises error for an address that is not IPv4" do
       %w[not-an-ip 2a01::1].each do |host|
         visit "/setup-vm-host"
@@ -3770,7 +3801,7 @@ RSpec.describe CloverAdmin do
     end
 
     it "raises error for a malformed host line" do
-      ["1.2.3.4", ",1.2.3.4", "12345,1.2.3.4,extra"].each do |line|
+      ["1.2.3.4", ",1.2.3.4", "12345,1.2.3.4,5.6.7.0/28,2a01::/64,extra"].each do |line|
         visit "/setup-vm-host"
         fill_in "Hosts", with: "12345,1.2.3.5\n#{line}"
         select "hetzner-fsn1", from: "Location"
