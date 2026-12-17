@@ -587,6 +587,7 @@ RSpec.describe Prog::Vm::HostNexus do
         "LearnPci",
         "LearnStorage",
         "SetupCsumGuard",
+        "SetupKtlsGuard",
         "SetupLogLimits",
         "SetupNftables",
         "SetupNodeExporter",
@@ -596,6 +597,8 @@ RSpec.describe Prog::Vm::HostNexus do
       ])
       csum_guard = Strand.first(parent_id: st.id, prog: "SetupCsumGuard")
       expect(csum_guard.stack.first["enable"]).to be true
+      ktls_guard = Strand.first(parent_id: st.id, prog: "SetupKtlsGuard")
+      expect(ktls_guard.stack.first["enable"]).to be true
     end
 
     it "sets up the ndp proxy when the host needs ndp" do
@@ -890,6 +893,34 @@ RSpec.describe Prog::Vm::HostNexus do
       nx.incr_enable_csum_guard
       nx.incr_disable_csum_guard
       expect { nx.wait }.to hop("enable_csum_guard")
+    end
+
+    it "decrements enable_ktls_guard and pushes the setup program to install the guard" do
+      st.update(label: "wait")
+      nx.incr_enable_ktls_guard
+      expect { nx.wait }.to hop("start", "SetupKtlsGuard") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => true, "link" => ["Vm::HostNexus", "wait"])
+      }
+      expect(vm_host.enable_ktls_guard_set?).to be false
+    end
+
+    it "decrements disable_ktls_guard and pushes the setup program to uninstall the guard" do
+      st.update(label: "wait")
+      nx.incr_disable_ktls_guard
+      expect { nx.wait }.to hop("start", "SetupKtlsGuard") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => false, "link" => ["Vm::HostNexus", "wait"])
+      }
+      expect(vm_host.disable_ktls_guard_set?).to be false
+    end
+
+    it "enables the kTLS guard before disabling it when both are set" do
+      nx.incr_enable_ktls_guard
+      nx.incr_disable_ktls_guard
+      expect { nx.wait }.to hop("start", "SetupKtlsGuard") { |hop|
+        expect(hop.strand_update_args[:stack].first).to include("enable" => true)
+      }
+      expect(vm_host.enable_ktls_guard_set?).to be false
+      expect(vm_host.disable_ktls_guard_set?).to be true
     end
 
     it "hops to enable_veth_gro when needed" do

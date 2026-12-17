@@ -120,6 +120,7 @@ class Prog::Vm::HostNexus < Prog::Base
     bud Prog::SetupNdpProxy if vm_host.ndp_needed
     bud Prog::SetupNodeExporter
     bud Prog::SetupCsumGuard, {"enable" => true}
+    bud Prog::SetupKtlsGuard, {"enable" => true}
     hop_wait_prep
   end
 
@@ -480,6 +481,18 @@ TIMER
     # guard.
     when_disable_csum_guard_set? do
       hop_disable_csum_guard
+    end
+
+    when_enable_ktls_guard_set? do
+      decr_enable_ktls_guard
+      push Prog::SetupKtlsGuard, {"enable" => true}
+    end
+
+    # Checked after enable, so a host with both set ends up without the
+    # guard.
+    when_disable_ktls_guard_set? do
+      decr_disable_ktls_guard
+      push Prog::SetupKtlsGuard, {"enable" => false}
     end
 
     when_enable_veth_gro_set? do
