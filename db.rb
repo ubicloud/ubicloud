@@ -75,6 +75,10 @@ DB.extension :index_caching
 DB.load_schema_cache?("cache/schema.cache")
 DB.load_index_cache?("cache/index.cache")
 
+DB.extension :connection_validator
+# Shorter than any idle timeout between the process and the database
+DB.pool.connection_validation_timeout = 300
+
 DB.extension :temporarily_release_connection if ENV["SHARED_CONNECTION"] == "1"
 DB.extension :query_blocker if Config.frozen_test?
 
