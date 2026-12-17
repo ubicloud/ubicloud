@@ -1821,7 +1821,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
   describe "#prevent_destroy" do
     it "registers a deadline and naps while preventing" do
       expect(nx).to receive(:register_deadline)
-      expect { nx.prevent_destroy }.to nap(30)
+      expect { nx.prevent_destroy }.to nap(86401)
     end
   end
 

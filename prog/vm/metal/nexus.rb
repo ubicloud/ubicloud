@@ -583,8 +583,9 @@ class Prog::Vm::Metal::Nexus < Prog::Base
   end
 
   label def prevent_destroy
-    register_deadline("destroy", 24 * 60 * 60, message: "finish destroying")
-    nap 30
+    deadline = 24 * 60 * 60
+    register_deadline("destroy", deadline, message: "finish destroying")
+    nap(deadline + 1)
   end
 
   label def destroy
