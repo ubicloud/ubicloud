@@ -3676,7 +3676,7 @@ RSpec.describe CloverAdmin do
       location_options = find_by_id("location_id").all("option").map(&:text)
       expect(location_options).to include("hetzner-fsn1", "leaseweb-wdc02")
       expect(location_options).not_to include("us-east-1")
-      expect(find_by_id("provider_name").all("option").map(&:text)).to eq ["", "hetzner", "leaseweb", "leaseweb-eu", "bacloud"]
+      expect(find_by_id("provider_name").all("option").map(&:text)).to eq ["", "hetzner", "leaseweb", "leaseweb-eu", "bacloud", "servernet"]
       expect(find_by_id("custom_kernel_version").all("option").map(&:text)).to eq ["", "6.8.0-151.151+ubi1"]
       expect(page).to have_select("Location", selected: "github-runners")
       expect(page).to have_select("Provider", selected: "hetzner")
@@ -3773,6 +3773,22 @@ RSpec.describe CloverAdmin do
       expect(vmh1.net6.to_s).to eq "2a01:4f8:10a::/64"
       expect(vmh2.assigned_subnets.map { it.cidr.to_s }).to contain_exactly("1.2.3.5/32", "5.6.8.0/30")
       expect(vmh2.net6).to be_nil
+      expect([vmh1.ipv6_disabled, vmh2.ipv6_disabled]).to eq [false, false]
+    end
+
+    it "allows setting up servernet vm hosts with ipv6 disabled" do
+      fill_in "Hosts", with: "12345,1.2.3.4,5.6.7.0/28"
+      select "servernet", from: "Provider"
+      check "IPv6 Disabled"
+      click_button "Setup VM Hosts"
+
+      st = Strand.first(prog: "Vm::HostNexus")
+      vmh = VmHost[st.id]
+      expect(page).to have_flash_notice("VM host setup started: #{st.ubid} (servernet 12345)")
+      expect(vmh.provider_name).to eq "servernet"
+      expect(vmh.ipv6_disabled).to be true
+      expect(vmh.net6).to be_nil
+      expect(vmh.assigned_subnets.map { it.cidr.to_s }).to contain_exactly("1.2.3.4/32", "5.6.7.0/28")
     end
 
     it "raises error for an invalid ipv4 subnet or net6" do
