@@ -78,6 +78,11 @@ RSpec.describe Prog::Test::GithubRunner do
       expect(strand.stack.first["labels"]).to eq(["ubicloud-standard-2-ubuntu-2204", "ubicloud-standard-2-ubuntu-2404"])
     end
 
+    it "keeps metal runners off alien clouds" do
+      described_class.assemble([{"name" => "github_runner_ubuntu_2204"}])
+      expect(GithubInstallation.first.project.get_ff_no_alien_runners).to be(true)
+    end
+
     it "stores boot images and vm host id to download on the metal host" do
       strand = described_class.assemble([
         {"name" => "github_runner_ubuntu_2204", "images" => ["github-ubuntu-2204"]},
