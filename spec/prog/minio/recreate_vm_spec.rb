@@ -321,7 +321,7 @@ RSpec.describe Prog::Minio::RecreateVm do
   describe "#wait_bootstrap_rhizome" do
     it "naps if bootstrap rhizome continues" do
       Strand.create(parent_id: st.id, prog: "BootstrapRhizome", label: "start", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_bootstrap_rhizome }.to nap(120)
+      expect { nx.wait_bootstrap_rhizome }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to create_minio_user if bootstrap rhizome is done" do
@@ -352,7 +352,7 @@ RSpec.describe Prog::Minio::RecreateVm do
   describe "#wait_setup" do
     it "naps if setup continues" do
       Strand.create(parent_id: st.id, prog: "Minio::SetupMinio", label: "install_minio", stack: [{}], lease: Time.now + 10)
-      expect { nx.wait_setup }.to nap(120)
+      expect { nx.wait_setup }.to nap(Strand::REAP_NAP)
     end
 
     it "hops to start_minio if setup is done" do
