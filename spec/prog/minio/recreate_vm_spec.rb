@@ -233,7 +233,7 @@ RSpec.describe Prog::Minio::RecreateVm do
     it "fails if the host has no vhost block backend with archive support" do
       stub_info([server_info(0)])
       backend.update(allocation_weight: 0)
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
+      create_vhost_block_backend(vm_host_id: vm_host.id, version: "v0.4.0")
 
       expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no vhost block backend with archive support")
       expect(minio_server.reload.vm_id).to eq vm.id
@@ -267,19 +267,6 @@ RSpec.describe Prog::Minio::RecreateVm do
       expect(minio_server.reload.vm_id).to eq vm.id
     end
 
-    it "uses an spdk installation when the host has no vhost block backend" do
-      stub_info([server_info(0)])
-      vm.vm_storage_volumes_dataset.update(track_written: false)
-      backend.destroy
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
-
-      described_class.assemble(minio_server.id)
-
-      new_vm = minio_server.reload.vm
-      expect(new_vm.id).not_to eq vm.id
-      expect(new_vm.vm_storage_volumes_dataset.select_map(:track_written)).to all(be false)
-    end
-
     it "fails if a machine image boot has no vhost block backend with archive support" do
       stub_info([server_info(0)])
       mi_project = Project.create(name: "machine-images-service-project")
@@ -288,7 +275,7 @@ RSpec.describe Prog::Minio::RecreateVm do
       boot_image.destroy
       vm.vm_storage_volumes_dataset.update(track_written: false)
       backend.update(allocation_weight: 0)
-      SpdkInstallation.create(vm_host_id: vm_host.id, version: "v1", allocation_weight: 100)
+      create_vhost_block_backend(vm_host_id: vm_host.id, version: "v0.4.0")
 
       expect { described_class.assemble(minio_server.id) }.to raise_error(RuntimeError, "#{vm_host.ubid} has no vhost block backend with archive support")
     end

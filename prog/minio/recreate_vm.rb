@@ -86,8 +86,7 @@ class Prog::Minio::RecreateVm < Prog::Base
     if !uses_machine_image && vm_host.boot_images_dataset.where(name: new_vm.boot_image).exclude(activated_at: nil).empty?
       fail "#{vm_host.ubid} has no activated #{new_vm.boot_image} boot image"
     end
-    if vm_host.vhost_block_backends_dataset.exclude(allocation_weight: 0).empty? &&
-        vm_host.spdk_installations_dataset.sum(:allocation_weight).to_i.zero?
+    if vm_host.vhost_block_backends_dataset.exclude(allocation_weight: 0).empty?
       fail "#{vm_host.ubid} has no storage backend with a non-zero allocation weight"
     end
     if (uses_machine_image || volumes.any?(&:track_written)) &&
