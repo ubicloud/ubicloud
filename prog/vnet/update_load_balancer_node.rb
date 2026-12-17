@@ -60,10 +60,12 @@ class Prog::Vnet::UpdateLoadBalancerNode < Prog::Base
         port = vm_port.load_balancer_port
         ipv4_map_def = generate_lb_map_defs_ipv4(port)
         modulo = ipv4_map_def.count
-        <<-IPV4_PREROUTING
+        public_ipv4_rules = <<-PUBLIC_IPV4_RULES if public_ipv4
 ip daddr #{public_ipv4} tcp dport #{port.src_port} meta mark set 0x00B1C100D
 ip daddr #{public_ipv4} tcp dport #{port.src_port} ct state established,related,new counter dnat to #{balance_mode_ip4} mod #{modulo} map { #{ipv4_map_def.join(", ")} }
-ip daddr #{private_ipv4} tcp dport #{port.src_port} ct state established,related,new counter dnat to #{private_ipv4}:#{port.dst_port}
+        PUBLIC_IPV4_RULES
+        <<-IPV4_PREROUTING
+#{public_ipv4_rules}ip daddr #{private_ipv4} tcp dport #{port.src_port} ct state established,related,new counter dnat to #{private_ipv4}:#{port.dst_port}
         IPV4_PREROUTING
       end.join("\n")
     end
@@ -94,6 +96,8 @@ ip6 daddr #{private_ipv6} tcp dport #{port.src_port} ct state established,relate
       end
     end.join("\n")
 
+    basic_nat_prerouting, basic_nat_postrouting = generate_basic_nat_rules(public_ipv4, private_ipv4)
+
     <<TEMPLATE
 table ip nat;
 delete table ip nat;
@@ -116,7 +120,7 @@ table inet nat {
 #{ipv6_prerouting}
 
     # Basic NAT for public IPv4 to private IPv4
-    ip daddr #{public_ipv4} dnat to #{private_ipv4}
+#{basic_nat_prerouting}
   }
 
   chain postrouting {
@@ -125,8 +129,7 @@ table inet nat {
 #{ipv6_postrouting_rule}
 
     # Basic NAT for private IPv4 to public IPv4
-    ip saddr #{private_ipv4} ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } snat to #{public_ipv4}
-    ip saddr #{private_ipv4} ip daddr #{private_ipv4} snat to #{public_ipv4}
+#{basic_nat_postrouting}
   }
 }
 TEMPLATE
@@ -166,7 +169,23 @@ TEMPLATE
     end
   end
 
+  # A VM without a public IPv4 address has nothing to translate to or from, and
+  # nft rejects the whole ruleset if a rule has an empty address.
+  def generate_basic_nat_rules(public_ipv4, private_ipv4)
+    return ["", ""] unless public_ipv4
+
+    [
+      "    ip daddr #{public_ipv4} dnat to #{private_ipv4}",
+      <<-POSTROUTING.chomp,
+    ip saddr #{private_ipv4} ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } snat to #{public_ipv4}
+    ip saddr #{private_ipv4} ip daddr #{private_ipv4} snat to #{public_ipv4}
+      POSTROUTING
+    ]
+  end
+
   def generate_nat_rules(current_public_ipv4, current_private_ipv4)
+    prerouting, postrouting = generate_basic_nat_rules(current_public_ipv4, current_private_ipv4)
+
     <<NAT
 table ip nat;
 delete table ip nat;
@@ -175,12 +194,11 @@ delete table inet nat;
 table ip nat {
   chain prerouting {
     type nat hook prerouting priority dstnat; policy accept;
-    ip daddr #{current_public_ipv4} dnat to #{current_private_ipv4}
+#{prerouting}
   }
   chain postrouting {
     type nat hook postrouting priority srcnat; policy accept;
-    ip saddr #{current_private_ipv4} ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } snat to #{current_public_ipv4}
-    ip saddr #{current_private_ipv4} ip daddr #{current_private_ipv4} snat to #{current_public_ipv4}
+#{postrouting}
   }
 }
 NAT
