@@ -930,6 +930,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect { nx.start }.to hop("wait_allocation_slot")
     end
 
+    it "hops to wait_concurrency_limit if the runner would put a hard limited project over its quota" do
+      project.set_ff_hard_runner_concurrency_limit(true)
+      project.add_quota(quota_id: ProjectQuota.default_quotas["GithubRunnerVCpu"]["id"], value: 6)
+      described_class.assemble(installation, repository_name: "test-repo", label: "ubicloud-standard-4").update(label: "wait")
+
+      expect { nx.start }.to hop("wait_concurrency_limit")
+    end
+
     it "hops to apply_custom_label_quota if there is capacity and the label is a custom label" do
       GithubCustomLabel.create(installation_id: installation.id, name: "custom-label-1", alias_for: "ubicloud-standard-4", concurrent_runner_count_limit: 10, allocated_runner_count: 0)
       expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(true)
@@ -1021,7 +1029,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       end
 
       it "waits if the project has a hard concurrency limit" do
-        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        project.add_quota(quota_id: ProjectQuota.default_quotas["GithubRunnerVCpu"]["id"], value: 2)
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
         project.set_ff_hard_runner_concurrency_limit(true)
         expect { nx.wait_concurrency_limit }.to nap.and change { admissions("hard_concurrency_limit") }.by(1)
@@ -1449,6 +1457,13 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         aws_runner = GithubRunner.create(installation_id: installation.id, vm_id: aws_vm.id, location_id: location.id, repository_name: "test-repo", label: "ubicloud-standard-30")
         Strand.create_with_id(aws_runner, prog: "Github::GithubRunnerNexus", label: "wait")
 
+        expect { nx.wait_vm }.to nap(10)
+        expect(runner.spill_over_set?).to be(false)
+      end
+
+      it "does not spill over if the runner would put a hard limited project over its alien quota" do
+        project.set_ff_hard_runner_concurrency_limit(true)
+        project.add_quota(quota_id: ProjectQuota.default_quotas["GithubRunnerVCpuAws"]["id"], value: 8)
         expect { nx.wait_vm }.to nap(10)
         expect(runner.spill_over_set?).to be(false)
       end

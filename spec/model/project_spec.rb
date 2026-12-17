@@ -380,6 +380,28 @@ RSpec.describe Project do
     expect(project.current_resource_usage("GithubRunnerVCpuAws")).to eq 0
   end
 
+  it "counts metal, aws, and gcp runners together when the project has a hard concurrency limit" do
+    expect(Config).to receive(:github_runner_aws_location_id).at_least(:once).and_return(Location::HETZNER_HEL1_ID)
+    expect(Config).to receive(:github_runner_gcp_location_id).at_least(:once).and_return(gcp_runner_location.id)
+    gi = GithubInstallation.create(installation_id: 5, name: "e", project_id: project.id, type: "a")
+    [
+      ["ubicloud-standard-2", Location::HETZNER_FSN1_ID],
+      ["ubicloud-standard-4", Location::HETZNER_HEL1_ID],
+      ["ubicloud-standard-8", gcp_runner_location.id],
+      ["ubicloud-standard-2-arm", Location::HETZNER_FSN1_ID],
+      ["ubicloud-standard-16-arm", Location::HETZNER_HEL1_ID],
+    ].each do |label, location_id|
+      vm = create_vm(location_id:, project_id: project.id, name: "vm-#{label}")
+      Prog::Github::GithubRunnerNexus.assemble(gi, repository_name: "a/a", label:).update(label: "wait").subject.update(vm_id: vm.id, location_id:)
+    end
+
+    expect { project.set_ff_hard_runner_concurrency_limit(true) }
+      .to change { project.current_resource_usage("GithubRunnerVCpu") }.from(2).to(14)
+      .and change { project.current_resource_usage("GithubRunnerVCpuArm") }.from(2).to(18)
+    expect(project.current_resource_usage("GithubRunnerVCpuAws")).to eq 4
+    expect(project.current_resource_usage("GithubRunnerVCpuArmAws")).to eq 16
+  end
+
   it "counts no alien vcpu usage when the aws alien location isn't configured" do
     gi = GithubInstallation.create(installation_id: 3, name: "c", project_id: project.id, type: "a")
     vm = create_vm(project_id: project.id, name: "no-alien-vm", vcpus: 2)

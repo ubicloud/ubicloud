@@ -464,14 +464,19 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # is difficult to enforce quotas in the environment with lots of concurrent
     # requests. There are some remedies, but it would require some refactoring
     # that I'm not keen to do at the moment. Although it looks weird, passing 0
-    # as requested_additional_usage keeps the existing behavior.
+    # as requested_additional_usage keeps the existing behavior. Hard limited
+    # projects pass the runner's vCPUs, so their last runner stays within the limit.
     resource_type = x64? ? "GithubRunnerVCpu" : "GithubRunnerVCpuArm"
-    project.quota_available?(resource_type, 0)
+    project.quota_available?(resource_type, requested_quota_vcpus)
   end
 
   def aws_quota_available?
     resource_type = x64? ? "GithubRunnerVCpuAws" : "GithubRunnerVCpuArmAws"
-    project.quota_available?(resource_type, 0)
+    project.quota_available?(resource_type, requested_quota_vcpus)
+  end
+
+  def requested_quota_vcpus
+    project.get_ff_hard_runner_concurrency_limit ? label_data["vcpus"] : 0
   end
 
   # A runner bound for an alien cloud goes to GCP instead of AWS with the
