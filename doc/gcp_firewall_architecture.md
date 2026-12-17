@@ -196,10 +196,11 @@ permanently unmatched, so it would be re-added on every entry and the
 stale removes behind it would never run.
 
 **VM binding**: `UpdateFirewallRules#update_firewall_rules` ensures the
-VM is bound to every `active` tag for firewalls in its effective set
-that have any rules, plus the subnet's `active` tag. Firewalls with
-zero rules are intentionally skipped; binding their tag would have no
-matching policy rule and just consume one of the 10 per-VM tag slots.
+VM is bound to the `active` tag of every firewall in its effective
+set, plus the subnet's `active` tag. A firewall with zero rules is
+bound too: rule edits only resync the VPC policy and never re-run the
+per-VM binding, so a tag skipped while the firewall is empty would
+leave its first rule matching no VM.
 
 ## Worked Example: Multi-VM, Multi-Firewall
 
@@ -411,8 +412,8 @@ were broken.
 
 `update_firewall_rules` maintains the VM's binding set in three steps:
 
-1. **Build the desired set** (firewall tags from `vm.firewalls` whose
-   firewall has any rules, plus the subnet `active` tag).
+1. **Build the desired set** (firewall tags from `vm.firewalls`, plus
+   the subnet `active` tag).
 2. **Attempt every desired binding unconditionally.** The code does not
    pre-diff against `list_tag_bindings`: the read-side list view is
    eventually consistent against an independent replica from the write

@@ -7,15 +7,14 @@ class Prog::Vnet::Gcp::UpdateFirewallRules < Prog::Base
   subject_is :vm
 
   # Namespaced names (project_id/tag_key_short_name/tag_value_short_name)
-  # of the tag values a VM needs: one per firewall with rules, and the
-  # subnet "active" tag, without which the VPC-wide DENY rules
-  # (65531-65534) would block all private egress from the VM. Namespaced
-  # names are deterministic from project_id + firewall.ubid + subnet.ubid,
-  # so the VM side needs neither a DB column nor a CRM lookup to resolve
-  # them.
+  # of the tag values a VM needs: one per firewall, and the subnet
+  # "active" tag, without which the VPC-wide DENY rules (65531-65534)
+  # would block all private egress from the VM. Namespaced names are
+  # deterministic from project_id + firewall.ubid + subnet.ubid, so the
+  # VM side needs neither a DB column nor a CRM lookup to resolve them.
   def self.desired_tag_values(vm, project_id)
-    tag_values = vm.firewalls(eager: :firewall_rules).filter_map do |fw|
-      "#{project_id}/ubicloud-fw-#{fw.ubid}/#{GcpFirewallPolicy::TAG_VALUE}" if fw.firewall_rules.any?
+    tag_values = vm.firewalls.map do |fw|
+      "#{project_id}/ubicloud-fw-#{fw.ubid}/#{GcpFirewallPolicy::TAG_VALUE}"
     end
     tag_values << "#{project_id}/ubicloud-subnet-#{vm.user_nic.private_subnet.ubid}/#{GcpFirewallPolicy::TAG_VALUE}"
   end

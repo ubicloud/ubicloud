@@ -149,16 +149,17 @@ RSpec.describe Prog::Vnet::Gcp::UpdateFirewallRules do
       expect(bound).to contain_exactly(fw_tag_value_name, subnet_tag_value_name)
     end
 
-    it "omits firewalls with no rules (infrastructure exists but binding is pointless)" do
+    it "binds the tag of a firewall with no rules" do
       fw_rule.destroy
 
-      # Only subnet tag should be bound (firewall has no rules -> not bound).
-      expect(regional_crm_client).to receive(:create_tag_binding).once do |binding|
-        expect(binding.tag_value_namespaced_name).to eq(subnet_tag_value_name)
+      bound = []
+      expect(regional_crm_client).to receive(:create_tag_binding).twice do |binding|
+        bound << binding.tag_value_namespaced_name
         instance_double(Google::Apis::CloudresourcemanagerV3::Operation, done?: true, name: "bind-op", error: nil)
       end
 
       expect { nx.update_firewall_rules }.to hop("wait_sshable", "Vm::Gcp::Nexus")
+      expect(bound).to contain_exactly(fw_tag_value_name, subnet_tag_value_name)
     end
 
     it "binds tags for multiple firewalls attached to the same VM" do
@@ -422,7 +423,15 @@ RSpec.describe Prog::Vnet::Gcp::UpdateFirewallRules do
   end
 
   describe ".desired_tag_values" do
-    it "names the tag of each firewall with rules and the subnet tag, namespaced by project" do
+    it "names the tag of each firewall and the subnet tag, namespaced by project" do
+      expect(described_class.desired_tag_values(vm, "test-gcp-project")).to eq([
+        "test-gcp-project/ubicloud-fw-#{firewall.ubid}/active",
+        "test-gcp-project/ubicloud-subnet-#{ps.ubid}/active",
+      ])
+    end
+
+    it "names the tag of a firewall with no rules" do
+      firewall.firewall_rules_dataset.destroy
       expect(described_class.desired_tag_values(vm, "test-gcp-project")).to eq([
         "test-gcp-project/ubicloud-fw-#{firewall.ubid}/active",
         "test-gcp-project/ubicloud-subnet-#{ps.ubid}/active",
