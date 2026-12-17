@@ -100,6 +100,8 @@ end
 #  disk_index               | integer | NOT NULL
 #  key_encryption_key_1_id  | uuid    |
 #  key_encryption_key_2_id  | uuid    |
+#  spdk_installation_id     | uuid    |
+#  use_bdev_ubi             | boolean | NOT NULL DEFAULT false
 #  storage_device_id        | uuid    |
 #  boot_image_id            | uuid    |
 #  max_read_mbytes_per_sec  | integer |
@@ -119,6 +121,7 @@ end
 #  vm_storage_volume_key_encryption_key_2_id_not_null_idx  | btree (key_encryption_key_2_id) WHERE key_encryption_key_2_id IS NOT NULL
 #  vm_storage_volume_machine_image_version_id_not_null_idx | btree (machine_image_version_id) WHERE machine_image_version_id IS NOT NULL
 #  vm_storage_volume_remote_storage_server_id_not_null_idx | btree (remote_storage_server_id) WHERE remote_storage_server_id IS NOT NULL
+#  vm_storage_volume_spdk_installation_id_index            | btree (spdk_installation_id)
 #  vm_storage_volume_storage_device_id_index               | btree (storage_device_id)
 #  vm_storage_volume_vhost_block_backend_id_index          | btree (vhost_block_backend_id)
 # Check constraints:
@@ -132,6 +135,7 @@ end
 #  vm_storage_volume_machine_image_version_id_fkey | (machine_image_version_id) REFERENCES machine_image_version(id)
 #  vm_storage_volume_network_volume_id_fkey        | (network_volume_id) REFERENCES network_volume(id)
 #  vm_storage_volume_remote_storage_server_id_fkey | (remote_storage_server_id) REFERENCES remote_storage_server(id)
+#  vm_storage_volume_spdk_installation_id_fkey     | (spdk_installation_id) REFERENCES spdk_installation(id)
 #  vm_storage_volume_storage_device_id_fkey        | (storage_device_id) REFERENCES storage_device(id)
 #  vm_storage_volume_vhost_block_backend_id_fkey   | (vhost_block_backend_id) REFERENCES vhost_block_backend(id)
 #  vm_storage_volume_vm_id_fkey                    | (vm_id) REFERENCES vm(id)
