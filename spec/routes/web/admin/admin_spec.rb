@@ -3704,7 +3704,7 @@ RSpec.describe CloverAdmin do
       check "ubuntu-jammy"
       check "github-ubuntu-2404"
       select "6.8.0-151.151+ubi1", from: "Custom Kernel"
-      check "Install OS"
+      expect(page).to have_checked_field("Install OS")
       click_button "Setup VM Hosts"
 
       st = Strand.first(prog: "Vm::HostNexus")
@@ -3735,6 +3735,7 @@ RSpec.describe CloverAdmin do
       select "premium", from: "Family"
       select "hetzner", from: "Provider"
       fill_in "Vhost Block Backend Version", with: "v0.2.2"
+      uncheck "Install OS"
       click_button "Setup VM Hosts"
 
       st = Strand.first(prog: "Vm::HostNexus")
