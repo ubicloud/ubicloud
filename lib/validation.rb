@@ -586,7 +586,7 @@ module Validation
     (memory_gib <= 16) ? 50 : 75
   end
 
-  def self.validate_postgres_restart_sensitive_params(version, user_config, parent: nil, children: [])
+  def self.validate_postgres_restart_sensitive_params(version, user_config, parent: nil, children: [].freeze)
     params = PostgresServer.restart_sensitive_params
     target_values = lambda do |cfg_version, cfg|
       validator = PostgresConfigValidator.new(cfg_version)

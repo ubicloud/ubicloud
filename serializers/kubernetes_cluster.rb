@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::KubernetesCluster < Serializers::Base
-  def self.serialize_internal(kc, options = {})
+  def self.serialize_internal(kc, options = {}.freeze)
     base = {
       id: kc.ubid,
       name: kc.name,

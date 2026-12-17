@@ -44,7 +44,7 @@ RSpec.describe Prog::Vnet::Aws::VpcPeeringNexus do
     st
   end
 
-  def conn(code, id: pcx_id, requester_vpc_id: our_vpc, owner_id: our_account, cidrs: [], dns: true, message: nil, expiration_time: nil)
+  def conn(code, id: pcx_id, requester_vpc_id: our_vpc, owner_id: our_account, cidrs: [].freeze, dns: true, message: nil, expiration_time: nil)
     {
       vpc_peering_connection_id: id,
       status: {code:, message:},

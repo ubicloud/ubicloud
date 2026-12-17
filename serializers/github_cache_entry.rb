@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::GithubCacheEntry < Serializers::Base
-  def self.serialize_internal(cache_entry, options = {})
+  def self.serialize_internal(cache_entry, options = {}.freeze)
     {
       id: cache_entry.ubid,
       installation_name: options[:installation].name,

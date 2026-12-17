@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::PrivateLocation < Serializers::Base
-  def self.serialize_internal(location, options = {})
+  def self.serialize_internal(location, options = {}.freeze)
     {
       id: location.ubid,
       name: location.name,

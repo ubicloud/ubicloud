@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::Nic < Serializers::Base
-  def self.serialize_internal(nic, options = {})
+  def self.serialize_internal(nic, options = {}.freeze)
     {
       id: nic.ubid,
       name: nic.name,

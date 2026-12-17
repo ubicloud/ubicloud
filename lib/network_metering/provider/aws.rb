@@ -19,7 +19,7 @@ module NetworkMetering
         "v6" => {top_key: "ipv6_prefixes", cidr_key: "ipv6_prefix"}.freeze,
       }.freeze
 
-      def self.provided_ids(_provider_config = {})
+      def self.provided_ids(_provider_config = {}.freeze)
         %w[intra_region inter_region_t1 excluded_svc].freeze
       end
 
@@ -27,7 +27,7 @@ module NetworkMetering
         JSON.parse(Excon.get(IP_RANGES_URL, expects: 200).body)
       end
 
-      def classify_ranges(ranges, region, _provider_config = {})
+      def classify_ranges(ranges, region, _provider_config = {}.freeze)
         IP_VERSION_SOURCES.transform_values { |src| classify_version_ranges(ranges[src[:top_key]] || [], src[:cidr_key], region) }
       end
 

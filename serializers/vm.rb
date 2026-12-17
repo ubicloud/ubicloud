@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::Vm < Serializers::Base
-  def self.serialize_internal(vm, options = {})
+  def self.serialize_internal(vm, options = {}.freeze)
     base = {
       id: vm.ubid,
       name: vm.name,

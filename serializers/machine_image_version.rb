@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::MachineImageVersion < Serializers::Base
-  def self.serialize_internal(miv, options = {})
+  def self.serialize_internal(miv, options = {}.freeze)
     metal = miv.metal
     {
       id: miv.ubid,

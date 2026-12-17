@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::FirewallRule < Serializers::Base
-  def self.serialize_internal(firewall_rule, options = {})
+  def self.serialize_internal(firewall_rule, options = {}.freeze)
     {
       id: firewall_rule.ubid,
       cidr: firewall_rule.cidr,

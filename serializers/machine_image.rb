@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::MachineImage < Serializers::Base
-  def self.serialize_internal(mi, options = {})
+  def self.serialize_internal(mi, options = {}.freeze)
     {
       id: mi.ubid,
       name: mi.name,

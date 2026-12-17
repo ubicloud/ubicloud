@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::Postgres < Serializers::Base
-  def self.serialize_internal(pg, options = {})
+  def self.serialize_internal(pg, options = {}.freeze)
     base = {
       id: pg.ubid,
       name: pg.name,

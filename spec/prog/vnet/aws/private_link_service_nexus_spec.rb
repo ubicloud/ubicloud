@@ -54,7 +54,7 @@ RSpec.describe Prog::Vnet::Aws::PrivateLinkServiceNexus do
   end
 
   # What AWS reports for an endpoint service configuration.
-  def service_configuration(service_id: "vpce-svc-0123456789abcdef0", state: "Available", private_dns_name: nil, dns: nil, acceptance_required: true, regions: [], closed_regions: [])
+  def service_configuration(service_id: "vpce-svc-0123456789abcdef0", state: "Available", private_dns_name: nil, dns: nil, acceptance_required: true, regions: [].freeze, closed_regions: [].freeze)
     supported_regions = regions.map { {region: it, service_state: "Available"} } + closed_regions.map { {region: it, service_state: "Closed"} }
     {service_id:, service_name: "com.amazonaws.vpce.us-west-2.#{service_id}", service_state: state,
      acceptance_required:, supported_regions:, private_dns_name:, private_dns_name_configuration: dns}

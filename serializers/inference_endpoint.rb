@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::InferenceEndpoint < Serializers::Base
-  def self.serialize_internal(ie, options = {})
+  def self.serialize_internal(ie, options = {}.freeze)
     {
       id: ie.ubid,
       name: ie.model_name,

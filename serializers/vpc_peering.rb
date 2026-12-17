@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Serializers::VpcPeering < Serializers::Base
-  def self.serialize_internal(vp, options = {})
+  def self.serialize_internal(vp, options = {}.freeze)
     ps = vp.private_subnet
     base = {
       id: vp.ubid,

@@ -29,7 +29,7 @@ class VictoriaMetrics::Client
     response.status == 200
   end
 
-  def import_prometheus(scrape, extra_labels = {})
+  def import_prometheus(scrape, extra_labels = {}.freeze)
     gzipped_data = gzip(scrape.samples)
     timestamp_msec = (scrape.time.to_f * 1000).to_i
 
