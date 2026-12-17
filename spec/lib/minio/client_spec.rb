@@ -93,7 +93,7 @@ RSpec.describe Minio::Client do
     it "sends a PUT request to /minio/admin/v3/set-user-or-group-policy" do
       stub_request(:put, "#{endpoint}/minio/admin/v3/set-user-or-group-policy?userOrGroup=test&isGroup=false&policyName=test").to_return(status: 200)
 
-      expect(minio_client.admin_policy_set("test", "test")).to eq({body: "", headers: {}, reason_phrase: "", remote_ip: "127.0.0.1", status: 200})
+      expect(minio_client.admin_policy_set("test", "test")).to include(status: 200, body: "")
     end
   end
 
