@@ -15,6 +15,15 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     :force_host_id, :keep_ip4, :storage_volumes, :ch_version, :vnuma
   frame_accessor :reason_determined
 
+  def transaction_around_run?
+    case strand.label
+    when "prevent_destroy", "destroy"
+      false
+    else
+      true
+    end
+  end
+
   def vm_name
     @vm_name ||= vm.inhost_name
   end
@@ -579,18 +588,20 @@ class Prog::Vm::Metal::Nexus < Prog::Base
   end
 
   label def destroy
-    decr_destroy
+    start_transaction do
+      decr_destroy
 
-    when_prevent_destroy_set? do
-      Clog.emit("Destroy prevented by the semaphore")
-      hop_prevent_destroy
+      when_prevent_destroy_set? do
+        Clog.emit("Destroy prevented by the semaphore")
+        hop_prevent_destroy
+      end
+
+      # Finish and reap any in-flight KEK rotation before tearing the VM down.
+      reap(nap: 10, fallthrough: :when_idle)
+
+      vm.update(display_state: "deleting")
+      hop_destroy_units
     end
-
-    # Finish and reap any in-flight KEK rotation before tearing the VM down.
-    reap(nap: 10, fallthrough: :when_idle)
-
-    vm.update(display_state: "deleting")
-    hop_destroy_units
   end
 
   label def destroy_units
