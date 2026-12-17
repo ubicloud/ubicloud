@@ -590,7 +590,10 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     reap(nap: 10, fallthrough: :when_idle)
 
     vm.update(display_state: "deleting")
+    hop_destroy_units
+  end
 
+  label def destroy_units
     unless host.nil?
       if vm.gpu_partition
         host.sshable.cmd("sudo host/bin/setup-vm :action :vm_name", action: "delete_gpu_partition", vm_name:)

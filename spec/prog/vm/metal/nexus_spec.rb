@@ -1832,6 +1832,24 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.destroy }.to hop("prevent_destroy")
     end
 
+    it "marks the VM as deleting and hops to destroy_units" do
+      expect { nx.destroy }.to hop("destroy_units")
+        .and change { vm.reload.display_state }.to("deleting")
+    end
+
+    it "waits for an in-flight KEK rotation before tearing the VM down" do
+      create_rotate_kek_strand(create_stale_kek_volume)
+      expect { nx.destroy }.to nap(10)
+    end
+
+    it "reaps a finished KEK rotation and continues destroying" do
+      child = create_rotate_kek_strand(create_stale_kek_volume, finished: true)
+      expect { nx.destroy }.to hop("destroy_units")
+      expect(child).not_to exist
+    end
+  end
+
+  describe "#destroy_units" do
     it "absorbs an already deleted errors as a success" do
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop prep_#{nx.vm_name}", timeout: 10, log: :on_error).and_raise(
         Sshable::SshError.new("stop", "", "Failed to stop prep_#{nx.vm_name}.service: Unit prep_#{nx.vm_name}.service not loaded.", 1, nil),
@@ -1844,14 +1862,14 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       )
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-vm delete #{nx.vm_name}", log: :on_error)
 
-      expect { nx.destroy }.to hop("destroy_slice")
+      expect { nx.destroy_units }.to hop("destroy_slice")
     end
 
     it "raises unexpected prep stop errors" do
       ex = Sshable::SshError.new("stop", "", "unknown error", 1, nil)
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop prep_#{nx.vm_name}", timeout: 10, log: :on_error).and_raise(ex)
 
-      expect { nx.destroy }.to raise_error ex
+      expect { nx.destroy_units }.to raise_error ex
     end
 
     it "raises unexpected vm stop errors" do
@@ -1859,7 +1877,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop prep_#{nx.vm_name}", timeout: 10, log: :on_error)
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop #{nx.vm_name}", timeout: 10, log: :on_error).and_raise(ex)
 
-      expect { nx.destroy }.to raise_error ex
+      expect { nx.destroy_units }.to raise_error ex
     end
 
     it "raises unexpected dnsmasq stop errors" do
@@ -1867,7 +1885,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop prep_#{nx.vm_name}", timeout: 10, log: :on_error)
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop #{nx.vm_name}", timeout: 10, log: :on_error)
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop #{nx.vm_name}-dnsmasq", log: :on_error).and_raise(ex)
-      expect { nx.destroy }.to raise_error ex
+      expect { nx.destroy_units }.to raise_error ex
     end
 
     it "hops when all commands are succeeded" do
@@ -1876,8 +1894,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop #{nx.vm_name}-dnsmasq", log: :on_error)
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-vm delete #{nx.vm_name}", log: :on_error)
 
-      expect { nx.destroy }.to hop("destroy_slice")
-      expect(vm.display_state).to eq("deleting")
+      expect { nx.destroy_units }.to hop("destroy_slice")
       vm_host.reload
       expect(vm_host.used_cores).to eq(1)
       expect(vm_host.used_hugepages_1g).to eq(8)
@@ -1892,7 +1909,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop #{nx.vm_name}-dnsmasq", log: :on_error)
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-vm delete #{nx.vm_name}", log: :on_error)
 
-      expect { nx.destroy }.to hop("destroy_slice")
+      expect { nx.destroy_units }.to hop("destroy_slice")
         .and change { dev.reload.available_storage_gib }.from(500).to(520)
     end
 
@@ -1903,7 +1920,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(sshable).to receive(:_cmd).with("sudo systemctl stop #{nx.vm_name}-dnsmasq", log: :on_error)
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-vm delete_keep_net #{nx.vm_name}", log: :on_error)
 
-      expect { nx.destroy }.to hop("remove_vm_from_load_balancer")
+      expect { nx.destroy_units }.to hop("remove_vm_from_load_balancer")
     end
 
     it "detaches from pci devices" do
@@ -1914,7 +1931,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
 
       pci = PciDevice.create(vm_id: vm.id, vm_host_id: vm_host.id, slot: "01:00.0", device_class: "dc", vendor: "vd", device: "dv", numa_node: 0, iommu_group: 3)
       expect(pci.vm).to eq(vm)
-      expect { nx.destroy }.to hop("destroy_slice")
+      expect { nx.destroy_units }.to hop("destroy_slice")
       expect(pci.reload.vm).to be_nil
     end
 
@@ -1929,7 +1946,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       gp = GpuPartition.create(vm_id: vm.id, vm_host_id: vm_host.id, partition_id: 1, gpu_count: 1)
       DB[:gpu_partitions_pci_devices].insert(gpu_partition_id: gp.id, pci_device_id: pci.id)
 
-      expect { nx.destroy }.to hop("destroy_slice")
+      expect { nx.destroy_units }.to hop("destroy_slice")
         .and change { gp.reload.vm_id }.from(vm.id).to(nil)
     end
 
@@ -1942,7 +1959,7 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       slice = VmHostSlice.create(vm_host_id: vm_host.id, name: "standard", family: "standard", cores: 1, total_cpu_percent: 200, used_cpu_percent: 200, total_memory_gib: 8, used_memory_gib: 8)
       vm.update(vm_host_slice_id: slice.id)
 
-      expect { nx.destroy }.to hop("destroy_slice")
+      expect { nx.destroy_units }.to hop("destroy_slice")
         .and change { [slice.reload.used_cpu_percent, slice.used_memory_gib] }.from([200, 8]).to([0, 0])
     end
 
@@ -1954,27 +1971,14 @@ RSpec.describe Prog::Vm::Metal::Nexus do
 
       vm.cores = 0
 
-      expect { nx.destroy }.to raise_error(RuntimeError, "BUG: Number of cores cannot be zero when VM is runing without a slice")
+      expect { nx.destroy_units }.to raise_error(RuntimeError, "BUG: Number of cores cannot be zero when VM is runing without a slice")
     end
 
     it "skips updating host if host is nil" do
       vm.update(vm_host_id: nil)
       expect(nx).to receive(:host).and_return(nil).at_least(:once)
 
-      expect { nx.destroy }.to hop("destroy_slice")
-    end
-
-    it "waits for an in-flight KEK rotation before tearing the VM down" do
-      create_rotate_kek_strand(create_stale_kek_volume)
-      expect { nx.destroy }.to nap(10)
-    end
-
-    it "reaps a finished KEK rotation and continues destroying" do
-      vm.update(vm_host_id: nil)
-      expect(nx).to receive(:host).and_return(nil).at_least(:once)
-      child = create_rotate_kek_strand(create_stale_kek_volume, finished: true)
-      expect { nx.destroy }.to hop("destroy_slice")
-      expect(child).not_to exist
+      expect { nx.destroy_units }.to hop("destroy_slice")
     end
   end
 
