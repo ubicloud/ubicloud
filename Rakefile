@@ -255,7 +255,9 @@ end
 
 desc "Run monitor smoke test"
 task :monitor_smoke_test do
-  sh(RbConfig.ruby, "spec/monitor_smoke_test.rb")
+  %w[1 4].each do |num_workers|
+    sh({"MONITOR_NUM_WORKERS" => num_workers}, RbConfig.ruby, "spec/monitor_smoke_test.rb")
+  end
 end
 
 desc "Run JavaScript tests using a headless browser"

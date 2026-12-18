@@ -40,20 +40,25 @@ unless clean
   exit 1
 end
 
-required_ranges = [
-  ["00000000-0000-0000-0000-000000000000", "40000000-0000-0000-0000-000000000000"], # 1/4
-  ["40000000-0000-0000-0000-000000000000", "80000000-0000-0000-0000-000000000000"], # 2/4
-  ["80000000-0000-0000-0000-000000000000", "c0000000-0000-0000-0000-000000000000"], # 3/4
-  ["c0000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"],  # 4/4
-]
-possible_ranges = required_ranges + [
-  ["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"], # 1/1
-  ["00000000-0000-0000-0000-000000000000", "55555555-0000-0000-0000-000000000000"], # 1/3
-  ["00000000-0000-0000-0000-000000000000", "80000000-0000-0000-0000-000000000000"], # 1/2
-  ["55555555-0000-0000-0000-000000000000", "aaaaaaaa-0000-0000-0000-000000000000"], # 2/3
-  ["80000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"], # 2/2
-  ["aaaaaaaa-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"],  # 3/3
-]
+num_processes = monitor_pids.length
+num_workers = Integer(ENV.fetch("MONITOR_NUM_WORKERS", "1"))
+num_partitions = num_processes * num_workers
+
+partition_range = lambda do |partition_number, partitions|
+  partition_size = (16**8) / partitions.to_r
+  boundary = ->(i) { "%08x-0000-0000-0000-000000000000" % (i * partition_size).to_i }
+  finish = (partition_number == partitions) ? "ffffffff-ffff-ffff-ffff-ffffffffffff" : boundary.call(partition_number)
+  [boundary.call(partition_number - 1), finish]
+end
+
+required_ranges = (1..num_partitions).map { partition_range.call(it, num_partitions) }
+
+possible_ranges = (1..num_partitions).flat_map do |partitions|
+  (1..partitions).map { partition_range.call(it, partitions) }
+end
+
+min_repartitions = num_partitions
+max_repartitions = num_partitions * (num_partitions + 1) / 2
 
 output_filenames = Array.new(4) { |i| "#{output_filename}#{i}" }
 output = output_filenames.map { File.read(it) }.join
@@ -64,8 +69,8 @@ ranges.each do
   warn "unexpected monitor repartition range: #{it}"
   exit 1
 end
-unless ranges.length.between?(4, 10)
-  warn "unexpected number of monitor repartitions (should be 4-10): #{ranges.length}"
+unless ranges.length.between?(min_repartitions, max_repartitions)
+  warn "unexpected number of monitor repartitions (should be #{min_repartitions}-#{max_repartitions}): #{ranges.length}"
   warn output
   exit 1
 end
