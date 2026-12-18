@@ -34,18 +34,34 @@ RSpec.describe Prog::BootstrapRhizome do
   describe "#setup" do
     before { st.update(label: "setup") }
 
-    it "runs initializing shell with public keys" do
+    def expect_setup_script(step_deadline)
       session = Net::SSH::Connection::Session.allocate
       expect(Net::SSH).to receive(:start).and_yield(session)
-      expect(session).to receive(:_exec!).with(<<'FIXTURE').and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
+      expect(session).to receive(:_exec!).with(<<'FIXTURE'.sub("STEP_DEADLINE", step_deadline.to_s)).and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
 set -ueo pipefail
+step_deadline=STEP_DEADLINE
+# Run an apt-get step with a timeout, unless a previous attempt already completed it.
+run_apt_get_step() {
+  local step=$1
+  shift
+  if [ -e .completed-$step ]; then
+    return 0
+  fi
+  local remaining=$((step_deadline - SECONDS))
+  if [ $remaining -le 0 ]; then
+    echo "Not enough time remaining before apoptosis to run step: $step" >&2
+    exit 1
+  fi
+  timeout $remaining sudo apt-get "$@" || exit
+  touch .completed-$step
+}
 if [ false = false ] || ! command -v git >/dev/null; then
-  sudo apt-get update
+  run_apt_get_step apt-get-update update
 fi
 if [ false = false ]; then
-  sudo apt-get -y install ruby-bundler
+  run_apt_get_step apt-get-install-ruby-bundler -y install ruby-bundler
 fi
-command -v git >/dev/null || sudo apt-get -y install git netcat-openbsd
+command -v git >/dev/null || run_apt_get_step apt-get-install-git -y install git netcat-openbsd
 sudo which bundle
 if id rhizome &>/dev/null; then
   procs=$(ps -u rhizome -o pid,comm,args --no-headers) || [ $? -eq 1 ]
@@ -71,11 +87,23 @@ if [ -f /etc/pam.d/sshd ] && ! grep -q 'pam_succeed_if.so quiet user = rhizome' 
 fi
 echo ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop | sudo tee /home/rhizome/.ssh/authorized_keys > /dev/null
 sync
+rm -f .completed-*
 FIXTURE
+    end
 
+    it "runs initializing shell with public keys, allowing 5 minutes if not run by respirate" do
+      expect_setup_script(71)
       expect { br.setup }.to hop("start", "InstallRhizome") { |hop|
         expect(hop.strand_update_args[:stack].first).to include("target_folder" => "host", "link" => ["BootstrapRhizome", "configure_sshd"])
       }
+    end
+
+    it "passes seconds until apoptosis to the shell script if apoptosis_at is set" do
+      Thread.current[:apoptosis_at] = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 60.5
+      expect_setup_script(50)
+      expect { br.setup }.to hop("start", "InstallRhizome")
+    ensure
+      Thread.current[:apoptosis_at] = nil
     end
   end
 
