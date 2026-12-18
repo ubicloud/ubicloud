@@ -4,6 +4,8 @@
 
 <p>Revenue at list price, each row starting on the date shown. Rows before <%= @first_day %> show only the total, since spilled runners were not recorded separately before then.</p>
 
+<p>Rows before <%= @fallback_first_day %> show no premium fallback, since runners that fell back from premium to standard hosts were not recorded separately before then. Their revenue is in Standard Metal.</p>
+
 <% form(id: "github_runner_revenue_form", class: "form-vertical") do |f| %>
   <%== f.input(:select, key: "period", label: "Period", options: [["Week", "week"], ["Day", "day"]], value: @period) %>
   <%== f.input(:number, key: "count", label: "Count", value: @count) %>

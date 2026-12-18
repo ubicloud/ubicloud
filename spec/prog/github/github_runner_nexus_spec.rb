@@ -640,6 +640,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(br.amount).to eq(5)
       expect(br.duration(now, now)).to eq(1)
       expect(br.billing_rate["resource_family"]).to eq("standard-2-arm")
+      expect(br.resource_tags).to eq({})
       expect(runner.billed_vm_size).to eq("standard-2-arm")
     end
 
@@ -654,7 +655,48 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(br.amount).to eq(5)
       expect(br.duration(now, now)).to eq(1)
       expect(br.billing_rate["resource_family"]).to eq("premium-2")
+      expect(br.resource_tags).to eq({})
       expect(runner.billed_vm_size).to eq("premium-2")
+    end
+
+    it "uses the standard billing rate and records the fallback minutes for runners of installations with premium runners enabled on standard hosts" do
+      runner.update(label: "ubicloud-standard-2", ready_at: now - 5 * 60)
+      nx.update_billing_record
+
+      br = BillingRecord[resource_id: installation.id]
+      expect(br.amount).to eq(5)
+      expect(br.billing_rate["resource_family"]).to eq("standard-2")
+      expect(br.resource_tags).to eq({"premium_fallback_minutes" => 5})
+      expect(runner.billed_vm_size).to eq("standard-2")
+    end
+
+    it "adds the fallback minutes to the existing billing record" do
+      runner.update(label: "ubicloud-standard-2", ready_at: now - 5 * 60)
+      nx.update_billing_record
+
+      expect { nx.update_billing_record }
+        .to change { BillingRecord[resource_id: installation.id].amount }.from(5).to(10)
+        .and change { BillingRecord[resource_id: installation.id].resource_tags }.from({"premium_fallback_minutes" => 5}).to({"premium_fallback_minutes" => 10})
+    end
+
+    it "does not record the fallback minutes for runners of installations without premium runners" do
+      installation.update(allocator_preferences: {})
+      runner.update(label: "ubicloud-standard-2", ready_at: now - 5 * 60)
+      nx.update_billing_record
+
+      br = BillingRecord[resource_id: installation.id]
+      expect(br.billing_rate["resource_family"]).to eq("standard-2")
+      expect(br.resource_tags).to eq({})
+    end
+
+    it "does not record the fallback minutes for runners on standard hosts during a free upgrade" do
+      runner.update(label: "ubicloud-standard-2", ready_at: now - 5 * 60, created_at: now - 100)
+      project.set_ff_free_runner_upgrade_until(now - 50).reload
+      nx.update_billing_record
+
+      br = BillingRecord[resource_id: installation.id]
+      expect(br.billing_rate["resource_family"]).to eq("standard-2")
+      expect(br.resource_tags).to eq({})
     end
 
     it "uses the original billing rate for runners who were upgraded for free based on runner creation time" do
@@ -839,10 +881,10 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       vm.update(location_id: location.id, family: "m8i")
       expect { nx.update_billing_record }
         .to change { BillingRecord[resource_id: installation.id].amount }.from(5).to(10)
-        .and change { BillingRecord[resource_id: installation.id].resource_tags }.from({}).to({"aws_premium_minutes" => 5})
+        .and change { BillingRecord[resource_id: installation.id].resource_tags }.from({"premium_fallback_minutes" => 5}).to({"premium_fallback_minutes" => 5, "aws_premium_minutes" => 5})
 
       nx.update_billing_record
-      expect(BillingRecord[resource_id: installation.id].resource_tags).to eq({"aws_premium_minutes" => 10})
+      expect(BillingRecord[resource_id: installation.id].resource_tags).to eq({"premium_fallback_minutes" => 5, "aws_premium_minutes" => 10})
     end
 
     it "aggregates billing records by repository when the feature flag is enabled" do
