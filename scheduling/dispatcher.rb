@@ -207,7 +207,6 @@ class Scheduling::Dispatcher
       end
 
       ds = ds.where(id: strand_id_range)
-      Clog.emit("respirate repartitioning", {partition: strand_id_range})
     else
       @old_strand_pl = nil
     end
