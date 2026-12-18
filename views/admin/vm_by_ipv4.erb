@@ -7,8 +7,11 @@
 
 <% form(id: "vm_by_ipv4_form", class: "form-vertical") do |f| %>
   <%== f.input("textarea", key: "ips", placeholder: "Comma seperated IP list", rows: 4, value: @ips_param) %>
-  <%== f.input("number", key: "days", label: "Days", placeholder: "1-15", value: @days, min: 1, max: 15) %> Higher day
-  values will increase query duration significantly. Use the smallest value possible.
+  <%== f.input("text", key: "start", label: "Start (UTC)", placeholder: "YYYY-MM-DD HH:MM:SS", value: @start_time.getutc.strftime("%Y-%m-%d %H:%M:%S")) %>
+
+  <%== f.input("text", key: "end", label: "End (UTC)", placeholder: "YYYY-MM-DD HH:MM:SS", value: @end_time.getutc.strftime("%Y-%m-%d %H:%M:%S")) %>
+
+  <p>Archived VMs are searched by their archive time. The time range can be at most 6 hours.</p>
   <%== f.button("Show Virtual Machines") %>
 <% end %>
 

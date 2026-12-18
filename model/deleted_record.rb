@@ -16,17 +16,16 @@ class DeletedRecord < Sequel::Model
       .first
   end
 
-  def self.vms_by_ips(ips, days: 5)
+  def self.vms_by_ips(ips, time_range:)
     ip_values = Sequel.pg_jsonb_op(Sequel[:ip][:model_values])
     vm_values = Sequel.pg_jsonb_op(Sequel[:vm][:model_values])
-    last_n_days = Sequel::CURRENT_TIMESTAMP - Sequel.cast("#{days} days", :interval)
     DB.from(Sequel[:deleted_record].as(:ip))
       .join(Sequel[:deleted_record].as(:vm), Sequel.cast(ip_values.get_text("dst_vm_id"), :uuid) => Sequel[:vm][:record_id])
       .where(Sequel[:ip][:model_name] => "AssignedVmAddress")
       .where(Sequel[:vm][:model_name] => "Vm")
       .where(ip_values.get_text("ip") => ips)
-      .where(Sequel[:ip][:deleted_at] > last_n_days)
-      .where(Sequel[:vm][:deleted_at] > last_n_days)
+      .where(Sequel[:ip][:deleted_at] => time_range)
+      .where(Sequel[:vm][:deleted_at] => time_range)
       .select(
         ip_values.get_text("ip").as(:ip),
         Sequel[:ip][:deleted_at],

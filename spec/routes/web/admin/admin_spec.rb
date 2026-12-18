@@ -4244,23 +4244,66 @@ RSpec.describe CloverAdmin do
     assigned_addr.destroy
     archived_vm.destroy
 
+    start_time = (Time.now - 60 * 60).utc.strftime("%Y-%m-%d %H:%M:%S")
+    end_time = (Time.now + 60 * 60).utc.strftime("%Y-%m-%d %H:%M:%S")
     visit "/vm-by-ipv4"
     fill_in "ips", with: "172.16.0.1, 172.16.1.1,,invalid-ip"
-    fill_in "days", with: "10"
+    fill_in "Start (UTC)", with: start_time
+    fill_in "End (UTC)", with: end_time
     click_button "Show Virtual Machines"
 
     expect(page).to have_content("active-vm")
     expect(page).to have_content("archived-vm")
-    expect(page).to have_field("days", with: "10")
+    expect(page).to have_field("Start (UTC)", with: start_time)
+    expect(page).to have_field("End (UTC)", with: end_time)
   end
 
   it "shows a message when no data available" do
     visit "/vm-by-ipv4"
+    start_time = Time.parse("#{find_field("Start (UTC)").value} UTC")
+    end_time = Time.parse("#{find_field("End (UTC)").value} UTC")
+    expect(end_time).to be_within(5).of(Time.now)
+    expect(end_time - start_time).to eq 6 * 60 * 60
+
     fill_in "ips", with: "172.16.0.1, 172.16.1.1,,invalid-ip"
     click_button "Show Virtual Machines"
 
     expect(page).to have_content("No data available for Virtual Machines table")
-    expect(page).to have_field("days", with: "5")
+  end
+
+  it "rejects time ranges that are longer than 6 hours or not positive" do
+    visit "/vm-by-ipv4"
+    fill_in "ips", with: "172.16.0.1"
+    fill_in "Start (UTC)", with: "2026-12-18 00:00:00"
+    fill_in "End (UTC)", with: "2026-12-18 06:00:01"
+    click_button "Show Virtual Machines"
+
+    expect(page).to have_flash_error("End time must be after start time, and the time range must be at most 6 hours")
+    expect(page).to have_no_content("No data available for Virtual Machines table")
+    expect(page).to have_field("End (UTC)", with: "2026-12-18 06:00:01")
+
+    fill_in "End (UTC)", with: "2026-12-18 00:00:00"
+    click_button "Show Virtual Machines"
+    expect(page).to have_flash_error("End time must be after start time, and the time range must be at most 6 hours")
+  end
+
+  it "reads times with a time zone and converts them to UTC" do
+    visit "/vm-by-ipv4"
+    fill_in "ips", with: "172.16.0.1"
+    fill_in "Start (UTC)", with: "2026-12-18T03:00:00+03:00"
+    fill_in "End (UTC)", with: "2026-12-18T06:00:00Z"
+    click_button "Show Virtual Machines"
+
+    expect(page).to have_content("No data available for Virtual Machines table")
+    expect(page).to have_field("Start (UTC)", with: "2026-12-18 00:00:00")
+    expect(page).to have_field("End (UTC)", with: "2026-12-18 06:00:00")
+  end
+
+  it "raises for invalid times" do
+    visit "/vm-by-ipv4"
+    fill_in "ips", with: "172.16.0.1"
+    fill_in "Start (UTC)", with: "invalid"
+    expect { click_button "Show Virtual Machines" }.to raise_error CloverError, "Invalid start or end time"
   end
 
   describe "theme" do

@@ -1915,8 +1915,19 @@ class CloverAdmin < Roda
     end
 
     r.get "vm-by-ipv4" do
-      @days = (typecast_params.pos_int("days") || 5).clamp(1, 15)
+      max_range = 6 * 60 * 60
+      begin
+        @end_time = typecast_params.datetime("end")&.to_time || Time.now
+        @start_time = typecast_params.datetime("start")&.to_time || (@end_time - max_range)
+      rescue Roda::RodaPlugins::TypecastParams::Error
+        fail CloverError.new(400, "InvalidRequest", "Invalid start or end time")
+      end
       if (@ips_param = typecast_params.nonempty_str("ips"))
+        unless @start_time < @end_time && @end_time - @start_time <= max_range
+          flash.now["error"] = "End time must be after start time, and the time range must be at most 6 hours"
+          next view("vm_by_ipv4")
+        end
+
         ips = @ips_param.split(",").filter_map {
           begin
             NetAddr.parse_net(it.strip).to_s
@@ -1936,7 +1947,7 @@ class CloverAdmin < Roda
             project_id: it.project.ubid,
           }
         }
-        deleted_vms = DeletedRecord.vms_by_ips(ips, days: @days).map {
+        deleted_vms = DeletedRecord.vms_by_ips(ips, time_range: @start_time...@end_time).map {
           {
             ip: it[:ip],
             created_at: it[:created_at],
