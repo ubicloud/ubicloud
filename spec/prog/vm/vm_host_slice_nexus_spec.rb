@@ -153,6 +153,16 @@ RSpec.describe Prog::Vm::VmHostSliceNexus do
       expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-slice recreate-unpersisted standard.slice")
       expect { nx.start_after_host_reboot }.to hop("wait")
     end
+
+    it "clears the semaphore when run outside a transaction" do
+      strand.update(label: "start_after_host_reboot")
+      nx.incr_start_after_host_reboot
+      expect(sshable).to receive(:_cmd).with("sudo host/bin/setup-slice recreate-unpersisted standard.slice")
+      hop = nil
+      nx.run { hop = it }
+      expect(hop.new_label).to eq "wait"
+      expect(Semaphore.where(strand_id: strand.id, name: "start_after_host_reboot").count).to eq 0
+    end
   end
 
   describe "#unavailable" do
