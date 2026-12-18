@@ -11,12 +11,12 @@ partition_number ||= if (pod_index = ENV["K8S_POD_INDEX"])
   (Integer(pod_index) + 1).to_s # Kubernetes StatefulSet (0-based)
 end
 
+require_relative "../loader"
+
 if partition_number
   partition_number = Integer(partition_number)
-  raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number > 256
+  raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * Config.respirate_num_workers > 256
 end
-
-require_relative "../loader"
 
 clover_freeze
 Process.warmup
