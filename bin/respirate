@@ -18,9 +18,8 @@ end
 
 require_relative "../loader"
 
-d = Scheduling::Dispatcher.new(partition_number:)
-Signal.trap("INT") { d.shutdown }
-Signal.trap("TERM") { d.shutdown }
+clover_freeze
+Process.warmup
 
 workers = [
   {ubid: "stresolvee4block0dnsnamesz", prog: "ResolveGloballyBlockedDnsnames"},
@@ -42,7 +41,9 @@ Strand.dataset.insert_conflict.import(
   workers.map { [UBID.parse(it[:ubid]).to_uuid, it[:prog], it[:label] || "wait", (it[:stack] || [{}]).to_json] },
 )
 
-clover_freeze
+d = Scheduling::Dispatcher.new(partition_number:)
+Signal.trap("INT") { d.shutdown }
+Signal.trap("TERM") { d.shutdown }
 
 metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "respirate", project_id: Config.control_plane_metrics_service_project_id, interval: 30).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
 
@@ -53,7 +54,6 @@ if partition_number
 end
 no_old_strands = true
 
-Process.warmup
 d.handle_disconnects("unexpected respirate scan thread error") do
   until d.shutting_down
     no_strands = d.start_cohort
