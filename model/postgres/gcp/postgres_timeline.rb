@@ -25,7 +25,9 @@ PGDATA=/dat/#{version}/data
     def gcp_walg_config_params(server)
       return nil unless (vm = server.vm)
 
-      {vcpu_count: vm.vcpus, memory_mib: vm.memory_gib * 1024}
+      # dense NVMe = storage-optimized Z families (z3, z4, ...), whose local SSDs support more backup parallelism.
+      {vcpu_count: vm.vcpus, memory_mib: vm.memory_gib * 1024,
+       dense_nvme: server.resource.target_vm_size.start_with?("z")}
     end
 
     def gcp_walg_config_region

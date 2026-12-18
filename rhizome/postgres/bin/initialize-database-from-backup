@@ -3,6 +3,7 @@
 
 require_relative "../../common/lib/util"
 require_relative "../lib/postgres_setup"
+require_relative "../lib/walg_env"
 
 if ARGV.count != 4
   fail "Wrong number of arguments. Expected 4, Given #{ARGV.count}"
@@ -19,7 +20,7 @@ pg_setup.configure_memory_overcommit(strict: strict_overcommit)
 pg_setup.configure_tcp_keepalive
 pg_setup.setup_data_directory
 
-r "sudo", "-u", "postgres", "wal-g", "backup-fetch", "/dat/#{v}/data", backup_label, "--config", "/etc/postgresql/wal-g.env"
+r "sudo", "-u", "postgres", *WalgEnv.args, "wal-g", "backup-fetch", "/dat/#{v}/data", backup_label, "--config", "/etc/postgresql/wal-g.env"
 
 pg_setup.after_backup_fetch
 
