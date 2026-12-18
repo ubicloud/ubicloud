@@ -106,9 +106,11 @@ class Prog::Vm::VmHostSliceNexus < Prog::Base
 
   label def start_after_host_reboot
     host.sshable.cmd("sudo host/bin/setup-slice recreate-unpersisted :inhost_name", inhost_name:)
-    decr_start_after_host_reboot
 
-    hop_wait
+    start_transaction do
+      decr_start_after_host_reboot
+      hop_wait
+    end
   end
 
   def available?
