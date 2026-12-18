@@ -89,7 +89,7 @@ supervisor = WorkerForker.new("respirate", num_workers) do |worker_index|
     end
   end
 
-  Clog.emit("Shutting down.", {unfinished_strand_count: d.num_current_strands})
+  Clog.emit("respirate worker process shutdown", {respirate_worker_process_shutdown: {pid: $$, index: worker_index, unfinished_strand_count: d.num_current_strands}})
 
   exit_status = 1
 
