@@ -5198,7 +5198,7 @@ RSpec.describe CloverAdmin do
     click_button "Send Final Reminder"
     expect(page).to have_flash_notice("Final reminder sent")
     expect(page).to have_current_path("/unpaid-invoices?month=2026-11")
-    expect(page.find(".unpaid-invoice-table tbody td:last-child").text).to eq "Deadline: 2026-12-05 10:00:00 UTC"
+    expect(page.find(".unpaid-invoice-table tbody td:last-child .wrapped-text").text).to eq "Deadline: 2026-12-05 10:00:00 UTC"
     expect(Mail::TestMailer.deliveries.first.to).to eq ["billing@acme.com"]
     expect(Strand[invoice.id].prog).to eq "UnpaidInvoiceSuspension"
 

@@ -23,6 +23,12 @@ class CloverAdmin < Roda
     TableFormButton.new(text, attributes)
   end
 
+  TableWrappedText = Data.define(:text)
+
+  def table_wrapped_text(...)
+    TableWrappedText.new(...)
+  end
+
   TableCost = Data.define(:cost, :digits) do
     def to_s
       cost ? format("$%.#{digits}f", cost).gsub(/(\d)(?=(\d{3})+(?!\d))/, '\1,') : "-"
@@ -2898,7 +2904,7 @@ class CloverAdmin < Roda
         .reverse(cost, Sequel[:invoice][:id])
         .map do |invoice|
           final_reminder = if (deadline = invoice.content["final_reminder_deadline"])
-            "Deadline: #{deadline}"
+            table_wrapped_text("Deadline: #{deadline}")
           else
             table_form_button("Send Final Reminder", action: "/model/Invoice/#{invoice.ubid}/send_final_reminder", method: "post")
           end

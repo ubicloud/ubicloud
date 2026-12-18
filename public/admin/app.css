@@ -234,6 +234,8 @@ h3 { font-size: 1.1em; }
 
 td:has(> .cost) { text-align: right; }
 
+.wrapped-text { contain: inline-size; }
+
 .github-runner-revenue-table td { text-align: center; }
 
 label {
