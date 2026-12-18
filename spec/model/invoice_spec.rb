@@ -65,6 +65,36 @@ RSpec.describe Invoice do
     end
   end
 
+  describe ".send_final_reminder" do
+    it "emails and returns a payment deadline the given hours away, rounded down to the hour" do
+      update_content(billing_info: {"name" => "ACME", "email" => "billing@example.com", "country" => "NL"})
+      sent_at = Time.now
+      deadline = invoice.send_final_reminder(48)
+      expect(deadline).to be_between(sent_at + 47 * 60 * 60, Time.now + 48 * 60 * 60)
+      expect(deadline.strftime("%M:%S %Z")).to eq "00:00 UTC"
+      mail = Mail::TestMailer.deliveries.first
+      expect(mail.to).to eq ["billing@example.com"]
+      expect(mail.subject).to eq "Final Notice: Pay Within 48 Hours to Prevent Ubicloud Account Suspension"
+      expect(mail.text_part.decoded).to eq <<~TEXT.chomp
+        Dear ACME,
+        Your Ubicloud invoice #2503-4ddfa430e8-0006 for March 2025, totaling $10.00, is still unpaid.
+        If we don't receive the payment within 48 hours, by #{deadline.strftime("%B %-d, %Y at %H:00 UTC")}, we will suspend your account and delete your resources.
+        You can pay the invoice or update your payment method on the billing page of your project.
+        If you have any questions, please send us a support request via support@ubicloud.com, and include your invoice number.
+        #{Config.base_url}#{project.path}/billing
+      TEXT
+    end
+  end
+
+  describe ".record_final_reminder_deadline" do
+    it "sets the deadline in the stored invoice content, keeping changes made after the invoice was loaded" do
+      stored = described_class[invoice.id]
+      stored.update(content: stored.content.merge("failed_charge_attempts" => ["card declined"]))
+      invoice.record_final_reminder_deadline(Time.utc(2026, 12, 5, 10))
+      expect(invoice.reload.content.slice("failed_charge_attempts", "final_reminder_deadline")).to eq({"failed_charge_attempts" => ["card declined"], "final_reminder_deadline" => "2026-12-05 10:00:00 UTC"})
+    end
+  end
+
   describe ".send_success_email" do
     it "sends email for waiting transfers" do
       invoice.update(status: "waiting_transfer")
