@@ -449,7 +449,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "wait"
       false
     else
       true
@@ -681,15 +681,16 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   label def wait_vm
     if spill_unallocated_vm?
       Clog.emit("spilled over unallocated runner", {spilled_over_unallocated_runner: {label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-      destroy_vm
-      github_runner.update(vm_id: nil, location_id: nil, allocated_at: nil)
-      github_runner.incr_spill_over
-      hop_allocate_vm
+      start_transaction do
+        destroy_vm
+        github_runner.update(vm_id: nil, location_id: nil, allocated_at: nil)
+        github_runner.incr_spill_over
+        hop_allocate_vm
+      end
     end
 
     if project.get_ff_early_jit_registration && vm.allocated_at && !github_runner.encoded_jit_config
       generate_jit_config
-      github_runner.save_changes
     end
 
     # The vm prog schedules this strand when the vm is allocated to a host,
@@ -699,13 +700,20 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     unless vm.provisioned_at
       if vm.vm_host && !boot_bug_checked && Time.now > vm.allocated_at + 5 * 60
         self.boot_bug_checked = true
+        # Note that if the runner is replaced, the generated jit_config will
+        # not be saved for it, but that shouldn't be matter as replacing the
+        # runner results in the runner being destroyed anyway.
         replace_runner_on_known_kernel_boot_bug
       end
       nap 10
     end
 
     register_deadline("wait", 10 * 60, message: "finish setup")
-    hop_setup_environment
+    start_transaction do
+      # This saves the changes made by generate_jit_config
+      github_runner.save_changes
+      hop_setup_environment
+    end
   end
 
   def setup_info
@@ -793,9 +801,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     return unless known_kernel_boot_bug?
 
     Clog.emit("replacing runner vm on known kernel boot bug", {known_kernel_boot_bug: {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}})
-    github_runner.provision_spare_runner
-    github_runner.incr_destroy
-    nap 0
+    start_transaction_if_needed do
+      github_runner.provision_spare_runner
+      github_runner.incr_destroy
+      nap 0
+    end
   end
 
   # The old route, taken when the jit config was not generated at wait_vm
