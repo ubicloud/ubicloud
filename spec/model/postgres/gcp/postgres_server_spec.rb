@@ -144,6 +144,12 @@ RSpec.describe PostgresServer do
       end
     end
 
+    describe "#disk_throughput_baseline_mbps" do
+      it "gives GCP servers the provisional baseline" do
+        expect(postgres_server.disk_throughput_baseline_mbps).to eq(448)
+      end
+    end
+
     describe "#refresh_walg_credentials" do
       before { Sshable.create_with_id(vm) }
 
