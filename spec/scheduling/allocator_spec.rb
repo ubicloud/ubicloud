@@ -1342,7 +1342,7 @@ RSpec.describe Scheduling::Allocator do
       vm2 = create_vm(ip4_enabled: true)
       vm3 = create_vm
       ip6_req = create_req(vm, vol)
-      ip6_req.ip4_enabled = false
+      ip6_req.needs_ip4_allocation = false
       al1 = Al::Allocation.ranked_allocations(create_req(vm, vol)).first
       al2 = Al::Allocation.ranked_allocations(create_req(vm, vol)).first
       al3 = Al::Allocation.ranked_allocations(ip6_req).first

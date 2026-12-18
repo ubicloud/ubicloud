@@ -417,7 +417,7 @@ module Scheduling::Allocator
     end
 
     def is_valid
-      (!@request.ip4_enabled || @candidate_host[:ipv4_available]) && @allocations.all? { it.is_valid }
+      (!@request.needs_ip4_allocation || @candidate_host[:ipv4_available]) && @allocations.all? { it.is_valid }
     end
 
     def allocate(vm)
