@@ -27,6 +27,11 @@ class Prog::SetupSshdConfig < Prog::Base
   # connection shows that it still accepts the control plane.
   label def verify
     sshable.start_fresh_session { sshable.cmd("true", session: it) }
+    hop_record_host_keys
+  end
+
+  label def record_host_keys
+    sshable.check_for_new_host_keys
     pop "configured sshd"
   end
 end

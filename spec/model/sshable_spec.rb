@@ -443,30 +443,6 @@ LOCK
       Net::SSH::Buffer.from(:string, sig_type, :string, key.private_key.ssh_do_sign(data, sig_type)).to_s
     end
 
-    def expect_host_keys_session(offered, proof_response = nil)
-      algorithms = instance_double(Net::SSH::Transport::Algorithms, session_id: "test-session-id")
-      session = instance_double(Net::SSH::Connection::Session, transport: instance_double(Net::SSH::Transport::Session, algorithms:))
-      handler = nil
-      pending = []
-      requests = []
-      responses = [[false, nil]]
-      responses << proof_response if proof_response
-
-      expect(Net::SSH).to receive(:start).and_yield(session)
-      expect(session).to receive(:on_global_request).with("hostkeys-00@openssh.com") { |&block| handler = block }
-      allow(session).to receive(:send_global_request) do |*args, &block|
-        requests << args
-        pending << block
-      end
-      allow(session).to receive(:pending_requests).and_return(pending)
-      expect(session).to receive(:loop) do |&running|
-        expect(handler.call(Net::SSH::Buffer.from(*offered.flat_map { [:string, it] }), false)).to be false
-        pending.shift.call(*responses.shift) while running.call
-      end
-
-      requests
-    end
-
     before { sa.save_changes }
 
     it "adds new host keys the host proves it has" do
@@ -575,6 +551,42 @@ LOCK
       expect(sa).not_to receive(:start_fresh_session)
       sa.check_for_new_host_keys
       expect(sa.reload.host_keys).to be_nil
+    end
+
+    [Errno::ECONNREFUSED.new, Net::SSH::AuthenticationFailed.new("testuser")].each do |error|
+      it "logs #{error.class} errors" do
+        sa.update(host_keys: ["ssh-ed25519 AAAA"])
+        expect(Net::SSH).to receive(:start).and_raise(error)
+        expect(Clog).to receive(:emit).with("unable to check for new host keys", hash_including(
+          sshable_check_for_new_host_keys_failure: {ubid: sa.ubid},
+          exception: hash_including(class: error.class.to_s),
+        )).and_call_original
+
+        sa.check_for_new_host_keys
+      end
+    end
+
+    it "logs a timeout while waiting for the host" do
+      sa.update(host_keys: ["ssh-ed25519 AAAA"])
+      session = ssh_session
+      expect(Net::SSH).to receive(:start).and_yield(session)
+      expect(session).to receive(:on_global_request).with("hostkeys-00@openssh.com")
+      expect(session).to receive(:send_global_request).with("keepalive@openssh.com")
+      expect(session).to receive(:loop).and_raise(Net::SSH::Timeout, "Timeout, server test.localhost not responding.")
+      expect(Clog).to receive(:emit).with("unable to check for new host keys", hash_including(
+        sshable_check_for_new_host_keys_failure: {ubid: sa.ubid},
+        exception: hash_including(class: "Net::SSH::Timeout"),
+      )).and_call_original
+
+      sa.check_for_new_host_keys
+    end
+
+    it "does not rescue other errors" do
+      sa.update(host_keys: ["ssh-ed25519 AAAA"])
+      expect(Net::SSH).to receive(:start).and_raise(RuntimeError, "unexpected")
+      expect(Clog).not_to receive(:emit)
+
+      expect { sa.check_for_new_host_keys }.to raise_error(RuntimeError, "unexpected")
     end
   end
 
