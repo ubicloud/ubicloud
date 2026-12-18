@@ -714,7 +714,7 @@ class CloverAdmin < Roda
         pass_request!
         allow_if { it.status == "unpaid" && !it.content["final_reminder_deadline"] }
         run do |obj, request:|
-          obj.send_final_reminder(48)
+          Prog::UnpaidInvoiceSuspension.assemble(obj)
           scope = request.scope
           Clog.emit("Invoice final reminder sent", {invoice_final_reminder_sent: {ubid: obj.ubid, admin: scope.rodauth.account_from_session[:login]}})
           scope.flash["notice"] = "Final reminder sent"
