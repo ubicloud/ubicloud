@@ -104,7 +104,7 @@ class Scheduling::Dispatcher
       # Handles repartitioning when new partitions show up or old partitions
       # go stale.
       @repartitioner = Repartitioner.new(partition_number:, channel: :respirate,
-        max_partition: 256, dispatcher: self, listen_timeout:,
+        max_partition: 1024, dispatcher: self, listen_timeout:,
         recheck_seconds:, stale_seconds:)
 
       # The thread that listens for changes in the number of respirate processes
