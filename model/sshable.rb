@@ -103,7 +103,7 @@ class Sshable < Sequel::Model
     JSON.parse(cmd(cmd, **args))
   end
 
-  def cmd(cmd, stdin: nil, log: true, timeout: :default, session: nil, observe: true, max_output: nil)
+  def cmd(cmd, stdin: nil, log: true, timeout: MAX_TIMEOUT, session: nil, observe: true, max_output: nil)
     start = clock_time
     stdout = StringIO.new
     stderr = StringIO.new
@@ -111,12 +111,13 @@ class Sshable < Sequel::Model
     exit_signal = nil
     channel_duration = nil
 
-    if timeout == :default
-      timeout = if (apoptosis_at = Thread.current[:apoptosis_at])
-        (apoptosis_at - start - 2).to_i.clamp(1, MAX_TIMEOUT)
-      else
-        MAX_TIMEOUT
-      end
+    if (apoptosis_at = Thread.current[:apoptosis_at])
+      max_timeout = (apoptosis_at - start - 10).to_i.clamp(0, nil)
+    end
+
+    timeout = timeout&.clamp(0, max_timeout)
+    if timeout == 0
+      raise SshTimeout.new(cmd, "", "<did not execute due to timeout of 0>", 1, nil)
     end
 
     wait_deadline = if timeout
