@@ -221,6 +221,21 @@ sel src 0.0.0.0/0 dst 0.0.0.0/0"
       expect { nx.drop_old_state }.to exit({"msg" => "drop_old_state is complete early"})
     end
 
+    it "deletes states one by one if the flush overflows the state buffer" do
+      expect(tunnel.src_nic).to receive(:src_ipsec_tunnels).and_return([])
+      expect(tunnel.src_nic).to receive(:dst_ipsec_tunnels).and_return([])
+      sshable = tunnel.src_nic.vm.vm_host.sshable
+      expect(sshable).to receive(:_cmd).with("sudo ip -n hellovm xfrm state deleteall").and_raise(Sshable::SshError.new("sudo ip -n hellovm xfrm state deleteall", "", "State buffer overflow", 1, nil))
+      expect(sshable).to receive(:_cmd).with("sudo ip -n hellovm xfrm state", log: :on_error).and_return(states_data)
+      [["2a01:4f8:10a:128b:7537::", "2a01:4f8:10a:128b:4919::", "0xe3333333"],
+        ["2a01:4f8:10a:128b:7537::", "2a01:4f8:10a:128b:4919::", "0xe2222222"],
+        ["2a01:4f8:10a:128b:4919::", "2a01:4f8:10a:128b:7537::", "0x610a9eb5"],
+        ["2a01:4f8:10a:128b:4919::", "2a01:4f8:10a:128b:7537::", "0x059e11e6"]].each do |src, dst, spi|
+        expect(sshable).to receive(:_cmd).with("sudo ip -n hellovm xfrm state delete src #{src} dst #{dst} proto esp spi #{spi}").and_return(true)
+      end
+      expect { nx.drop_old_state }.to exit({"msg" => "drop_old_state is complete early"})
+    end
+
     it "keeps the states shared with a peer outside the rekey pass" do
       outside_vm = create_vm(name: "outsidevm", vm_host_id: tunnel.src_nic.vm.vm_host_id, ephemeral_net6: "2a01:4f8:10a:0:1536::/79")
       outside_nic = Nic.create(private_subnet_id: ps.id, private_ipv6: "fd10:9b0b:6b4b:8fbb:123::", private_ipv4: "10.0.0.3", mac: "00:00:00:00:00:00", name: "outside-nic", vm_id: outside_vm.id, state: "active")

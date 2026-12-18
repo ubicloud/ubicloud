@@ -51,7 +51,7 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
     src_tunnels = nic.src_ipsec_tunnels(eager: {dst_nic: :vm})
     dst_tunnels = nic.dst_ipsec_tunnels(eager: {src_nic: :vm})
     if src_tunnels.empty? && dst_tunnels.empty?
-      nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state deleteall", vm_name: nic.vm.inhost_name)
+      flush_all_states
       pop "drop_old_state is complete early"
     end
 
@@ -86,6 +86,20 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
     end
 
     pop "drop_old_state is complete"
+  end
+
+  # "ip xfrm state deleteall" exits 1 with "State buffer overflow" when the
+  # namespace holds more SAs than iproute2's dump buffer. Fall back to deleting
+  # the states one by one instead of retrying the same command forever.
+  def flush_all_states
+    sshable = nic.vm.vm_host.sshable
+    vm_name = nic.vm.inhost_name
+    sshable.cmd("sudo ip -n :vm_name xfrm state deleteall", vm_name:)
+  rescue Sshable::SshError
+    state_data = sshable.cmd("sudo ip -n :vm_name xfrm state", vm_name:, log: :on_error)
+    state_data.scan(/^src (\S+) dst (\S+).*?proto esp spi (0x[0-9a-f]+)/m).each do |src, dst, spi|
+      sshable.cmd("sudo ip -n :vm_name xfrm state delete src :src dst :dst proto esp spi :spi", vm_name:, src:, dst:, spi:)
+    end
   end
 
   class Xfrm
