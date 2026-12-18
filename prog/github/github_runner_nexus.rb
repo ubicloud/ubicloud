@@ -689,6 +689,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
     if project.get_ff_early_jit_registration && vm.allocated_at && !github_runner.encoded_jit_config
       generate_jit_config
+      github_runner.save_changes
     end
 
     # The vm prog schedules this strand when the vm is allocated to a host,
@@ -859,7 +860,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       rescue Octokit::NotFound
         nil
       end
-      github_runner.update(runner_id: nil, encoded_jit_config: nil)
+      github_runner.encoded_jit_config = github_runner.runner_id = nil
     end
 
     # We use generate-jitconfig instead of registration-token because it's
@@ -869,8 +870,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     response = rescue_common_github_api_errors do
       client.post(runners_path("generate-jitconfig"), data)
     end
-    github_runner.update(runner_id: response[:runner][:id], encoded_jit_config: response[:encoded_jit_config])
-    response[:encoded_jit_config]
+    github_runner.runner_id = response[:runner][:id]
+    github_runner.encoded_jit_config = response[:encoded_jit_config]
   rescue Octokit::Conflict => e
     raise unless e.message.include?("Already exists")
 
