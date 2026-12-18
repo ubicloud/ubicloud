@@ -956,6 +956,7 @@ class PostgresServer < Sequel::Model
   DISK_THROUGHPUT_BASELINE_MBPS = {
     "hetzner" => 128,
     "aws" => 448,
+    "gcp" => 448,
     "leaseweb" => 100,
   }.freeze
 end
