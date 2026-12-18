@@ -15,12 +15,13 @@ end
 # process, in which case, the partition is the entire id space.
 partition_number ||= "1"
 
+require_relative "../loader"
+
 max_partition = 8
+num_workers = Config.monitor_num_workers
 
 partition_number = Integer(partition_number)
-raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number > max_partition
-
-require_relative "../loader"
+raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * num_workers > max_partition
 
 clover_freeze
 Process.warmup
