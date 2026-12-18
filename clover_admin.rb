@@ -609,11 +609,7 @@ class CloverAdmin < Roda
         param :resources, typecast: [:array!, :nonempty_str], type: :checkboxset, options: resources, value: resources, tag_wrapper: :div, required: nil
         run do |obj, selected|
           DB.transaction do
-            if selected.include?("runners")
-              runner_ids = obj.runners_dataset.select(:id)
-              GithubRunner.incr_skip_deregistration(runner_ids)
-              GithubRunner.incr_destroy(runner_ids)
-            end
+            GithubRunner.force_stop(obj.runners_dataset.select(:id)) if selected.include?("runners")
             GithubRepository.incr_destroy(obj.repositories_dataset.select(:id)) if selected.include?("repositories")
             GithubActiveWorkflowRun.incr_destroy(obj.active_workflow_runs_dataset.select(:id)) if selected.include?("active_workflow_runs")
             obj.destroy_private_subnets if selected.include?("private_subnets")
