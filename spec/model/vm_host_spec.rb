@@ -1168,13 +1168,24 @@ RSpec.describe VmHost do
         ],
         max_file_retention: 120,
         interval: "30s",
-        additional_labels: {ubicloud_resource_id: vm_host.ubid},
+        additional_labels: {ubicloud_resource_id: vm_host.ubid, location_name: "hetzner-fsn1", location_display_name: "eu-central-h1"},
         exclude_metrics: [
           "[{,]device=\"vetho",
           "^(# (HELP|TYPE) )?(node_cpu_frequency_|node_cpu_scaling_(frequency_(min|max)_hertz|governor)|node_schedstat_|node_cooling_device_|node_scrape_collector_)",
         ],
         metrics_dir: "/home/rhizome/host/metrics",
         project_id: "d272dc1f-52ba-4e52-9bcc-f90dce42a226",
+      })
+    end
+
+    it "adds the data center label when the host has one" do
+      vm_host.update(data_center: "FSN1-DC16")
+
+      expect(vm_host.metrics_config[:additional_labels]).to eq({
+        ubicloud_resource_id: vm_host.ubid,
+        location_name: "hetzner-fsn1",
+        location_display_name: "eu-central-h1",
+        data_center: "FSN1-DC16",
       })
     end
   end
