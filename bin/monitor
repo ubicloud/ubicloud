@@ -17,7 +17,7 @@ partition_number ||= "1"
 
 require_relative "../loader"
 
-max_partition = 8
+max_partition = 128
 num_workers = Config.monitor_num_workers
 
 partition_number = Integer(partition_number)
