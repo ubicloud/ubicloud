@@ -249,6 +249,23 @@ class Prog::Test < Prog::Base
     end
   end
 
+  label def deferred_transaction_nested_hopper
+    Clog.emit("deferred_transaction_nested_hopper outside transaction")
+    start_transaction do
+      start_transaction_if_needed do
+        Clog.emit("deferred_transaction_nested_hopper inside transaction")
+        hop_hop_exit
+      end
+    end
+  end
+
+  label def start_transaction_if_needed_hopper
+    start_transaction_if_needed do
+      Clog.emit("start_transaction_if_needed_hopper inside transaction")
+      hop_hop_exit
+    end
+  end
+
   label def deferred_transaction_direct_hopper
     Clog.emit("deferred_transaction_direct_hopper outside transaction")
     hop_hop_exit
