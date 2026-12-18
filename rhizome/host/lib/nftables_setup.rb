@@ -46,6 +46,6 @@ NFTABLES
     end
 
     r "systemctl enable nftables"
-    r "systemctl start nftables"
+    r "systemctl reload-or-restart nftables"
   end
 end
