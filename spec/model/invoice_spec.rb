@@ -65,6 +65,26 @@ RSpec.describe Invoice do
     end
   end
 
+  describe ".send_final_reminder" do
+    it "emails a payment deadline the given hours away, rounded down to the hour, and records it in the invoice content" do
+      expect(Time).to receive(:now).and_return(Time.utc(2026, 12, 3, 10, 37)).at_least(:once)
+      update_content(billing_info: {"name" => "ACME", "email" => "billing@example.com", "country" => "NL"})
+      invoice.send_final_reminder(48)
+      mail = Mail::TestMailer.deliveries.first
+      expect(mail.to).to eq ["billing@example.com"]
+      expect(mail.subject).to eq "Final Notice: Pay Within 48 Hours to Prevent Account Suspension"
+      expect(mail.text_part.decoded).to eq <<~TEXT.chomp
+        Dear ACME,
+        Your Ubicloud invoice #2503-4ddfa430e8-0006 for March 2025, totaling $10.00, is still unpaid.
+        If we don't receive the payment within 48 hours, by December 5, 2026 at 10:00 UTC, we will suspend your account.
+        You can pay the invoice or update your payment method on the billing page of your project.
+        If you have any questions, please send us a support request via support@ubicloud.com, and include your invoice number.
+        #{Config.base_url}#{project.path}/billing
+      TEXT
+      expect(invoice.reload.content["final_reminder_deadline"]).to eq "2026-12-05 10:00:00 UTC"
+    end
+  end
+
   describe ".send_success_email" do
     it "sends email for waiting transfers" do
       invoice.update(status: "waiting_transfer")
