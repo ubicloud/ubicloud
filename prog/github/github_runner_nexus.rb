@@ -445,7 +445,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "wait"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait"
       false
     else
       true
@@ -630,16 +630,18 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     hop_wait_allocation_slot unless custom_label.concurrent_runner_count_limit
 
     new_allocated_runner_count = Sequel[:allocated_runner_count] + 1
-    updated_rows = GithubCustomLabel
-      .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
-      .where(new_allocated_runner_count <= Sequel[:concurrent_runner_count_limit])
-      .update(allocated_runner_count: new_allocated_runner_count)
+    start_transaction do
+      updated_rows = GithubCustomLabel
+        .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
+        .where(new_allocated_runner_count <= Sequel[:concurrent_runner_count_limit])
+        .update(allocated_runner_count: new_allocated_runner_count)
 
-    if updated_rows != 1
-      Clog.emit("hit custom label concurrency limit", {custom_label_concurrency_limit: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
-      nap rand(5..15)
+      if updated_rows != 1
+        Clog.emit("hit custom label concurrency limit", {custom_label_concurrency_limit: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
+        nap rand(5..15)
+      end
+      hop_wait_allocation_slot
     end
-    hop_wait_allocation_slot
   end
 
   label def wait_allocation_slot
