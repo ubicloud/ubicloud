@@ -24,121 +24,131 @@ partition_number = Integer(partition_number)
 raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * num_workers > max_partition
 
 clover_freeze
+Sequel::DATABASES.each(&:disconnect)
 Process.warmup
 
-metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "monitor", project_id: Config.control_plane_metrics_service_project_id).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
+supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
+  partition_number = (partition_number - 1) * num_workers + worker_index + 1
 
-# Information (seconds, log message, log key) for stuck pulses for monitor jobs.
-monitor_pulse_info = [120, "Pulse check has stuck.", :pulse_check_stuck].freeze
+  metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "monitor", project_id: Config.control_plane_metrics_service_project_id).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
 
-# Information (seconds, log message, log key) for stuck pulses for metric export jobs.
-metric_export_pulse_info = [100, "Pulse check has stuck.", :pulse_check_stuck].freeze
+  # Information (seconds, log message, log key) for stuck pulses for monitor jobs.
+  monitor_pulse_info = [120, "Pulse check has stuck.", :pulse_check_stuck].freeze
 
-if Config.test?
-  # Run during monitor smoke tests
-  $stdout.sync = $stderr.sync = true
-  # Ensure clog output during smoke test
-  Clog::Config = Struct.new(:test?).new(false)
-  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "vp"))
-  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "down"), pulse: "down")
-  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "evloop"), need_event_loop: true)
-  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "mc2"), metrics_count: 2)
-  monitor_models = [MonitorResourceStub]
-  metric_export_models = [MonitorResourceStub]
-  runner_args = {scan_every: 1, report_every: 1, enqueue_every: 1, check_stuck_pulses_every: 1}
-  host_attached_types = []
-else
-  runner_args = {ignore_threads: metrics_reporter ? 3 : 2}
-  monitor_models = [
-    VmHost.exclude(allocation_state: "unprepared"),
-    PostgresServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: PostgresServer.select(:id)).select(:strand_id)),
-    MinioServer,
-    LoadBalancerVmPort,
-    KubernetesCluster,
-    VictoriaMetricsServer,
-    ParseableServer,
-    KubernetesNode.eager(:vm, :kubernetes_cluster),
-  ]
-  host_attached_types = [
-    Vm.exclude(unix_user: "runneradmin").eager(:vm_storage_volumes)
-      .exclude(Strand.where(id: Sequel[:vm][:id], label: %w[stopped stopped_by_admin unavailable].freeze).exists),
-    VmHostSlice.exclude(id: Vm.where(unix_user: "runneradmin").exclude(vm_host_slice_id: nil).select(:vm_host_slice_id)),
-  ]
+  # Information (seconds, log message, log key) for stuck pulses for metric export jobs.
+  metric_export_pulse_info = [100, "Pulse check has stuck.", :pulse_check_stuck].freeze
 
-  metric_export_models = [
-    PostgresServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: PostgresServer.select(:id)).select(:strand_id)),
-    VmHost.exclude(allocation_state: "unprepared"),
-    ParseableServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: ParseableServer.select(:id)).select(:strand_id)),
-    KubernetesNode.eager(:vm, :kubernetes_cluster, :kubernetes_nodepool),
-    MinioServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: MinioServer.select(:id)).select(:strand_id)),
-  ]
-  metric_export_models << GithubRunner.alien_metrics_targets if Config.github_runner_metrics_project_id && GithubRunner.victoria_metrics_client
-end
+  if Config.test?
+    # Run during monitor smoke tests
+    $stdout.sync = $stderr.sync = true
+    # Ensure clog output during smoke test
+    Clog::Config = Struct.new(:test?).new(false)
+    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "vp"))
+    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "down"), pulse: "down")
+    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "evloop"), need_event_loop: true)
+    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "mc2"), metrics_count: 2)
+    monitor_models = [MonitorResourceStub]
+    metric_export_models = [MonitorResourceStub]
+    runner_args = {scan_every: 1, report_every: 1, enqueue_every: 1, check_stuck_pulses_every: 1}
+    host_attached_types = []
+  else
+    runner_args = {ignore_threads: metrics_reporter ? 3 : 2}
+    monitor_models = [
+      VmHost.exclude(allocation_state: "unprepared"),
+      PostgresServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: PostgresServer.select(:id)).select(:strand_id)),
+      MinioServer,
+      LoadBalancerVmPort,
+      KubernetesCluster,
+      VictoriaMetricsServer,
+      ParseableServer,
+      KubernetesNode.eager(:vm, :kubernetes_cluster),
+    ]
+    host_attached_types = [
+      Vm.exclude(unix_user: "runneradmin").eager(:vm_storage_volumes)
+        .exclude(Strand.where(id: Sequel[:vm][:id], label: %w[stopped stopped_by_admin unavailable].freeze).exists),
+      VmHostSlice.exclude(id: Vm.where(unix_user: "runneradmin").exclude(vm_host_slice_id: nil).select(:vm_host_slice_id)),
+    ]
 
-# Handle both monitored resources and metric export resources.
-monitor_resources = MonitorResourceType.create(
-  MonitorableResource,
-  monitor_pulse_info,
-  Config.max_health_monitor_threads,
-  monitor_models,
-  host_attached_types:,
-  &:check_pulse
-)
-metric_export_resources = MonitorResourceType.create(
-  MetricsTargetResource,
-  metric_export_pulse_info,
-  Config.max_metrics_export_threads,
-  metric_export_models,
-  &:export_metrics
-)
+    metric_export_models = [
+      PostgresServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: PostgresServer.select(:id)).select(:strand_id)),
+      VmHost.exclude(allocation_state: "unprepared"),
+      ParseableServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: ParseableServer.select(:id)).select(:strand_id)),
+      KubernetesNode.eager(:vm, :kubernetes_cluster, :kubernetes_nodepool),
+      MinioServer.exclude(id: Semaphore.where(name: "initial_provisioning").where(strand_id: MinioServer.select(:id)).select(:strand_id)),
+    ]
+    metric_export_models << GithubRunner.alien_metrics_targets if Config.github_runner_metrics_project_id && GithubRunner.victoria_metrics_client
+  end
 
-checkout_telemetry = ConnectionCheckoutTelemetry.new
-checkout_telemetry.setup_and_run_thread
+  # Handle both monitored resources and metric export resources.
+  monitor_resources = MonitorResourceType.create(
+    MonitorableResource,
+    monitor_pulse_info,
+    Config.max_health_monitor_threads,
+    monitor_models,
+    host_attached_types:,
+    &:check_pulse
+  )
+  metric_export_resources = MonitorResourceType.create(
+    MetricsTargetResource,
+    metric_export_pulse_info,
+    Config.max_metrics_export_threads,
+    metric_export_models,
+    &:export_metrics
+  )
 
-repartitioner = Repartitioner.new(partition_number:, channel: :monitor, listen_timeout: 1, recheck_seconds: 18, stale_seconds: 40, max_partition:)
+  checkout_telemetry = ConnectionCheckoutTelemetry.new
+  checkout_telemetry.setup_and_run_thread
 
-runner = MonitorRunner.new(monitor_resources:, metric_export_resources:, repartitioner:, **runner_args)
+  repartitioner = Repartitioner.new(partition_number:, channel: :monitor, listen_timeout: 1, recheck_seconds: 18, stale_seconds: 40, max_partition:)
 
-repartition_thread = Thread.new do
-  repartitioner.listen
-rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError
+  runner = MonitorRunner.new(monitor_resources:, metric_export_resources:, repartitioner:, **runner_args)
+
+  repartition_thread = Thread.new do
+    repartitioner.listen
+  rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError
+    sleep(1 + rand)
+    retry
+  rescue => ex
+    Clog.emit("unexpected monitor repartition thread failure", Util.exception_to_hash(ex))
+    raise
+  end
+
+  # Only NOTIFY for the first 3-5 seconds, so that by the time we actually start monitoring,
+  # all monitor processes know the expected partitioning. The rand is to avoid thundering herd issues.
   sleep(1 + rand)
-  retry
-rescue => ex
-  Clog.emit("unexpected monitor repartition thread failure", Util.exception_to_hash(ex))
-  raise
+  3.times do
+    repartitioner.notify(db: DB)
+    sleep 1
+  end
+
+  do_shutdown = proc do
+    repartitioner.shutdown!
+    runner.shutdown!
+    checkout_telemetry.shutdown!
+  end
+
+  Signal.trap("INT", &do_shutdown)
+  Signal.trap("TERM", &do_shutdown)
+
+  runner.run
+
+  # If not all threads exit within two seconds, exit 1 to indicate
+  # unclean shutdown.
+  exit_status = 1
+
+  Thread.new do
+    repartition_thread.join
+    [monitor_resources, metric_export_resources].each(&:wait_cleanup!)
+    # If all threads exit within two seconds, exit 0 to indicate clean shutdown.
+    exit_status = 0
+  end.join(2)
+
+  metrics_reporter&.shutdown!
+
+  exit exit_status
 end
 
-# Only NOTIFY for the first 3-5 seconds, so that by the time we actually start monitoring,
-# all monitor processes know the expected partitioning. The rand is to avoid thundering herd issues.
-sleep(1 + rand)
-3.times do
-  repartitioner.notify(db: DB)
-  sleep 1
-end
+Signal.trap("INT") { supervisor.shutdown! }
+Signal.trap("TERM") { supervisor.shutdown! }
 
-do_shutdown = proc do
-  repartitioner.shutdown!
-  runner.shutdown!
-  checkout_telemetry.shutdown!
-end
-
-Signal.trap("INT", &do_shutdown)
-Signal.trap("TERM", &do_shutdown)
-
-runner.run
-
-# If not all threads exit within two seconds, exit 1 to indicate
-# unclean shutdown.
-exit_status = 1
-
-Thread.new do
-  repartition_thread.join
-  [monitor_resources, metric_export_resources].each(&:wait_cleanup!)
-  # If all threads exit within two seconds, exit 0 to indicate clean shutdown.
-  exit_status = 0
-end.join(2)
-
-metrics_reporter&.shutdown!
-
-exit exit_status
+exit supervisor.run
