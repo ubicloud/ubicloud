@@ -22,10 +22,8 @@ raise "invalid partition_number: #{partition_number}" if partition_number < 1 ||
 
 require_relative "../loader"
 
-checkout_telemetry = ConnectionCheckoutTelemetry.new
-checkout_telemetry.setup_and_run_thread
-
 clover_freeze
+Process.warmup
 
 metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "monitor", project_id: Config.control_plane_metrics_service_project_id).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
 
@@ -93,6 +91,9 @@ metric_export_resources = MonitorResourceType.create(
   &:export_metrics
 )
 
+checkout_telemetry = ConnectionCheckoutTelemetry.new
+checkout_telemetry.setup_and_run_thread
+
 repartitioner = Repartitioner.new(partition_number:, channel: :monitor, listen_timeout: 1, recheck_seconds: 18, stale_seconds: 40, max_partition:)
 
 runner = MonitorRunner.new(monitor_resources:, metric_export_resources:, repartitioner:, **runner_args)
@@ -124,7 +125,6 @@ end
 Signal.trap("INT", &do_shutdown)
 Signal.trap("TERM", &do_shutdown)
 
-Process.warmup
 runner.run
 
 # If not all threads exit within two seconds, exit 1 to indicate
