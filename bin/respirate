@@ -17,7 +17,7 @@ num_workers = Config.respirate_num_workers
 
 if partition_number
   partition_number = Integer(partition_number)
-  raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * num_workers > 256
+  raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * num_workers > 1024
 end
 
 clover_freeze
