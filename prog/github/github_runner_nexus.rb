@@ -445,7 +445,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "wait"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait"
       false
     else
       true
@@ -656,20 +656,22 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   label def allocate_vm
-    if project.cutoff?
-      github_runner.incr_destroy
-      nap 0
+    start_transaction do
+      if project.cutoff?
+        github_runner.incr_destroy
+        nap 0
+      end
+
+      picked_vm = pick_vm
+      github_runner.update(vm_id: picked_vm.id, location_id: picked_vm.location_id, allocated_at: Time.now)
+      picked_vm.update(name: github_runner.ubid.to_s)
+      github_runner.reload
+      allocation = github_runner.allocated_at - github_runner.created_at
+      observe_duration("allocation", allocation)
+      github_runner.log_duration("runner_allocated", allocation)
+
+      hop_wait_vm
     end
-
-    picked_vm = pick_vm
-    github_runner.update(vm_id: picked_vm.id, location_id: picked_vm.location_id, allocated_at: Time.now)
-    picked_vm.update(name: github_runner.ubid.to_s)
-    github_runner.reload
-    allocation = github_runner.allocated_at - github_runner.created_at
-    observe_duration("allocation", allocation)
-    github_runner.log_duration("runner_allocated", allocation)
-
-    hop_wait_vm
   end
 
   label def wait_vm
