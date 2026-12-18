@@ -37,6 +37,12 @@ RSpec.describe NftablesSetup do
           ip daddr @allowed_ipv4_addresses accept
           ip daddr @blocked_ipv4_addresses drop
         }
+
+        chain forward {
+          type filter hook forward priority 0; policy accept;
+          iifname "vetho*" ip daddr { 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15, 240.0.0.0/4 } counter drop
+          iifname "vetho*" ip6 daddr { 2001:db8::/32, 3fff::/20 } counter drop
+        }
       }
     NFTABLES
   end
