@@ -278,9 +278,7 @@ class Invoice < Sequel::Model
 
   def send_failure_email(errors)
     data = serialized
-    receivers = [data.billing_email]
-    receivers.concat(Authorization.allowed_accounts_dataset(project.id, "Project:billing", project).select_map(:email))
-    Util.send_email(receivers.uniq, "Urgent: Action Required to Prevent Service Disruption",
+    Util.send_email(billing_recipients(data.billing_email), "Urgent: Action Required to Prevent Service Disruption",
       greeting: "Dear #{data.billing_name},",
       body: ["We hope this message finds you well.",
         "We've noticed that your credit card on file has been declined with the following errors:",
@@ -290,6 +288,21 @@ class Invoice < Sequel::Model
         "If you have any questions, please send us a support request via support@ubicloud.com."],
       button_title: "Update Payment Method",
       button_link: "#{Config.base_url}#{project.path}/billing")
+  end
+
+  def send_final_reminder(hours)
+    now = Time.now.utc
+    deadline = Time.utc(now.year, now.month, now.day, now.hour) + hours * 60 * 60
+    data = serialized
+    Util.send_email(billing_recipients(data.billing_email), "Final Notice: Pay Within #{hours} Hours to Prevent Account Suspension",
+      greeting: "Dear #{data.billing_name},",
+      body: ["Your Ubicloud invoice ##{data.invoice_number} for #{data.name}, totaling #{data.total}, is still unpaid.",
+        "If we don't receive the payment within #{hours} hours, by #{deadline.strftime("%B %-d, %Y at %H:%M UTC")}, we will suspend your account.",
+        "You can pay the invoice or update your payment method on the billing page of your project.",
+        "If you have any questions, please send us a support request via support@ubicloud.com, and include your invoice number."],
+      button_title: "Pay Invoice",
+      button_link: "#{Config.base_url}#{project.path}/billing")
+    update(content: content.merge("final_reminder_deadline" => deadline))
   end
 
   def generate_pdf(data = serialized)
@@ -480,6 +493,12 @@ class Invoice < Sequel::Model
   end
 
   private
+
+  def billing_recipients(billing_email)
+    receivers = [billing_email]
+    receivers.concat(Authorization.allowed_accounts_dataset(project.id, "Project:billing", project).select_map(:email))
+    receivers.uniq
+  end
 
   def vat_treatment(vat_info)
     if vat_info

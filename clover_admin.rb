@@ -23,6 +23,12 @@ class CloverAdmin < Roda
     TableFormButton.new(text, attributes)
   end
 
+  TableWrappedText = Data.define(:text)
+
+  def table_wrapped_text(...)
+    TableWrappedText.new(...)
+  end
+
   TableCost = Data.define(:cost, :digits) do
     def to_s
       cost ? format("$%.#{digits}f", cost).gsub(/(\d)(?=(\d{3})+(?!\d))/, '\1,') : "-"
@@ -609,11 +615,7 @@ class CloverAdmin < Roda
         param :resources, typecast: [:array!, :nonempty_str], type: :checkboxset, options: resources, value: resources, tag_wrapper: :div, required: nil
         run do |obj, selected|
           DB.transaction do
-            if selected.include?("runners")
-              runner_ids = obj.runners_dataset.select(:id)
-              GithubRunner.incr_skip_deregistration(runner_ids)
-              GithubRunner.incr_destroy(runner_ids)
-            end
+            GithubRunner.force_stop(obj.runners_dataset.select(:id)) if selected.include?("runners")
             GithubRepository.incr_destroy(obj.repositories_dataset.select(:id)) if selected.include?("repositories")
             GithubActiveWorkflowRun.incr_destroy(obj.active_workflow_runs_dataset.select(:id)) if selected.include?("active_workflow_runs")
             obj.destroy_private_subnets if selected.include?("private_subnets")
@@ -711,6 +713,18 @@ class CloverAdmin < Roda
             request.scope.flash["error"] = "Invoice couldn't be charged"
             request.redirect("/model/Invoice/#{obj.ubid}")
           end
+        end
+      end
+
+      action "send_final_reminder", "Send Final Reminder" do
+        pass_request!
+        allow_if { it.status == "unpaid" && !it.content["final_reminder_deadline"] }
+        run do |obj, request:|
+          Prog::UnpaidInvoiceSuspension.assemble(obj)
+          scope = request.scope
+          Clog.emit("Invoice final reminder sent", {invoice_final_reminder_sent: {ubid: obj.ubid, admin: scope.rodauth.account_from_session[:login]}})
+          scope.flash["notice"] = "Final reminder sent"
+          request.redirect("/unpaid-invoices?month=#{obj.begin_time.utc.strftime("%Y-%m")}")
         end
       end
 
@@ -2889,6 +2903,11 @@ class CloverAdmin < Roda
         .select_append(Sequel[:uc][:count].as(:unpaid_count))
         .reverse(cost, Sequel[:invoice][:id])
         .map do |invoice|
+          final_reminder = if (deadline = invoice.content["final_reminder_deadline"])
+            table_wrapped_text("Deadline: #{deadline}")
+          else
+            table_form_button("Send Final Reminder", action: "/model/Invoice/#{invoice.ubid}/send_final_reminder", method: "post")
+          end
           {
             "Invoice" => table_link(invoice.invoice_number, "/model/Invoice/#{invoice.ubid}"),
             "Name" => invoice.content.dig("billing_info", "name"),
@@ -2898,6 +2917,7 @@ class CloverAdmin < Roda
             "Unpaid Invoices" => invoice[:unpaid_count],
             "Failed Charges" => invoice.content["failed_charge_attempts"]&.length || 0,
             "Charge" => table_form_button("Charge", action: "/model/Invoice/#{invoice.ubid}/charge", method: "post"),
+            "Final Reminder" => final_reminder,
           }
         end
 

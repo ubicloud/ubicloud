@@ -5160,15 +5160,15 @@ RSpec.describe CloverAdmin do
 
     visit "/unpaid-invoices"
     expect(page.all("#unpaid-invoices-search option").map(&:text)).to eq ["2026-09", "2026-08"]
-    expect(page.all(".unpaid-invoice-table thead th").map(&:text)).to eq ["Invoice", "Name", "Email", "Amount", "Current Usage", "Unpaid Invoices", "Failed Charges", "Charge"]
+    expect(page.all(".unpaid-invoice-table thead th").map(&:text)).to eq ["Invoice", "Name", "Email", "Amount", "Current Usage", "Unpaid Invoices", "Failed Charges", "Charge", "Final Reminder"]
     expect(rows.call).to eq [
-      ["2609-other", "Other", "billing@other.com", "$1,250.00", "$0.00", "1", "2", ""],
-      ["2609-acme", "ACME", "billing@acme.com", "$10.50", "$1.53", "2", "0", ""],
+      ["2609-other", "Other", "billing@other.com", "$1,250.00", "$0.00", "1", "2", "", ""],
+      ["2609-acme", "ACME", "billing@acme.com", "$10.50", "$1.53", "2", "0", "", ""],
     ]
 
     select "2026-08", from: "Month"
     click_button "Search"
-    expect(rows.call).to eq [["2608-acme", "ACME", "billing@acme.com", "$7.00", "$1.53", "2", "0", ""]]
+    expect(rows.call).to eq [["2608-acme", "ACME", "billing@acme.com", "$7.00", "$1.53", "2", "0", "", ""]]
 
     # A valid month without unpaid invoices shows no data
     visit "/unpaid-invoices?month=2026-07"
@@ -5185,6 +5185,25 @@ RSpec.describe CloverAdmin do
     within(".unpaid-invoice-table tbody tr:first-child") { click_button "Charge" }
     expect(page).to have_flash_notice("Invoice charged")
     expect(page.title).to eq "Ubicloud Admin - Invoice #{other_sep.ubid}"
+  end
+
+  it "sends a final reminder for an unpaid invoice and shows its deadline on the unpaid invoices page" do
+    expect(Time).to receive(:now).and_return(Time.utc(2026, 12, 3, 10, 30)).at_least(:once)
+    invoice = Invoice.create(project: Project.create(name: "acme"), invoice_number: "2611-acme", begin_time: Time.utc(2026, 11), end_time: Time.utc(2026, 12),
+      content: {cost: 10.5, subtotal: 10.5, credit: 0, discount: 0, resources: [], billing_info: {name: "ACME", email: "billing@acme.com", country: "NL"}})
+    path = "/model/Invoice/#{invoice.ubid}/send_final_reminder"
+
+    visit "/unpaid-invoices"
+    expect(Clog).to receive(:emit).with("Invoice final reminder sent", {invoice_final_reminder_sent: {ubid: invoice.ubid, admin: "admin"}}).and_call_original
+    click_button "Send Final Reminder"
+    expect(page).to have_flash_notice("Final reminder sent")
+    expect(page).to have_current_path("/unpaid-invoices?month=2026-11")
+    expect(page.find(".unpaid-invoice-table tbody td:last-child .wrapped-text").text).to eq "Deadline: 2026-12-05 10:00:00 UTC"
+    expect(Mail::TestMailer.deliveries.first.to).to eq ["billing@acme.com"]
+    expect(Strand[invoice.id].prog).to eq "UnpaidInvoiceSuspension"
+
+    # Action is unavailable once the final reminder is sent
+    expect { visit path }.to raise_error(RuntimeError, "admin route not handled: #{path}")
   end
 
   it "lists completed prepayments from the Stripe payment link" do
