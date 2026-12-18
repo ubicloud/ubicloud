@@ -283,9 +283,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # side without talking to the GitHub API.
     installation_ubid = github_runner.installation.ubid
     Clog.emit("GitHub installation is suspended", {github_installation_suspended: {installation_ubid:, label: github_runner.label, repository_name: github_runner.repository_name}})
-    github_runner.incr_skip_deregistration
-    github_runner.incr_destroy unless destroying_set?
-    nap 0
+    start_transaction_if_needed do
+      github_runner.incr_skip_deregistration
+      github_runner.incr_destroy unless destroying_set?
+      nap 0
+    end
   rescue Octokit::Error => e
     installation_ubid = github_runner.installation.ubid
     page_args, email_body = case e.message
@@ -328,22 +330,24 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       Clog.emit("Matched a known GitHub API error", {matched_github_api_error: {error_message: e.message, label: github_runner.label, repository_name: github_runner.repository_name}})
       summary, tag_parts, resource_id = page_args
       # Only notify when a new page is created, to avoid duplicate emails.
-      page = Prog::PageNexus.assemble(summary, tag_parts, installation_ubid, resource_id:, severity: "warning")
-      if page && (receivers = Authorization.allowed_accounts_dataset(project.id, "Project:github", project).select_map(:email)).any?
-        repository_name = github_runner.repository_name
-        Util.send_email(
-          receivers,
-          "Action Required: Couldn't provision Ubicloud runners for the \"#{repository_name}\" repository",
-          greeting: "Hello,",
-          body: [
-            "Our monitoring system detected that we can't provision Ubicloud runners for your \"#{repository_name}\" repository due to the following error:",
-            *email_body,
-            "Please don't hesitate to reach out at support@ubicloud.com if you have any questions or need any help.",
-          ],
-        )
+      start_transaction_if_needed do
+        page = Prog::PageNexus.assemble(summary, tag_parts, installation_ubid, resource_id:, severity: "warning")
+        if page && (receivers = Authorization.allowed_accounts_dataset(project.id, "Project:github", project).select_map(:email)).any?
+          repository_name = github_runner.repository_name
+          Util.send_email(
+            receivers,
+            "Action Required: Couldn't provision Ubicloud runners for the \"#{repository_name}\" repository",
+            greeting: "Hello,",
+            body: [
+              "Our monitoring system detected that we can't provision Ubicloud runners for your \"#{repository_name}\" repository due to the following error:",
+              *email_body,
+              "Please don't hesitate to reach out at support@ubicloud.com if you have any questions or need any help.",
+            ],
+          )
+        end
+        github_runner.incr_destroy
+        nap 0
       end
-      github_runner.incr_destroy
-      nap 0
     end
 
     if e.message.match?(/has reached max limit of \d+ runners/)
