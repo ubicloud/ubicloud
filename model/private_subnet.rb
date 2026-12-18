@@ -63,7 +63,7 @@ class PrivateSubnet < Sequel::Model
       .exclude(Sequel[:vm][:id] => Semaphore
         .where(
           strand_id: nics_dataset.select(:vm_id),
-          name: "destroy",
+          name: ["destroy", "destroying"],
         )
         .select(:strand_id))
   end
