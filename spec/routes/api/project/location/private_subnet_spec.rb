@@ -213,6 +213,16 @@ RSpec.describe Clover, "private_subnet" do
         expect(ps.destroy_set?(cached: false)).to be true
       end
 
+      it "if all dependent vms have destroying semaphore the subnet can be deleted" do
+        st = Prog::Vm::Nexus.assemble("dummy-public key", project.id, private_subnet_id: ps.id, name: "dummy-vm")
+        st.subject.incr_destroying
+
+        delete "/project/#{project.ubid}/location/#{ps.display_location}/private-subnet/#{ps.name}"
+
+        expect(last_response.status).to eq(204)
+        expect(ps.destroy_set?(cached: false)).to be true
+      end
+
       it "if all dependent vms are being deleted the subnet can be deleted" do
         st = Prog::Vm::Nexus.assemble("dummy-public key", project.id, private_subnet_id: ps.id, name: "dummy-vm")
         st.update(label: "destroy")
