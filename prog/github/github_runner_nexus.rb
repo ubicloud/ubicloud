@@ -445,7 +445,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait"
+    when "start", "wait_concurrency_limit", "wait"
       false
     else
       true
@@ -596,8 +596,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
         ControlPlaneMetrics.count_runner_admission(decision: "spilled_over")
         Clog.emit("spilled over runner", {spilled_over_runner: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-        github_runner.incr_spill_over
-        hop_allocate_vm
+        start_transaction do
+          github_runner.incr_spill_over
+          hop_allocate_vm
+        end
       end
 
       ControlPlaneMetrics.count_runner_admission(decision: "high_utilization")
@@ -605,12 +607,20 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       nap rand(5..15)
     end
 
-    if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
-      github_runner.incr_not_upgrade_premium
-    end
     ControlPlaneMetrics.count_runner_admission(decision: "low_utilization")
     Clog.emit("allowed because of low utilization", {exceeded_concurrency_limit: {family_utilization:, label: github_runner.label, repository_name: github_runner.repository_name}})
 
+    if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
+      start_transaction do
+        github_runner.incr_not_upgrade_premium
+        concurrency_available_hop
+      end
+    end
+
+    concurrency_available_hop
+  end
+
+  def concurrency_available_hop
     hop_apply_custom_label_quota if github_runner.custom_label
     hop_wait_allocation_slot
   end
