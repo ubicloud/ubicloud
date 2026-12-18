@@ -24,6 +24,11 @@ class GithubRunner < Sequel::Model
     [Config.github_runner_aws_location_id, Config.github_runner_gcp_location_id].compact
   end
 
+  def self.force_stop(ids)
+    incr_skip_deregistration(ids)
+    incr_destroy(ids)
+  end
+
   dataset_module do
     def total_active_runner_vcpus
       left_join(:strand, id: Sequel[:github_runner][:id])
