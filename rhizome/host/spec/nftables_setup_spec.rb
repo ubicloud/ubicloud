@@ -44,7 +44,7 @@ RSpec.describe NftablesSetup do
   # The files are checked when nftables loads them.
   def expect_nftables_loaded(setup, ruleset, nftables_conf_content)
     expect(setup).to receive(:_run_command).with("systemctl enable nftables").ordered
-    expect(setup).to receive(:_run_command).with("systemctl start nftables").ordered do
+    expect(setup).to receive(:_run_command).with("systemctl reload-or-restart nftables").ordered do
       expect(File.read(File.join(conf_dir, "0.conf"))).to eq(ruleset)
       expect(File.read(nftables_conf)).to eq(nftables_conf_content)
     end
