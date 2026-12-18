@@ -578,6 +578,26 @@ LOCK
     end
   end
 
+  describe "#cmd timeout handling without connecting" do
+    after do
+      Thread.current[:apoptosis_at] = nil
+    end
+
+    it "raises SshTimeout without executing the command if apoptosis_at is less than 10 seconds away" do
+      Thread.current[:apoptosis_at] = sa.clock_time + 5
+      expect(sa).not_to receive(:connect)
+      expect { sa.cmd("echo hello", _skip_command_checking: true) }.to raise_error(Sshable::SshTimeout) { |e|
+        expect(e.stderr).to eq "<did not execute due to timeout of 0>"
+        expect(e.exit_code).to eq 1
+      }
+    end
+
+    it "raises SshTimeout without executing the command if given timeout of 0" do
+      expect(sa).not_to receive(:connect)
+      expect { sa.cmd("echo hello", timeout: 0, _skip_command_checking: true) }.to raise_error(Sshable::SshTimeout)
+    end
+  end
+
   describe "#cmd" do
     let(:session) { Net::SSH::Connection::Session.allocate }
 
@@ -702,10 +722,24 @@ LOCK
       expect(sa.cmd("echo hello", log: false, _skip_command_checking: true)).to eq("hello")
     end
 
-    it "supports default timeout based on thread apoptosis_at variable if no explicit timeout is given if variable is available" do
-      Thread.current[:apoptosis_at] = Time.now + 60
+    it "limits timeout based on thread apoptosis_at variable if variable is available" do
+      Thread.current[:apoptosis_at] = sa.clock_time + 60
       simulate(cmd: "echo hello", exit_status: 0, exit_signal: nil, stdout: "hello", stderr: "world")
-      expect(sa.cmd("echo hello", log: false, _skip_command_checking: true)).to eq("hello")
+      expect(Clog).to receive(:emit).with("ssh cmd execution", instance_of(Hash)) do |_, dat|
+        expect(dat[:ssh][:timeout]).to be_between(48, 50)
+      end
+      expect(sa.cmd("echo hello", _skip_command_checking: true)).to eq("hello")
+    ensure
+      Thread.current[:apoptosis_at] = nil
+    end
+
+    it "does not increase explicit timeout based on thread apoptosis_at variable" do
+      Thread.current[:apoptosis_at] = sa.clock_time + 60
+      simulate(cmd: "echo hello", exit_status: 0, exit_signal: nil, stdout: "hello", stderr: "world")
+      expect(Clog).to receive(:emit).with("ssh cmd execution", instance_of(Hash)) do |_, dat|
+        expect(dat[:ssh][:timeout]).to eq 5
+      end
+      expect(sa.cmd("echo hello", timeout: 5, _skip_command_checking: true)).to eq("hello")
     ensure
       Thread.current[:apoptosis_at] = nil
     end
