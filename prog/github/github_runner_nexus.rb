@@ -444,13 +444,20 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # outside a transaction keeps a database connection from staying open
   # during that I/O.
   def transaction_around_run?
-    strand.label != "wait"
+    case strand.label
+    when "start", "wait"
+      false
+    else
+      true
+    end
   end
 
   label def start
     unless project.active?
-      github_runner.destroy
-      pop "Could not provision a runner for inactive project"
+      start_transaction do
+        github_runner.destroy
+        pop "Could not provision a runner for inactive project"
+      end
     end
     hop_wait_concurrency_limit unless quota_available?
     hop_apply_custom_label_quota if github_runner.custom_label
