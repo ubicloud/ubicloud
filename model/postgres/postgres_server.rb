@@ -750,13 +750,14 @@ class PostgresServer < Sequel::Model
     walg_config = timeline.generate_walg_config(version, self)
     vm.sshable.cmd("sudo -u postgres tee /etc/postgresql/wal-g.env > /dev/null", stdin: walg_config)
     refresh_walg_blob_storage_credentials
-    ensure_walg_stop_timeout_override
+    write_walg_service_overrides
     vm.sshable.cmd("sudo systemctl restart wal-g")
   end
 
-  def ensure_walg_stop_timeout_override
+  def write_walg_service_overrides
     vm.sshable.cmd("sudo mkdir -p /etc/systemd/system/wal-g.service.d")
     vm.sshable.write_file("/etc/systemd/system/wal-g.service.d/stop-timeout.conf", "[Service]\nTimeoutStopSec=5s\n")
+    write_walg_daemon_env
     vm.sshable.cmd("sudo systemctl daemon-reload")
   end
 
