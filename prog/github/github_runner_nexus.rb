@@ -30,8 +30,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       fail "Invalid GitHub runner label: #{label}"
     end
 
+    repository_id = Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch)
     DB.transaction do
-      repository_id = Prog::Github::GithubRepositoryNexus.assemble(installation, repository_name, default_branch).id
       github_runner = GithubRunner.create(
         installation_id: installation.id,
         repository_name:,

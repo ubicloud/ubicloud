@@ -8,6 +8,36 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
   BACKDATE_LAST_JOB_AT = (60 * 60 * 24 * 365.2425 * 1000 + 12 * 60 * 60)
   UPDATE_SCHEDULE = Sequel::Qualifier.new(:strand).transform(Strand::SCHEDULE_NO_LATER_THAN_NOW)
 
+  def self.repository_id(installation, name, default_branch, update_last_job_at: true)
+    if (repository = GithubRepository.first(installation_id: installation.id, name:))
+      cutoff = Time.now - 3600
+
+      # If not updating last job at, make no changes to repository if it exists.
+      if update_last_job_at && ((repository.last_job_at < cutoff) || (default_branch && repository.default_branch != default_branch))
+        # Either last job not recent or default branch changed, update repository
+        h = {last_job_at: Sequel::CURRENT_TIMESTAMP}
+        cond = Sequel[:last_job_at] < cutoff
+        if default_branch
+          h[:default_branch] = default_branch
+          cond |= Sequel.|({default_branch: nil}, Sequel.~(default_branch:))
+        end
+
+        # Protect against concurrent calls, ensuring only one succeeds. Concurrent calls are
+        # frequent in the case where this branch is taken, since a single workflow run will
+        # enqueue a bunch of jobs for the same repository.
+        if repository.this.where(cond).update(h) == 1 # simplecov:disable
+          # Only update repository strand if the repository update succeeded
+          repository.strand_dataset.update(schedule: UPDATE_SCHEDULE)
+        end
+      end
+
+      repository.id
+    else
+      # Repository doesn't exist, create it
+      assemble(installation, name, default_branch, update_last_job_at:).id
+    end
+  end
+
   def self.assemble(installation, name, default_branch, update_last_job_at: true)
     last_job_at = Time.now.utc
     last_job_at -= BACKDATE_LAST_JOB_AT unless update_last_job_at
