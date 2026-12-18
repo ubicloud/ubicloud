@@ -44,15 +44,17 @@ RSpec.describe DeletedRecord do
       described_class.create(model_name: "AssignedVmAddress", record_id: AssignedVmAddress.generate_uuid,
         model_values: {"ip" => "1.2.3.4/32", "dst_vm_id" => vm_id})
 
-      rows = described_class.vms_by_ips(["1.2.3.4/32"])
+      now = Time.now
+      rows = described_class.vms_by_ips(["1.2.3.4/32"], time_range: (now - 60)...(now + 60))
       expect(rows.length).to eq 1
       expect(rows[0][:vm_name]).to eq "deleted-vm"
       expect(rows[0][:vm_id]).to eq vm_id
       expect(rows[0][:ip]).to eq "1.2.3.4/32"
       expect(rows[0][:deleted_at]).to be_within(5).of(Time.now)
 
-      expect(described_class.vms_by_ips(["5.6.7.8/32"])).to be_empty
-      expect(described_class.vms_by_ips(["1.2.3.4/32"], days: 0)).to be_empty
+      expect(described_class.vms_by_ips(["5.6.7.8/32"], time_range: (now - 60)...(now + 60))).to be_empty
+      expect(described_class.vms_by_ips(["1.2.3.4/32"], time_range: (now + 60)...(now + 120))).to be_empty
+      expect(described_class.vms_by_ips(["1.2.3.4/32"], time_range: (now - 120)...(now - 60))).to be_empty
     end
   end
 
