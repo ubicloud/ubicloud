@@ -17,7 +17,7 @@ on:
       - 'clover.rb'
       - 'spec/javascript_test.rb'
       - '.github/workflows/javascript-ci.yml'
-      - '.github/actions/setup-clover/action.yml'
+      - '.github/actions/setup-clover/**'
   pull_request:
     paths:
       - 'mise.toml'
@@ -28,7 +28,7 @@ on:
       - 'clover.rb'
       - 'spec/javascript_test.rb'
       - '.github/workflows/javascript-ci.yml'
-      - '.github/actions/setup-clover/action.yml'
+      - '.github/actions/setup-clover/**'
 
 jobs:
   javascript-ci:

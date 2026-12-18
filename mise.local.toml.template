@@ -1,2 +1,2 @@
 [tools]
-postgres = "17"
+postgres = "18"
