@@ -15,6 +15,10 @@ class PostgresServer < Sequel::Model
       # nothing
     end
 
+    def aws_write_walg_daemon_env
+      # nothing
+    end
+
     def aws_open_session_failure_page_threshold
       MonitorableResource::OPEN_SESSION_FAILURE_PAGE_THRESHOLD
     end

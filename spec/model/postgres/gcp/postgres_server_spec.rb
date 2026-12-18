@@ -144,6 +144,26 @@ RSpec.describe PostgresServer do
       end
     end
 
+    describe "#refresh_walg_credentials" do
+      before { Sshable.create_with_id(vm) }
+
+      it "gives the archiving daemon its own environment before restarting it" do
+        sshable = postgres_server.vm.sshable
+        # The wal-g config counts the guest's local SSDs for direct I/O
+        expect(sshable).to receive(:_cmd).with("ls /dev/disk/by-id/google-local-nvme-ssd-*").and_return("/dev/disk/by-id/google-local-nvme-ssd-0\n").twice
+        walg_config = timeline.generate_walg_config("17", postgres_server)
+        expect(sshable).to receive(:_cmd).with("sudo -u postgres tee /etc/postgresql/wal-g.env > /dev/null", stdin: walg_config).ordered
+        expect(sshable).to receive(:_cmd).with("sudo -u postgres tee /etc/postgresql/gcs-sa-key.json > /dev/null", stdin: timeline.secret_key).ordered
+        expect(sshable).to receive(:_cmd).with("sudo mkdir -p /etc/systemd/system/wal-g.service.d").ordered
+        expect(sshable).to receive(:_cmd).with("sudo tee /etc/systemd/system/wal-g.service.d/stop-timeout.conf > /dev/null", stdin: "[Service]\nTimeoutStopSec=5s\n").ordered
+        expect(sshable).to receive(:_cmd).with("sudo tee /etc/postgresql/wal-g-daemon.env > /dev/null", stdin: "WALG_UPLOAD_CONCURRENCY=8\nGCS_MAX_CHUNK_SIZE=16777216\n").ordered
+        expect(sshable).to receive(:_cmd).with("sudo tee /etc/systemd/system/wal-g.service.d/daemon-env.conf > /dev/null", stdin: "[Service]\nEnvironmentFile=/etc/postgresql/wal-g-daemon.env\n").ordered
+        expect(sshable).to receive(:_cmd).with("sudo systemctl daemon-reload").ordered
+        expect(sshable).to receive(:_cmd).with("sudo systemctl restart wal-g").ordered
+        postgres_server.refresh_walg_credentials
+      end
+    end
+
     describe "#storage_device_paths" do
       before { Sshable.create_with_id(vm) }
 
