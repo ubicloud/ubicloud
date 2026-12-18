@@ -5260,6 +5260,7 @@ RSpec.describe CloverAdmin do
     expect(Time.new(deadline)).to be_within(60 * 60).of(Time.now + 48 * 60 * 60)
     expect(page.find(".unpaid-invoice-table tbody td:last-child").text).to eq "Deadline: #{deadline}"
     expect(Mail::TestMailer.deliveries.first.to).to eq ["billing@acme.com"]
+    expect(Strand[invoice.id].prog).to eq "UnpaidInvoiceSuspension"
 
     # Action is unavailable once the final reminder is sent
     expect { visit path }.to raise_error(RuntimeError, "admin route not handled: #{path}")
