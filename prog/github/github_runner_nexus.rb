@@ -445,7 +445,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "wait"
       false
     else
       true
