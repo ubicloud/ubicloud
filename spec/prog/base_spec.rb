@@ -336,6 +336,27 @@ RSpec.describe Prog::Base do
       expect(st.reload.label).to eq "hop_exit"
     end
 
+    it "yields directly in start_transaction_if_needed inside a start_transaction block" do
+      st = Strand.create(prog: "Test", label: "deferred_transaction_nested_hopper")
+      hop = st.unsynchronized_run
+      expect(hop).to be_a Prog::Base::Hop
+      expect(hop.new_label).to eq "hop_exit"
+      expect(events).to eq [
+        "deferred_transaction_nested_hopper outside transaction",
+        :transaction_start,
+        "deferred_transaction_nested_hopper inside transaction",
+        "hopped",
+      ]
+      expect(st.reload.label).to eq "hop_exit"
+    end
+
+    it "yields directly in start_transaction_if_needed inside the transaction around the run" do
+      st = Strand.create(prog: "Test", label: "start_transaction_if_needed_hopper")
+      expect(st.unsynchronized_run).to be_a Prog::Base::Hop
+      expect(events).to eq [:transaction_start, "start_transaction_if_needed_hopper inside transaction", "hopped"]
+      expect(st.reload.label).to eq "hop_exit"
+    end
+
     it "raises if start_transaction block does not provide flow control" do
       st = Strand.create(prog: "Test", label: "deferred_transaction_no_flow_control")
       expect { st.unsynchronized_run }.to raise_error(Strand::InternalError, "BUG: Prog Test#deferred_transaction_no_flow_control did not provide flow control")

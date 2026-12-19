@@ -140,6 +140,7 @@ end
   def run
     if transaction_around_run?
       self.class.transaction do
+        @transaction_started = true
         yield SemSnap.use(strand) { |snap|
           @snap = snap
           run_prog_return(run_before_run_and_label)
@@ -162,6 +163,7 @@ end
         yield prog_return
       else
         self.class.transaction do
+          @transaction_started = true
           prog_return = run_prog_return(prog_return)
           @snap.apply
           yield prog_return
@@ -270,7 +272,7 @@ end
   end
 
   def start_transaction_if_needed(&block)
-    if transaction_around_run?
+    if @transaction_started
       yield
     else
       start_transaction(&block)
