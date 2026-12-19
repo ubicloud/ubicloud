@@ -46,9 +46,5 @@ jobs:
       with:
         setup-node: true
 
-    # The tests check visibility, which depends on the Tailwind CSS
-    - name: Build assets
-      run: npm run prod
-
     - name: Run JavaScript tests
       run: bundle exec rake javascript_test

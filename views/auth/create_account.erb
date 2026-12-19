@@ -2,7 +2,7 @@
 
 <% @page_message = "Create a new account" %>
 
-<% form(class: "rodauth space-y-6", method: :post) do %>
+<% form(class: "auth-form", method: :post) do %>
   <%== part(
     "components/form/text",
     name: "name",
@@ -14,21 +14,21 @@
   ) %>
 
   <%== render("components/rodauth/login_field") %>
-  <%
-    # simplecov:disable
-    if Config.development?
-  %>
+
+  <% # Passwords are only entered here in development
+  # simplecov:disable
+  if Config.development? %>
     <%== render("components/rodauth/password_field") %>
     <%== part("components/rodauth/password_field", confirm: true) %>
-  <%
-    # simplecov:enable
-    end
-  %>
+  <% # End of development-only fields
+  # simplecov:enable
+  end %>
+
   <%== render("components/form/cloudflare_turnstile") %>
 
-  <div class="flex flex-col text-center">
+  <div class="auth-actions">
     <%== part("components/form/submit_button", text: "Create Account") %>
-    <a href="/login" class="mt-2 text-sm font-semibold leading-6 text-gray-900">Sign in to existing account</a>
+    <a href="/login">Sign in to existing account</a>
   </div>
 <% end %>
 

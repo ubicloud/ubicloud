@@ -18,9 +18,9 @@
     ["Total", @invoice_data.total]
   ].compact.map do |name, value|
     <<~CONTENT
-      <dl class="grid grid-cols-3 gap-x-3 #{"text-2xl" if name == "Total"}">
-        <dt class="text-right font-semibold text-gray-800 col-span-2">#{name}:</dt>
-        <dd class="text-gray-500" id="invoice-#{name.downcase.tr(" ", "-")}">#{value}</dd>
+      <dl>
+        <dt>#{name}:</dt>
+        <dd id="invoice-#{name.downcase.tr(" ", "-")}">#{value}</dd>
       </dl>
     CONTENT
   end.join %>
@@ -28,26 +28,30 @@
 <% if @projected_invoice
      month_day = (@projected_invoice.end_time - 1).strftime("%B %-d")
      footer_content << <<~CONTENT
-       <dl id="projected-total" class="grid grid-cols-3 gap-x-3 text-sm">
-         <dt class="text-right text-gray-500 col-span-2">Projected by #{month_day}:</dt>
-         <dd class="text-gray-500">#{money(@projected_invoice.cost)}</dd>
+       <dl id="projected-total">
+         <dt>Projected by #{month_day}:</dt>
+         <dd>#{money(@projected_invoice.cost)}</dd>
        </dl>
-       <p id="projected-caption" class="max-w-sm justify-self-end text-left text-xs text-gray-500">If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage.</p>
+       <p id="projected-caption">If you keep running existing resources until the end of the month. Includes runner minutes and inference tokens used so far, but not future usage.</p>
      CONTENT
    end %>
 
-<div class="grid gap-6">
-  <div class="md:flex md:items-center md:justify-between text-2xl">
-    <div class="min-w-0 flex-1">This invoice will be finalized on the first day of next month</div>
-    <div class="text-right"><%= @invoice_data.begin_time %> to <%= @invoice_data.end_time %></div>
+<div class="stack" id="invoice">
+  <div>
+    <p>This invoice will be finalized on the first day of next month</p>
+    <p><%= @invoice_data.begin_time %> to <%= @invoice_data.end_time %></p>
   </div>
 
   <% if @usage_chart %>
     <% @enable_echarts = true %>
-    <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
-      <div class="px-4 py-5 sm:p-6">
-        <div id="billing-usage-chart" class="h-80 w-full" data-usage-chart="<%= @usage_chart.to_json %>"></div>
-        <p id="billing-usage-caption" class="mt-4 text-xs text-gray-500">Before discounts, credits and VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.<% end %></p>
+    <div class="card">
+      <div>
+        <div id="billing-usage-chart" data-usage-chart="<%= @usage_chart.to_json %>"></div>
+
+        <p id="billing-usage-caption">
+          Before discounts, credits and
+          VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.<% end %>
+        </p>
       </div>
     </div>
   <% end %>
@@ -61,16 +65,16 @@
          amount_html = "<div>#{item.cost_humanized}</div>"
          if item.discount_amount > 0
            discount_humanized = Serializers::InvoiceV2.humanized_cost(item.discount_amount)
-           usage_html << "<div class=\"text-xs text-green-600\">#{h item.discount_name} (-#{item.discount_percent}%)</div>"
-           amount_html << "<div class=\"text-xs text-green-600\">-#{discount_humanized}</div>"
+           usage_html << "<div>#{h item.discount_name} (-#{item.discount_percent}%)</div>"
+           amount_html << "<div>-#{discount_humanized}</div>"
          end
          item.credits.each do |credit|
            credit_humanized = Serializers::InvoiceV2.humanized_cost(credit.amount)
-           usage_html << "<div class=\"text-xs text-green-600\">#{h credit.name}</div>"
-           amount_html << "<div class=\"text-xs text-green-600\">-#{credit_humanized}</div>"
+           usage_html << "<div>#{h credit.name}</div>"
+           amount_html << "<div>-#{credit_humanized}</div>"
          end
-         usage_cell = [usage_html, { extra_class: "text-right", escape: false }]
-         amount_cell = [amount_html, { extra_class: "text-right", escape: false }]
+         usage_cell = [usage_html, { extra_class: "numeric", escape: false }]
+         amount_cell = [amount_html, { extra_class: "numeric", escape: false }]
 
          [
            [
@@ -83,6 +87,6 @@
          ]
       end,
       empty_state: "No resources",
-      footer: "<div class=\"px-4 py-5 sm:p-6 flex justify-end\"><div class=\"grid gap-2 text-right\">#{footer_content}</div></div>"
+      footer: "<div id=\"invoice-totals\"><div>#{footer_content}</div></div>"
     ) %>
 </div>
