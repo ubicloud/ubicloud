@@ -160,6 +160,12 @@ class PostgresTimeline < Sequel::Model
     @backups = []
   end
 
+  # Propagate listing errors so replica setup can distinguish a failed
+  # listing from a missing backup.
+  def any_backup?
+    list_objects("basebackups_005/", delimiter: "/").any? { it.key.end_with?("backup_stop_sentinel.json") }
+  end
+
   # The sentinel sits in a bucket the customer can write to, so treat its size
   # and contents as untrusted. A failed read must not hold up the backup.
   def latest_completed_backup_lsn
