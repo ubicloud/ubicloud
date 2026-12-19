@@ -238,6 +238,16 @@ class Prog::Postgres::PostgresServerNexus < Prog::Base
         register_deadline("wait", 10 * 60, allow_extension: 24 * 60 * 60, message: "finish initializing database from backup")
       end
     when "Failed", "NotStarted"
+      # Replica setup can reach a new timeline before its first backup
+      # completes, for example after failover. Rely on the timeline's
+      # MissingBackup page while waiting.
+      timeline = postgres_server.timeline
+      if (postgres_server.standby? || postgres_server.read_replica?) && timeline.latest_backup_lsn.nil? &&
+          (timeline.backup_inprogress_server_id || !timeline.any_backup?)
+        register_deadline("wait", 10 * 60, allow_extension: true, message: "finish setup")
+        nap 60
+      end
+
       previous_try_count = initialize_database_from_backup_try_count || 0
       if previous_try_count >= 3
         Prog::PageNexus.assemble("#{postgres_server.ubid} initialize database from backup failed after 3 attempts",

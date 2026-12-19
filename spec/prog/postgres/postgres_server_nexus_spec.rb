@@ -630,9 +630,42 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       standby = create_postgres_server(resource: postgres_resource, timeline: postgres_timeline, is_representative: false)
       standby_nx = described_class.new(standby.strand)
       standby_sshable = standby_nx.postgres_server.vm.sshable
+      expect(standby_nx.postgres_server.timeline).to receive(:any_backup?).and_return(true)
       expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 check initialize_database_from_backup").and_return("NotStarted")
       expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 run initialize_database_from_backup sudo postgres/bin/initialize-database-from-backup 18 LATEST true standby", {log: true, stdin: nil})
       expect { standby_nx.initialize_database_from_backup }.to nap(5)
+    end
+
+    it "skips listing backups for standbys when timeline records a completed backup" do
+      standby_nx = create_standby_nexus
+      standby = standby_nx.postgres_server
+      standby.timeline.update(latest_backup_lsn: "0/16B3748")
+      expect(standby.timeline).not_to receive(:any_backup?)
+      expect(standby.vm.sshable).to receive(:_cmd).with("common/bin/daemonizer2 check initialize_database_from_backup").and_return("NotStarted")
+      expect(standby.vm.sshable).to receive(:_cmd).with("common/bin/daemonizer2 run initialize_database_from_backup sudo postgres/bin/initialize-database-from-backup 18 LATEST true standby", {log: true, stdin: nil})
+      expect { standby_nx.initialize_database_from_backup }.to nap(5)
+    end
+
+    it "waits without listing backups while first backup of timeline is in progress" do
+      standby_nx = create_standby_nexus
+      standby = standby_nx.postgres_server
+      standby.timeline.update(backup_inprogress_server_id: standby.id)
+      expect(standby.timeline).not_to receive(:any_backup?)
+      expect(standby.vm.sshable).to receive(:_cmd).with("common/bin/daemonizer2 check initialize_database_from_backup").and_return("NotStarted")
+      expect { standby_nx.initialize_database_from_backup }.to nap(60)
+      expect(frame_value(standby_nx, "initialize_database_from_backup_try_count")).to be_nil
+    end
+
+    it "extends the setup deadline without retrying when no backup is available" do
+      standby_nx = create_standby_nexus
+      standby = standby_nx.postgres_server
+      refresh_frame(standby_nx, new_values: {"deadline_target" => "wait", "deadline_at" => (Time.now + 60).to_s, "initialize_database_from_backup_try_count" => 3})
+      expect(standby.timeline).to receive(:any_backup?).and_return(false)
+      expect(standby.vm.sshable).to receive(:_cmd).with("common/bin/daemonizer2 check initialize_database_from_backup").and_return("Failed")
+      expect { standby_nx.initialize_database_from_backup }.to nap(60)
+      expect(Time.new(frame_value(standby_nx, "deadline_at"))).to be > Time.now + 9 * 60
+      expect(frame_value(standby_nx, "initialize_database_from_backup_try_count")).to eq(3)
+      expect(Page.from_tag_parts("PGInitializeDatabaseFromBackupFailed", standby.id)).to be_nil
     end
 
     it "extends deadline when disk usage increases during InProgress" do
