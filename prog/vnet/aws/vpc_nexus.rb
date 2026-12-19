@@ -6,16 +6,11 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
 
   label def start
     register_deadline("wait", 10 * 60, message: "finish setup")
-    # PrivateSubnetAwsResource and AwsSubnet records are created in SubnetNexus.assemble
-    vpc_response = client.describe_vpcs({filters: [{name: "tag:Name", values: [private_subnet.name]}]})
-
-    vpc_id = if vpc_response.vpcs.empty?
-      client.create_vpc({cidr_block: private_subnet.net4.to_s,
-        amazon_provided_ipv_6_cidr_block: true,
-        tag_specifications: Util.aws_tag_specifications("vpc", private_subnet.name)}).vpc.vpc_id
-    else
-      vpc_response.vpcs.first.vpc_id
-    end
+    vpc_id = private_subnet_aws_resource.vpc_id || owned_vpc_id || client.create_vpc({
+      cidr_block: private_subnet.net4.to_s,
+      amazon_provided_ipv_6_cidr_block: true,
+      tag_specifications: Util.aws_tag_specifications("vpc", private_subnet.name, owner_tag),
+    }).vpc.vpc_id
 
     private_subnet_aws_resource.update(vpc_id:)
     hop_wait_vpc_created
@@ -78,16 +73,15 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
     route_table_response = client.describe_route_tables({filters: [{name: "vpc-id", values: [private_subnet_aws_resource.vpc_id]}]})
     route_table_id = route_table_response.route_tables[0].route_table_id
     private_subnet_aws_resource.update(route_table_id:)
-    internet_gateway_response = client.describe_internet_gateways({filters: [{name: "tag:Name", values: [private_subnet.name]}]})
+    internet_gateway = owned_internet_gateway
 
-    if internet_gateway_response.internet_gateways.empty?
+    if internet_gateway.nil?
       internet_gateway_id = client.create_internet_gateway({
-        tag_specifications: Util.aws_tag_specifications("internet-gateway", private_subnet.name),
+        tag_specifications: Util.aws_tag_specifications("internet-gateway", private_subnet.name, owner_tag),
       }).internet_gateway.internet_gateway_id
       private_subnet_aws_resource.update(internet_gateway_id:)
       client.attach_internet_gateway({internet_gateway_id:, vpc_id: private_subnet_aws_resource.vpc_id})
     else
-      internet_gateway = internet_gateway_response.internet_gateways.first
       internet_gateway_id = internet_gateway.internet_gateway_id
       private_subnet_aws_resource.update(internet_gateway_id:)
       if internet_gateway.attachments.empty?
@@ -338,6 +332,27 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
 
   def private_subnet_aws_resource
     @private_subnet_aws_resource ||= private_subnet.private_subnet_aws_resource
+  end
+
+  # A retry must re-find the VPC and internet gateway by this subnet's own
+  # ubid, which is unique across tenants, never by the Name tag, which is not.
+  OWNER_TAG_KEY = "ubicloud_private_subnet_id"
+
+  def owner_tag
+    {OWNER_TAG_KEY => private_subnet.ubid}
+  end
+
+  def owned_vpc_id
+    client.describe_vpcs({filters: [{name: "tag:#{OWNER_TAG_KEY}", values: [private_subnet.ubid]}]}).vpcs.first&.vpc_id
+  end
+
+  def owned_internet_gateway
+    filter = if private_subnet_aws_resource.internet_gateway_id
+      {name: "internet-gateway-id", values: [private_subnet_aws_resource.internet_gateway_id]}
+    else
+      {name: "tag:#{OWNER_TAG_KEY}", values: [private_subnet.ubid]}
+    end
+    client.describe_internet_gateways({filters: [filter]}).internet_gateways.first
   end
 
   def guardduty_service_name

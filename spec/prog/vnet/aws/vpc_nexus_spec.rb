@@ -36,19 +36,44 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
   describe "#start" do
     before { aws_resource.update(vpc_id: nil) }
 
-    it "creates a vpc and hops to wait_vpc_created" do
+    it "creates a vpc tagged with the subnet ubid and hops to wait_vpc_created" do
       client.stub_responses(:describe_vpcs, vpcs: [])
       client.stub_responses(:create_vpc, vpc: {vpc_id: "vpc-0123456789abcdefg"})
-      expect(client).to receive(:create_vpc).with({cidr_block: ps.net4.to_s, amazon_provided_ipv_6_cidr_block: true, tag_specifications: Util.aws_tag_specifications("vpc", ps.name)}).and_call_original
+      expect(client).to receive(:create_vpc).with({cidr_block: ps.net4.to_s, amazon_provided_ipv_6_cidr_block: true, tag_specifications: Util.aws_tag_specifications("vpc", ps.name, {"ubicloud_private_subnet_id" => ps.ubid})}).and_call_original
       expect { nx.start }.to hop("wait_vpc_created")
         .and change { aws_resource.reload.vpc_id }.from(nil).to("vpc-0123456789abcdefg")
     end
 
-    it "reuses existing vpc" do
+    it "recovers a vpc a prior attempt created, found by the subnet ubid tag, without creating one" do
       client.stub_responses(:describe_vpcs, vpcs: [{vpc_id: "vpc-existing"}])
+      expect(client).to receive(:describe_vpcs).with({filters: [{name: "tag:ubicloud_private_subnet_id", values: [ps.ubid]}]}).and_call_original
       expect(client).not_to receive(:create_vpc)
       expect { nx.start }.to hop("wait_vpc_created")
         .and change { aws_resource.reload.vpc_id }.from(nil).to("vpc-existing")
+    end
+
+    it "uses the stored vpc_id without describing or creating a vpc" do
+      aws_resource.update(vpc_id: "vpc-stored")
+      expect(client).not_to receive(:describe_vpcs)
+      expect(client).not_to receive(:create_vpc)
+      expect { nx.start }.to hop("wait_vpc_created")
+      expect(aws_resource.reload.vpc_id).to eq("vpc-stored")
+    end
+
+    it "does not adopt a vpc that only matches by Name (cross-tenant regression guard)" do
+      # A different tenant's VPC in the same shared AWS account, tagged with
+      # this subnet's Name but a different ubid. The ubid-scoped lookup must
+      # not return it, so a fresh VPC is created instead.
+      describe_filters = []
+      client.stub_responses(:describe_vpcs, ->(ctx) {
+        describe_filters << ctx.params[:filters]
+        {vpcs: []}
+      })
+      client.stub_responses(:create_vpc, vpc: {vpc_id: "vpc-fresh"})
+      expect { nx.start }.to hop("wait_vpc_created")
+        .and change { aws_resource.reload.vpc_id }.from(nil).to("vpc-fresh")
+      expect(describe_filters.flatten).to include(name: "tag:ubicloud_private_subnet_id", values: [ps.ubid])
+      expect(describe_filters.flatten.map { it[:name] }).not_to include("tag:Name")
     end
   end
 
@@ -189,6 +214,35 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
       expect { nx.create_route_table }.to hop("create_az_subnets")
         .and change { aws_resource.reload.internet_gateway_id }.from(nil).to("igw-0123456789abcdefg")
         .and change { aws_resource.reload.route_table_id }.from(nil).to("rtb-0123456789abcdefg")
+    end
+
+    it "tags the internet gateway with the subnet ubid and never looks it up by Name" do
+      igw_filters = []
+      client.stub_responses(:describe_route_tables, route_tables: [{route_table_id: "rtb-0123456789abcdefg", associations: []}])
+      client.stub_responses(:describe_internet_gateways, ->(ctx) {
+        igw_filters << ctx.params[:filters]
+        {internet_gateways: []}
+      })
+      client.stub_responses(:create_internet_gateway, internet_gateway: {internet_gateway_id: "igw-0123456789abcdefg"})
+      client.stub_responses(:create_route)
+      client.stub_responses(:attach_internet_gateway)
+      client.stub_responses(:associate_route_table)
+      expect(client).to receive(:create_internet_gateway).with({tag_specifications: Util.aws_tag_specifications("internet-gateway", ps.name, {"ubicloud_private_subnet_id" => ps.ubid})}).and_call_original
+      expect { nx.create_route_table }.to hop("create_az_subnets")
+      expect(igw_filters.flatten).to include(name: "tag:ubicloud_private_subnet_id", values: [ps.ubid])
+      expect(igw_filters.flatten.map { it[:name] }).not_to include("tag:Name")
+    end
+
+    it "looks up a stored internet gateway by id rather than by tag" do
+      aws_resource.update(internet_gateway_id: "igw-stored")
+      client.stub_responses(:describe_route_tables, route_tables: [{route_table_id: "rtb-0123456789abcdefg", associations: []}])
+      client.stub_responses(:describe_internet_gateways, internet_gateways: [{internet_gateway_id: "igw-stored", attachments: [{vpc_id: "vpc-0123456789abcdefg"}]}])
+      client.stub_responses(:create_route)
+      client.stub_responses(:associate_route_table)
+      expect(client).to receive(:describe_internet_gateways).with({filters: [{name: "internet-gateway-id", values: ["igw-stored"]}]}).and_call_original
+      expect(client).not_to receive(:create_internet_gateway)
+      expect(client).not_to receive(:attach_internet_gateway)
+      expect { nx.create_route_table }.to hop("create_az_subnets")
     end
 
     it "reuses existing internet gateway and attaches if needed" do
