@@ -100,6 +100,19 @@ RSpec.describe MetricsTargetMethods do
       end
     end
 
+    it "fetches up to four files by default" do
+      expect(mock_ssh_session).to receive(:_exec!).with("ls /home/ubi/metrics/done | sort | head -n 4").and_return("")
+      test_instance.scrape_endpoints(session)
+    end
+
+    {8 => 8, 0 => 1, -1 => 1, 200 => 120}.each do |configured, expected|
+      it "uses a batch size of #{expected} when the limit is #{configured}" do
+        allow(Config).to receive(:max_scrape_fetch_count).and_return(configured)
+        expect(mock_ssh_session).to receive(:_exec!).with("ls /home/ubi/metrics/done | sort | head -n #{expected}").and_return("")
+        test_instance.scrape_endpoints(session)
+      end
+    end
+
     context "when files can be read successfully" do
       it "returns the expected scrapes" do
         results = test_instance.scrape_endpoints(session)
