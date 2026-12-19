@@ -443,11 +443,11 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
 
       visit "#{project.path}/github/#{installation.ubid}/setting"
       expect(installation.reload.cache_enabled).to be true
-      expect(page).to have_css("#cache_enabled_toggle .active")
+      expect(page).to have_css("#cache_enabled_toggle [aria-checked=true]")
       within("#cache_enabled_toggle") { click_button }
       expect_flash_notice("Ubicloud transparent cache disabled")
       expect(installation.reload.cache_enabled).to be false
-      expect(page).to have_no_css("#cache_enabled_toggle .active")
+      expect(page).to have_no_css("#cache_enabled_toggle [aria-checked=true]")
       expect(page).to have_css("#cache_enabled_toggle button")
     end
 
@@ -1110,7 +1110,7 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
       expect(box.call("psql-6432-private")).to have_text("psql 'postgresql://postgres:#{password}@private.#{host}:6432/postgres")
 
       # Hiding the content
-      box.call("psql-6432-private").find(".revealed-content .revealable-button").click
+      box.call("psql-6432-private").find(".revealable-button").click
       expect(box.call("psql-6432-private")).to have_text("●●●●●●")
       expect(page).to have_no_content(password)
 
@@ -1255,7 +1255,7 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
         expect(page).to have_field("url-display", with: "otlp.intake.datadoghq.eu")
         within("#log-destination-otlp-auth") do
           expect(page).to have_css(".config-group", count: 1)
-          find_field("header_keys[]", with: "DD-API-KEY").ancestor(".config-entry").find_field("header_values[]").fill_in(with: "secret-key")
+          find_field("header_keys[]", with: "DD-API-KEY").ancestor(".config-row").find_field("header_values[]").fill_in(with: "secret-key")
           within(".new-config") do
             fill_in placeholder: "New Key", with: "X-Extra"
             fill_in placeholder: "New Value", with: "extra"

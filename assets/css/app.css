@@ -5562,7 +5562,7 @@ form.rodauth .form-group {
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   transition-duration: 1000ms;
 
-  &.flash {
+  &.flashing {
     animation: flash 1s ease-in-out infinite;
   }
 }

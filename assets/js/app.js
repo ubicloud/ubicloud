@@ -211,9 +211,9 @@ $(".fork-icon").on("click", function () {
   date_picker = flatpickr("#restore_target", {enableTime: true, dateFormat: "Y-m-d H:i"})
   date_picker.setDate(target_datetime, true);
 
-  $("#restore_target").addClass("flash");
+  $("#restore_target").prop("hidden", false).addClass("flashing");
   setTimeout(() => {
-    $("#restore_target").removeClass('flash');
+    $("#restore_target").removeClass("flashing");
   }, 2000);
 })
 
