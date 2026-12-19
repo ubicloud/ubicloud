@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 module MetricsTargetMethods
-  MAX_SCRAPE_FETCH_COUNT = 4
   FILENAME_FORMAT = "%Y-%m-%dT%H-%M-%S-%N"
   METRICS_BACKLOG_THRESHOLD_SECONDS = 300
 
@@ -76,7 +75,9 @@ module MetricsTargetMethods
   end
 
   def scrape_endpoints(session)
-    scrape_files = session[:ssh_session].exec!("ls :metrics_dir/done | sort | head -n :fetch_count", metrics_dir:, fetch_count: MAX_SCRAPE_FETCH_COUNT).split("\n")
+    config = metrics_config
+    fetch_count = Config.max_scrape_fetch_count.clamp(1, config[:max_file_retention])
+    scrape_files = session[:ssh_session].exec!("ls :metrics_dir/done | sort | head -n :fetch_count", metrics_dir: config[:metrics_dir], fetch_count:).split("\n")
 
     scrape_files.filter_map do |file|
       time_str = file.split(".").first
