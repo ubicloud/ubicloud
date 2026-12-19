@@ -8,7 +8,7 @@ command = "gcloud compute networks peerings create #{vp.vpc_peering_gcp_resource
   <strong>1. Create your side.</strong> Create the matching peering in project <strong><%= peer_project %></strong>:
 </p>
 
-<%== part("components/copyable_content", content: command, classes: "font-mono text-xs break-all") %>
+<%== part("components/copyable_content", content: command, classes: "command") %>
 
 <p>
   You need compute.networks.addPeering on network <%= peer_network %> (the Compute Network Admin role has it), and no

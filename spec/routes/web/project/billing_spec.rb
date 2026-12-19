@@ -742,12 +742,10 @@ RSpec.describe Clover, "billing" do
 
         visit "#{project.path}/billing/invoice/current"
 
-        expect(find("th", text: "Resource")[:class]).to include("text-left")
-        expect(find("th", text: "Description")[:class]).to include("text-left")
-        expect(find("th", text: "Usage")[:class]).to include("text-right")
-        expect(find("th", text: "Usage")[:class]).not_to include("text-left")
-        expect(find("th", text: "Amount")[:class]).to include("text-right")
-        expect(find("th", text: "Amount")[:class]).not_to include("text-left")
+        expect(find("th", text: "Resource")[:class]).to be_nil
+        expect(find("th", text: "Description")[:class]).to be_nil
+        expect(find("th", text: "Usage")[:class]).to eq "align-right"
+        expect(find("th", text: "Amount")[:class]).to eq "align-right"
       end
 
       it "shows a named resource discount and credit on the per-item line" do

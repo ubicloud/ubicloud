@@ -64,6 +64,7 @@
       <div class="card">
         <div>
           <% overlapping_starts = period_options.to_h { |hours, _| [hours, @pg.backup_start_hours_overlapping_maintenance_window(hours.to_i)] } %>
+
           <% form(action: "#{path(@pg)}/set-backup-schedule", method: :post, id: "backup-schedule-form", "data-backup-overlaps": overlapping_starts.to_json) do %>
             <div>
               <%== part(
@@ -74,6 +75,7 @@
                   label: "Backup window start",
                   selected: timeline.backup_window_start_at&.to_s
                 ) %>
+
               <%== part(
                   "components/form/select",
                   name: "backup_period_hours",
@@ -81,6 +83,7 @@
                   label: "Backup frequency",
                   selected: timeline.backup_period_hours.to_s
                 ) %>
+
               <%== part(
                   "components/form/text",
                   name: "backup_retention_days",
@@ -93,12 +96,14 @@
 
             <% if @pg.maintenance_window_start_at %>
               <p id="backup-maintenance-warning" hidden>
-                Backups may run during the maintenance window (<%= @pg.maintenance_window_label %>). If maintenance occurs during this period, backup schedules may be delayed.
+                Backups may run during the maintenance window (<%= @pg.maintenance_window_label %>). If maintenance
+                occurs during this period, backup schedules may be delayed.
               </p>
             <% end %>
 
             <p>
-              Backups are kept for the recovery window plus one backup period. Longer windows and more frequent backups increase the size of stored backups.
+              Backups are kept for the recovery window plus one backup period. Longer windows and more frequent backups
+              increase the size of stored backups.
             </p>
 
             <div>
@@ -321,6 +326,7 @@ pre_selected_values = {
           <div class="setting">
             <div>
               <h3>Delete PostgreSQL database</h3>
+
               <div>
                 <p>This action will permanently delete this PostgreSQL database.</p>
 

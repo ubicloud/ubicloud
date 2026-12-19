@@ -7,7 +7,7 @@
    run_path = "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
    job_path = "#{run_path}/#{job.job_id}"
    job_url = "https://github.com/#{repository_name}/actions/runs/#{job.run_id}/job/#{job.job_id}"
-   status_text, status_color = github_workflow_run_status_label(job)
+   status_text, status_kind = github_workflow_run_status_label(job)
    started_at = job.job_started_at
    # Metrics are kept for 7 days, and jobs are kept for longer.
    show_metrics = @project.get_ff_github_runner_metrics && started_at && started_at > Time.now - 7 * 24 * 60 * 60 + 60 %>
@@ -20,51 +20,43 @@
   ]
 ) %>
 
-<div class="flex flex-col lg:flex-row rounded-lg bg-white shadow lg:divide-x p-6 lg:p-0">
+<div class="object-show<%= " no-submenu" unless show_metrics %>">
   <% if show_metrics %>
-    <div class="flex-none pb-6 lg:py-8">
-      <%== part(
-        "components/submenu",
-        id: "job-submenu",
-        tabs: [
-          ["Overview", job_path, "overview", "hero-squares-plus"],
-          ["Metrics", "#{job_path}/charts", "charts", "hero-chart-pie"]
-        ]
-      ) %>
-    </div>
+    <%== part(
+      "components/submenu",
+      id: "job-submenu",
+      tabs: [
+        ["Overview", job_path, "overview", "hero-squares-plus"],
+        ["Metrics", "#{job_path}/charts", "charts", "hero-chart-pie"]
+      ]
+    ) %>
   <% end %>
 
-  <div class="flex-auto min-w-0 lg:p-8<%= " border-t lg:border-t-0 pt-6" if show_metrics %>">
-    <div class="divide-y">
-      <div class="pb-6 md:flex md:items-start md:justify-between md:gap-4">
-        <div class="min-w-0">
-          <h3 class="text-2xl font-bold leading-7 text-gray-900 sm:truncate sm:tracking-tight">
-            <%= job.job_name %>
-          </h3>
+  <div>
+    <div class="run-header">
+      <div>
+        <h3><%= job.job_name %></h3>
 
-          <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
-            <span class="inline-flex items-baseline rounded-md px-2 text-xs font-medium leading-5 <%= status_color %>">
-              <%= status_text %>
-            </span>
+        <div class="meta">
+          <span class="badge status <%= status_kind %>"><%= status_text %></span>
 
-            <span class="font-medium text-gray-700"><%= repository_name %></span>
+          <span><%= repository_name %></span>
 
-            <%== part("github/run_event", run:) %>
+          <%== part("github/run_event", run:) %>
+        </div>
+
+        <% if run.head_branch || run.commit_hash %>
+          <div class="refs">
+            <%== part("github/run_branch", run:, repository_name:) %>
           </div>
-
-          <% if run.head_branch || run.commit_hash %>
-            <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
-              <%== part("github/run_branch", run:, repository_name:) %>
-            </div>
-          <% end %>
-        </div>
-
-        <div class="mt-4 md:mt-0 shrink-0">
-          <%== part("github/view_on_github", url: job_url) %>
-        </div>
+        <% end %>
       </div>
 
-      <%== part("github/job_#{@page}", run_path:) %>
+      <div>
+        <%== part("github/view_on_github", url: job_url) %>
+      </div>
     </div>
+
+    <%== part("github/job_#{@page}", run_path:) %>
   </div>
 </div>

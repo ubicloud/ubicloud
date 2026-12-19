@@ -32,11 +32,9 @@ end
     - <strong>premium:</strong>
     <%= "vcpu #{@family_utilization.dig("premium", 0) || 0}%, hugepage #{@family_utilization.dig("premium", 1) || 0}%" %>
   <% end %>
-  - <strong>aws:</strong>
-  <%= "vcpus #{@spilled_vcpus}, runners #{@spilled_runners}, VPCs #{@aws_vpcs}" %>
+  - <strong>aws:</strong> <%= "vcpus #{@spilled_vcpus}, runners #{@spilled_runners}, VPCs #{@aws_vpcs}" %>
   <% if @arch == "x64" %>
-    - <strong>gcp:</strong>
-    <%= "vcpus #{@gcp_vcpus}, runners #{@gcp_runners}" %>
+    - <strong>gcp:</strong> <%= "vcpus #{@gcp_vcpus}, runners #{@gcp_runners}" %>
   <% end %>
 </p>
 
@@ -45,7 +43,9 @@ end
 
   <% if @data.any? %>
     <details id="github-runner-usage-family-sizes">
-      <summary title="Toggle s*, p* and a* columns"><span class="show-label">Show sizes &rsaquo;</span><span class="hide-label">&lsaquo; Hide sizes</span></summary>
+      <summary title="Toggle s*, p* and a* columns">
+        <span class="show-label">Show sizes &rsaquo;</span><span class="hide-label">&lsaquo; Hide sizes</span>
+      </summary>
     </details>
   <% end %>
 </div>
@@ -53,8 +53,8 @@ end
 <h3>Columns</h3>
 
 <p>
-  <strong>family:</strong> premium if premium runners are enabled, standard if not. Even when enabled, runners can
-  still fall back to standard.
+  <strong>family:</strong> premium if premium runners are enabled, standard if not. Even when enabled, runners can still
+  fall back to standard.
 </p>
 
 <p><strong>quota:</strong> Effective GithubRunnerVCpu quota for the project.</p>
@@ -80,6 +80,7 @@ end
 <p><strong>s*:</strong> Number of runners with that standard family, including ones that fell back from premium.</p>
 <p><strong>p*:</strong> Number of runners with that premium family.</p>
 <p><strong>a*:</strong> Number of alien runners.</p>
+
 <% if @arch == "x64" %>
   <p><strong>g*:</strong> Number of runners in the GCP runner location.</p>
 <% end %>

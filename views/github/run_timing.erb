@@ -11,14 +11,16 @@
    end
    started_at = run.run_started_at || run.created_at %>
 
-<% if duration_text %>
-  <div class="<%= compact ? "inline font-medium text-gray-700" : "text-gray-900" %>"><%= duration_text %></div>
-
-  <% if compact %>
-    |
+<% if compact %>
+  <% if duration_text %>
+    <span class="duration"><%= duration_text %></span> |
   <% end %>
-<% end %>
 
-<div class="<%= compact ? "inline" : "mt-1 text-xs" %>">
-  <%= run.run_started_at ? "Started" : "Created" %> <%== part("components/time_ago", time: started_at) %>
-</div>
+  <span><%= run.run_started_at ? "Started" : "Created" %> <%== part("components/time_ago", time: started_at) %></span>
+<% else %>
+  <% if duration_text %>
+    <div class="duration"><%= duration_text %></div>
+  <% end %>
+
+  <div><%= run.run_started_at ? "Started" : "Created" %> <%== part("components/time_ago", time: started_at) %></div>
+<% end %>

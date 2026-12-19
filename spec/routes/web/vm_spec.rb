@@ -684,7 +684,8 @@ RSpec.describe Clover, "vm" do
         expect(size_classes["standard-120"]).not_to be_empty
         expect(size_classes["standard-120"]).to all(include("form_location_#{dedicated.ubid}"))
         expect(size_classes["standard-60"]).to include(include("form_location_#{Location[Location::HETZNER_FSN1_ID].ubid}"))
-        expect(page).to have_content "120 vCPUs / 480 GB RAM"
+        # Options of other locations are hidden
+        expect(page).to have_text :all, "120 vCPUs / 480 GB RAM"
       end
 
       it "cannot create a virtual machine with gpu if feature switch is disabled" do

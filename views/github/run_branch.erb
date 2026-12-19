@@ -10,12 +10,9 @@
    end %>
 
 <% if run.head_branch %>
-  <span
-    class="inline-block max-w-[16rem] truncate rounded bg-slate-100 px-1.5 font-mono text-xs leading-5 text-slate-700"
-    title="<%= run.head_branch %>"
-  >
+  <span class="branch" title="<%= run.head_branch %>">
     <% if fork_owner %>
-      <span class="text-slate-500"><%= fork_owner %>:</span><%= run.head_branch %>
+      <span><%= fork_owner %>:</span><%= run.head_branch %>
     <% else %>
       <%= run.head_branch %>
     <% end %>
@@ -23,11 +20,11 @@
 <% end %>
 
 <% if run.commit_hash %>
-  <span class="flex min-w-0 max-w-full items-center gap-x-2">
-    <a href="<%= commit_url %>" class="shrink-0 font-mono hover:underline"><%= run.commit_hash[0, 7] %></a>
+  <span class="commit">
+    <a href="<%= commit_url %>"><%= run.commit_hash[0, 7] %></a>
 
     <% if commit_summary %>
-      <span class="truncate" title="<%= run.commit_message %>"><%= commit_summary %></span>
+      <span title="<%= run.commit_message %>"><%= commit_summary %></span>
     <% end %>
   </span>
 <% end %>

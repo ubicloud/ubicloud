@@ -325,8 +325,8 @@ end
     <div>
       <% if @cutoff_alert %>
         <p>
-          This project currently has a spending cutoff of <span>$<%= @cutoff_alert.limit %></span>,
-          which you can update using the <a href="#cutoff-alert">form below</a>.
+          This project currently has a spending cutoff of <span>$<%= @cutoff_alert.limit %></span>, which you can update
+          using the <a href="#cutoff-alert">form below</a>.
         </p>
       <% else %>
         <p>
@@ -466,10 +466,10 @@ end
         <h2><%= @cutoff_alert ? "Update spending cutoff" : "Add spending cutoff" %></h2>
 
         <p>
-          Once usage for the current month exceeds the spending cutoff, attempts to allocate additional resources
-          (e.g. GitHub Runners, Virtual Machines, PostgreSQL databases) will be denied for the rest of the month. Note
-          that already allocated resources will not be destroyed, and those will continue to accrue spending, so this
-          is not a hard cap on spending.
+          Once usage for the current month exceeds the spending cutoff, attempts to allocate additional resources (e.g.
+          GitHub Runners, Virtual Machines, PostgreSQL databases) will be denied for the rest of the month. Note that
+          already allocated resources will not be destroyed, and those will continue to accrue spending, so this is not
+          a hard cap on spending.
           <% if @project.cutoff? %>
             This project hit the spending cutoff at <%= @project.cutoff_at.utc %>.
           <% else %>

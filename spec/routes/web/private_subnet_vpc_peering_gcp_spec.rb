@@ -103,12 +103,12 @@ RSpec.describe Clover, "private subnet vpc peering in GCP" do
       expect(page).to have_content "allow TCP to #{ps.net4} on the ports you use (5432 and 6432 for PostgreSQL)."
       expect(page).to have_content "3. Connect over the peering. Use private IPv4 addresses"
       expect(page).to have_content "Ubicloud checks for your side every minute for the first hour, then every 5 minutes."
-      expect(page).to have_no_css ".bg-yellow-50"
+      expect(page).to have_no_css "div.warning"
     end
 
     vp.update(state_message: "Your side of the peering in project customer-project is missing or inactive, so traffic does not flow.")
     page.refresh
-    expect(page.find("#{card} .bg-yellow-50").text).to eq "Your side of the peering in project customer-project is missing or inactive, so traffic does not flow."
+    expect(page.find("#{card} div.warning").text).to eq "Your side of the peering in project customer-project is missing or inactive, so traffic does not flow."
     expect(page.find("#{card} .copyable-content")["data-content"]).to eq command
   end
 
@@ -133,7 +133,7 @@ RSpec.describe Clover, "private subnet vpc peering in GCP" do
     vp.update(state: "failed", state_message: '<strong id="peering-error">GCP refused the peering.</strong>')
     visit tab_path
 
-    expect(page.find("#{card} .bg-red-50").text).to eq '<strong id="peering-error">GCP refused the peering.</strong>'
+    expect(page.find("#{card} div.error").text).to eq '<strong id="peering-error">GCP refused the peering.</strong>'
     expect(page).to have_no_css "strong#peering-error"
   end
 
