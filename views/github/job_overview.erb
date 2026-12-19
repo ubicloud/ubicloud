@@ -1,7 +1,7 @@
 <%# locals: (run_path:) %>
 
 <% unless @job.completed? %>
-  <div class="auto-refresh hidden" data-interval="10"></div>
+  <div class="auto-refresh" data-interval="10" hidden></div>
 <% end %>
 
 <% job = @job
@@ -39,17 +39,17 @@
      ["Completed At", (job.job_completed_at || job.completed_at)&.getutc&.strftime(time_format)]
    ] %>
 
-<div class="pt-6 grid grid-cols-1 gap-6">
-  <dl id="job-summary" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+<div id="job-overview">
+  <dl id="job-summary" class="stats">
     <% summary.each do |label, value, note| %>
-      <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white px-4 py-5 sm:p-6">
-        <dt class="truncate text-sm font-medium text-gray-500"><%= label %></dt>
+      <div>
+        <dt><%= label %></dt>
 
-        <dd class="mt-1 flex flex-wrap items-baseline gap-x-2">
-          <span class="text-2xl sm:text-3xl font-semibold tracking-tight text-gray-900"><%= value %></span>
+        <dd>
+          <span><%= value %></span>
 
           <% if note %>
-            <span class="text-sm text-gray-500"><%= note %></span>
+            <span><%= note %></span>
           <% end %>
         </dd>
       </div>

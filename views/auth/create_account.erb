@@ -14,16 +14,16 @@
   ) %>
 
   <%== render("components/rodauth/login_field") %>
-  <%
-    # simplecov:disable
-    if Config.development?
-  %>
+
+  <% # Passwords are only entered here in development
+  # simplecov:disable
+  if Config.development? %>
     <%== render("components/rodauth/password_field") %>
     <%== part("components/rodauth/password_field", confirm: true) %>
-  <%
-    # simplecov:enable
-    end
-  %>
+  <% # End of development-only fields
+  # simplecov:enable
+  end %>
+
   <%== render("components/form/cloudflare_turnstile") %>
 
   <div class="auth-actions">

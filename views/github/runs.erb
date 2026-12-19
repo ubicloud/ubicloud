@@ -1,7 +1,7 @@
 <% @page_title = "Workflow Runs" %>
 
 <% if !@runs.empty? && !@runs.first.completed? %>
-  <div class="auto-refresh hidden" data-interval="10"></div>
+  <div class="auto-refresh" data-interval="10" hidden></div>
 <% end %>
 
 <%== render("github/tabbar") %>
@@ -9,42 +9,28 @@
 <% now = Time.now
    installation_path = path(@installation) %>
 
-<div class="grid grid-cols-1 gap-6">
+<div class="github-runs">
   <div>
     <%== part("github/repository_picker", path: "#{installation_path}/runs") %>
   </div>
 
-  <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200">
-    <table id="workflow-runs" class="min-w-full divide-y divide-gray-300">
+  <div class="card">
+    <table id="workflow-runs">
       <% unless @runs.empty? %>
-        <thead class="bg-gray-50">
+        <thead>
           <tr>
-            <th scope="col" class="pl-4 pr-3 sm:pl-6 py-3.5 text-left text-sm font-semibold text-gray-900">
-              Workflow Run
-            </th>
-
-            <th scope="col" class="hidden 2xl:table-cell px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
-              Trigger
-            </th>
-
-            <th scope="col" class="hidden 2xl:table-cell px-3 py-3.5 text-left text-sm font-semibold text-gray-900">
-              Branch / Commit
-            </th>
-
-            <th
-              scope="col"
-              class="hidden sm:table-cell pl-3 pr-4 sm:pr-6 py-3.5 text-left text-sm font-semibold text-gray-900"
-            >
-              Timing
-            </th>
+            <th scope="col">Workflow Run</th>
+            <th scope="col" class="trigger-column">Trigger</th>
+            <th scope="col" class="branch-column">Branch / Commit</th>
+            <th scope="col" class="timing">Timing</th>
           </tr>
         </thead>
       <% end %>
 
-      <tbody class="divide-y divide-gray-200 bg-white">
+      <tbody>
         <% if @runs.empty? %>
           <tr>
-            <td colspan="4" class="text-center py-4 px-8 lg:px-32">
+            <td colspan="4">
               <%== part(
                 "components/empty_state",
                 icon: "hero-clock",
@@ -59,44 +45,44 @@
                run_path = "#{installation_path}/repository/#{UBID.to_ubid(run.repository_id)}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}" %>
 
             <tr id="run-<%= run.run_id %>-<%= run.run_attempt %>">
-              <td class="w-full 2xl:w-1/2 max-w-0 pl-4 pr-3 sm:pl-6 py-4 text-sm align-top">
-                <div class="flex gap-x-3">
+              <td>
+                <div>
                   <%== part("github/status_icon", run:) %>
 
-                  <div class="min-w-0 flex-1">
-                    <div class="font-medium truncate">
-                      <a href="<%= run_path %>" class="text-orange-600 hover:text-orange-700"><%= run.display_title %></a>
+                  <div>
+                    <div>
+                      <a href="<%= run_path %>"><%= run.display_title %></a>
                     </div>
 
-                    <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500<%= " 2xl:hidden" if @repository %>">
+                    <div <% if @repository %> class="narrow-only" <% end %>>
                       <% if repository_name && !@repository %>
-                        <span class="font-medium text-gray-700"><%= repository_name.delete_prefix("#{@installation.name}/") %></span>
+                        <span><%= repository_name.delete_prefix("#{@installation.name}/") %></span>
                       <% end %>
 
-                      <span class="contents 2xl:hidden">
+                      <span class="narrow-only">
                         <%== part("github/run_event", run:) %>
                         <%== part("github/run_branch", run:, repository_name:) %>
                       </span>
                     </div>
 
-                    <div class="mt-1 text-gray-500 text-xs truncate sm:hidden">
+                    <div>
                       <%== part("github/run_timing", run:, now:, compact: true) %>
                     </div>
                   </div>
                 </div>
               </td>
 
-              <td class="hidden 2xl:table-cell px-3 py-4 text-sm text-gray-500 whitespace-nowrap align-top">
+              <td class="trigger-column">
                 <%== part("github/run_event", run:) %>
               </td>
 
-              <td class="hidden 2xl:table-cell px-3 py-4 align-top">
-                <div class="flex max-w-[16rem] flex-col items-start gap-y-1 text-xs text-gray-500">
+              <td class="branch-column">
+                <div>
                   <%== part("github/run_branch", run:, repository_name:) %>
                 </div>
               </td>
 
-              <td class="hidden sm:table-cell pl-3 pr-4 sm:pr-6 py-4 text-sm text-gray-500 whitespace-nowrap align-top">
+              <td class="timing">
                 <%== part("github/run_timing", run:, now:) %>
               </td>
             </tr>
@@ -106,13 +92,8 @@
     </table>
 
     <% if @older_runs_params %>
-      <div class="px-4 py-3 sm:px-6 flex justify-end">
-        <a
-          href="?<%= to_query_string(@older_runs_params) %>"
-          class="text-sm font-medium text-orange-600 hover:underline"
-        >
-          Older Runs
-        </a>
+      <div>
+        <a href="?<%= to_query_string(@older_runs_params) %>">Older Runs</a>
       </div>
     <% end %>
   </div>

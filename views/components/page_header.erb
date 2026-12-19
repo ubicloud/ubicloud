@@ -27,7 +27,7 @@
 
   <div>
     <% if title_html %>
-      <%== allow_unescaped(title_html) %>
+      <div><%== allow_unescaped(title_html) %></div>
     <% else %>
       <h2><%= title %></h2>
     <% end %>

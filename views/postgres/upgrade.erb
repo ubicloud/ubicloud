@@ -52,16 +52,16 @@ end %>
   <% elsif @pg.target_version != @pg.version %>
     <% if @pg.upgrade_stage == "upgrade_failed" %>
       <% failure = @pg.upgrade_failure %>
-      <div class="mt-4" role="alert">
+      <div role="alert">
         <%== part("components/flash_message",
         messages: {"error" => failure["upgrade_error"] || "Database upgrade failed. We have reverted the database to the previous version, and it is now available again."},
         details: failure["upgrade_error_details"] || [],
         id_prefix: "upgrade",
-        extra_class: "") %>
+        inline: true) %>
       </div>
       <% if @edit_perm && @pg.upgrade_retryable?(failure:) %>
-        <p class="mt-4 text-sm text-gray-600">After resolving the reported problem, retry the upgrade.</p>
-        <% form(action: "#{path(@pg)}/upgrade", method: :post, class: "mt-4") do %>
+        <p>After resolving the reported problem, retry the upgrade.</p>
+        <% form(action: "#{path(@pg)}/upgrade", method: :post) do %>
           <%== part("components/form/submit_button", text: "Retry Upgrade") %>
         <% end %>
       <% end %>

@@ -16,23 +16,21 @@
      ["Success Rate", (count == 0) ? "-" : percent_text.call(success_count, count)],
      ["Workflows", metrics.length.to_s],
      ["Runner Time", duration_text.call(total)]
-   ]
-   th_class = "px-3 py-3.5 text-right text-sm font-semibold text-gray-900 whitespace-nowrap"
-   td_class = "px-3 py-4 text-right text-sm text-gray-500 whitespace-nowrap tabular-nums" %>
+   ] %>
 
-<div class="grid grid-cols-1 gap-6">
+<div class="github-runs">
   <div>
     <%== part("github/repository_picker", path: "#{path(@installation)}/analytics") %>
 
     <% if count > 0 %>
-      <p id="job-metrics-scope" class="mt-2 text-sm text-gray-500">
+      <p id="job-metrics-scope">
         Metrics for <%= scope_text %>, grouped by <%= @repository ? "workflow" : "repository and workflow" %>
       </p>
     <% end %>
   </div>
 
   <% if count == 0 %>
-    <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white px-8 py-4 lg:px-32">
+    <div class="card" id="no-job-metrics">
       <%== part(
         "components/empty_state",
         icon: "hero-chart-pie",
@@ -41,58 +39,33 @@
       ) %>
     </div>
   <% else %>
-    <dl id="job-metrics-stats" class="grid grid-cols-2 min-[1340px]:grid-cols-4 gap-4">
+    <dl id="job-metrics-stats" class="stats">
       <% stats.each do |label, value| %>
-        <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white px-4 py-5 sm:p-6">
-          <dt class="truncate text-sm font-medium text-gray-500"><%= label %></dt>
-          <dd class="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight text-gray-900"><%= value %></dd>
+        <div>
+          <dt><%= label %></dt>
+          <dd><%= value %></dd>
         </div>
       <% end %>
     </dl>
 
-    <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200">
-      <div class="overflow-x-auto">
-        <table id="job-metrics-workflows" class="min-w-full divide-y divide-gray-300">
-          <thead class="bg-gray-50">
+    <div class="card">
+      <div>
+        <table id="job-metrics-workflows">
+          <thead>
             <tr>
-              <th scope="col" class="pl-4 pr-3 sm:pl-6 py-3.5 text-left text-sm font-semibold text-gray-900">
-                Workflow
-              </th>
-
-              <th scope="col" class="<%= th_class %>">Jobs</th>
-              <th scope="col" class="<%= th_class %>">Success</th>
-              <th scope="col" class="hidden min-[460px]:table-cell <%= th_class %>">Median</th>
-
-              <th
-                scope="col"
-                class="hidden min-[790px]:max-[1023px]:table-cell min-[1100px]:table-cell <%= th_class %>"
-              >
-                p90
-              </th>
-
-              <th
-                scope="col"
-                class="hidden min-[890px]:max-[1023px]:table-cell min-[1200px]:table-cell <%= th_class %>"
-              >
-                p99
-              </th>
-
-              <th scope="col" class="hidden min-[700px]:table-cell <%= th_class %>">Slowest</th>
-              <th scope="col" class="hidden min-[580px]:table-cell <%= th_class %>">Runner Time</th>
-
-              <th
-                scope="col"
-                class="
-                  hidden min-[1430px]:table-cell pl-3 pr-4 sm:pr-6 py-3.5 text-left text-sm font-semibold
-                  text-gray-900
-                "
-              >
-                Duration
-              </th>
+              <th scope="col">Workflow</th>
+              <th scope="col">Jobs</th>
+              <th scope="col">Success</th>
+              <th scope="col" class="median">Median</th>
+              <th scope="col" class="p90">p90</th>
+              <th scope="col" class="p99">p99</th>
+              <th scope="col" class="slowest">Slowest</th>
+              <th scope="col" class="runner-time">Runner Time</th>
+              <th scope="col" class="duration">Duration</th>
             </tr>
           </thead>
 
-          <tbody class="divide-y divide-gray-200 bg-white">
+          <tbody>
             <% metrics.each do |row| %>
               <% name = row[:workflow_name]
                  p50_text = duration_text.call(row[:p50])
@@ -101,69 +74,46 @@
                  p90_percent = bar_percent.call(row[:p90]) %>
 
               <tr>
-                <td class="pl-4 pr-3 sm:pl-6 py-4 text-sm font-medium text-gray-900 w-full max-w-0">
-                  <div class="truncate" title="<%= name %>">
+                <td>
+                  <div title="<%= name %>">
                     <% if name %>
                       <%= name %>
                     <% else %>
-                      <span class="italic text-gray-500">Unnamed workflow</span>
+                      <i>Unnamed workflow</i>
                     <% end %>
                   </div>
 
                   <% if !@repository && (repository_name = @repository_names[row[:repository_id]]) %>
-                    <div class="mt-1 truncate text-xs font-normal text-gray-500">
+                    <div>
                       <%= repository_name.delete_prefix("#{@installation.name}/") %>
                     </div>
                   <% end %>
                 </td>
 
-                <td class="<%= td_class %>"><%= row[:count] %></td>
+                <td><%= row[:count] %></td>
 
-                <td class="<%= td_class %>">
+                <td>
                   <%= percent_text.call(row[:success_count], row[:count]) %>
                 </td>
 
-                <td class="hidden min-[460px]:table-cell <%= td_class %> text-gray-900 font-medium"><%= p50_text %></td>
+                <td class="median"><%= p50_text %></td>
 
-                <td class="hidden min-[790px]:max-[1023px]:table-cell min-[1100px]:table-cell <%= td_class %>">
+                <td class="p90">
                   <%= p90_text %>
                 </td>
 
-                <td class="hidden min-[890px]:max-[1023px]:table-cell min-[1200px]:table-cell <%= td_class %>">
+                <td class="p99">
                   <%= duration_text.call(row[:p99]) %>
                 </td>
 
-                <td class="hidden min-[700px]:table-cell <%= td_class %>"><%= duration_text.call(row[:max]) %></td>
-                <td class="hidden min-[580px]:table-cell <%= td_class %>"><%= duration_text.call(row[:total]) %></td>
+                <td class="slowest"><%= duration_text.call(row[:max]) %></td>
+                <td class="runner-time"><%= duration_text.call(row[:total]) %></td>
 
-                <td
-                  class="hidden min-[1430px]:table-cell pl-3 pr-4 sm:pr-6 py-4"
-                  title="Median: <%= p50_text %>, p90: <%= p90_text %>"
-                >
-                  <svg class="h-4 w-48" aria-hidden="true">
-                    <rect
-                      y="2"
-                      height="12"
-                      width="100%"
-                      rx="3"
-                      class="fill-gray-100"
-                    />
-
-                    <rect
-                      y="2"
-                      height="12"
-                      width="<%= p90_percent %>%"
-                      rx="3"
-                      class="fill-orange-200"
-                    />
-
-                    <rect
-                      y="2"
-                      height="12"
-                      width="<%= p50_percent %>%"
-                      rx="3"
-                      class="fill-orange-500"
-                    />
+                <td class="duration" title="Median: <%= p50_text %>, p90: <%= p90_text %>">
+                  <svg aria-hidden="true" width="192" height="16">
+                    <rect y="2" height="12" width="100%" rx="3" />
+                    <rect y="2" height="12" width="<%= p90_percent %>%" rx="3" />
+                    <rect y="2" height="12" width="<%= p50_percent %>%" rx="3" />
                   </svg>
                 </td>
               </tr>
@@ -172,14 +122,14 @@
         </table>
       </div>
 
-      <div class="hidden min-[1430px]:flex px-4 py-3 sm:px-6 items-center justify-end gap-4 text-xs text-gray-500">
-        <span class="flex items-center gap-1.5">
-          <span class="h-3 w-3 rounded-sm bg-orange-500"></span>
+      <div>
+        <span>
+          <span></span>
           Median
         </span>
 
-        <span class="flex items-center gap-1.5">
-          <span class="h-3 w-3 rounded-sm bg-orange-200"></span>
+        <span>
+          <span></span>
           90th percentile
         </span>
       </div>

@@ -13,25 +13,26 @@ class Clover
     result.empty? ? "0s" : result.join(" ")
   end
 
-  # Returns the status text, the badge classes, and the icon name and color.
+  # Returns the status text, the status kind (used for the badge and icon
+  # colors, see .badge and .status-icon in assets/css/app.css), and the icon name.
   def github_workflow_run_status_label(run)
     if run.status == "completed"
       case run.conclusion
       when "success"
-        ["Success", "bg-green-100 text-green-800", "hero-check-circle-mini", "text-green-600"]
+        ["Success", "success", "hero-check-circle-mini"]
       when "failure", "timed_out", "startup_failure"
-        [run.conclusion.tr("_", " ").capitalize, "bg-red-100 text-red-800", "hero-x-circle-mini", "text-red-600"]
+        [run.conclusion.tr("_", " ").capitalize, "danger", "hero-x-circle-mini"]
       when "action_required"
-        ["Action required", "bg-yellow-100 text-yellow-800", "hero-exclamation-circle-mini", "text-yellow-500"]
+        ["Action required", "warning", "hero-exclamation-circle-mini"]
       when nil
-        ["Completed", "bg-slate-100 text-slate-800", "hero-minus-circle-mini", "text-slate-400"]
+        ["Completed", nil, "hero-minus-circle-mini"]
       else
-        [run.conclusion.tr("_", " ").capitalize, "bg-slate-100 text-slate-800", "hero-minus-circle-mini", "text-slate-400"]
+        [run.conclusion.tr("_", " ").capitalize, nil, "hero-minus-circle-mini"]
       end
     elsif run.status == "in_progress"
-      ["In progress", "bg-blue-100 text-blue-800", "spinner", "text-blue-600"]
+      ["In progress", "info", "spinner"]
     else
-      [run.status.tr("_", " ").capitalize, "bg-yellow-100 text-yellow-800", "hero-clock-mini", "text-yellow-500"]
+      [run.status.tr("_", " ").capitalize, "warning", "hero-clock-mini"]
     end
   end
 

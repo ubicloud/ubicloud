@@ -5,18 +5,15 @@ pcx = aws.peering_connection_id
 local_cidr = ps.net4.to_s
 requester_vpc_id = ps.private_subnet_aws_resource.vpc_id %>
 
-<div
-  id="vpc-peering-<%= vp.ubid %>"
-  class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200"
->
-  <div class="px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
-    <div class="min-w-0">
-      <div class="flex items-center gap-3">
-        <span class="text-base font-semibold text-gray-900 break-all"><%= vp.peer_vpc_id %></span>
+<div id="vpc-peering-<%= vp.ubid %>" class="card">
+  <div>
+    <div>
+      <div>
+        <span><%= vp.peer_vpc_id %></span>
         <%== part("components/vpc_peering_state_label", state:) %>
       </div>
 
-      <p class="mt-1 text-sm text-gray-500">Account <%= vp.peer_account_id %>, region <%= aws.peer_region %></p>
+      <p>Account <%= vp.peer_account_id %>, region <%= aws.peer_region %></p>
     </div>
 
     <% if can_edit && state != "deleting" %>
@@ -28,7 +25,7 @@ requester_vpc_id = ps.private_subnet_aws_resource.vpc_id %>
     <% end %>
   </div>
 
-  <div class="px-4 py-5 sm:px-6 space-y-4 text-sm text-gray-700">
+  <div>
     <% case state %>
     <% when "creating" %>
       <p><%= vp.state_message || "Sending the peering request..." %></p>
@@ -47,8 +44,8 @@ requester_vpc_id = ps.private_subnet_aws_resource.vpc_id %>
       <p>
         <strong>1. Accept the request.</strong> Sign in to AWS account <%= vp.peer_account_id %> and open the VPC
         console in <strong><%= aws.peer_region %></strong>
-        (<a href="<%= aws.console_url %>" target="_blank" rel="noopener noreferrer" class="font-medium text-orange-600 hover:text-orange-700">Open in AWS console</a>).
-        Go to <strong>Peering connections</strong> and select <strong><%= pcx %></strong>. Check that the requester is
+        (<a href="<%= aws.console_url %>" target="_blank" rel="noopener noreferrer">Open in AWS console</a>). Go to
+        <strong>Peering connections</strong> and select <strong><%= pcx %></strong>. Check that the requester is
         account <%= aws.requester_account_id %>, VPC <%= requester_vpc_id %>, CIDR <%= local_cidr %>. Then choose
         <strong>Actions &gt; Accept request</strong>.
         <% if ps.location.byoc %>
@@ -64,7 +61,7 @@ requester_vpc_id = ps.private_subnet_aws_resource.vpc_id %>
 
       <%== part("networking/vpc_peering/aws/setup_steps", vp:, pcx:, local_cidr:) %>
 
-      <p class="text-gray-500">
+      <p class="note">
         Ubicloud routes only the private (RFC 1918) CIDR blocks of your VPC. Clients that reach your VPC over VPN,
         Direct Connect, Transit Gateway or another peering cannot use this peering, because AWS does not route
         transitively. Ubicloud checks for your acceptance every 30 seconds (every 5 minutes after the first hour) and
@@ -75,26 +72,26 @@ requester_vpc_id = ps.private_subnet_aws_resource.vpc_id %>
         Ubicloud is updating the routes for your VPC's CIDR blocks on peering connection <strong><%= pcx %></strong>...
       </p>
     <% when "active" %>
-      <dl class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <dt class="font-medium text-gray-500">Peering connection</dt>
-        <dd class="sm:col-span-2"><%== part("components/copyable_content", content: pcx) %></dd>
-        <dt class="font-medium text-gray-500">Routed CIDR blocks</dt>
-        <dd class="sm:col-span-2"><%= vp.peer_cidrs.empty? ? "None" : vp.peer_cidrs.join(", ") %></dd>
+      <dl>
+        <dt>Peering connection</dt>
+        <dd><%== part("components/copyable_content", content: pcx) %></dd>
+        <dt>Routed CIDR blocks</dt>
+        <dd><%= vp.peer_cidrs.empty? ? "None" : vp.peer_cidrs.join(", ") %></dd>
       </dl>
 
       <% if vp.state_message %>
-        <div class="rounded-md bg-yellow-50 p-4 text-yellow-800"><%= vp.state_message %></div>
+        <div class="warning"><%= vp.state_message %></div>
       <% end %>
 
       <details>
-        <summary class="cursor-pointer font-medium text-gray-900">Your side of the setup</summary>
+        <summary>Your side of the setup</summary>
 
-        <div class="mt-4 space-y-4">
+        <div>
           <%== part("networking/vpc_peering/aws/setup_steps", vp:, pcx:, local_cidr:) %>
         </div>
       </details>
     <% when "failed" %>
-      <div class="rounded-md bg-red-50 p-4 text-red-800"><%= vp.state_message %></div>
+      <div class="error"><%= vp.state_message %></div>
     <% else %>
       <p>Removing routes and the peering connection...</p>
     <% end %>
