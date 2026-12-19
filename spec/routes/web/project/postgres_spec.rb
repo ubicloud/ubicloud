@@ -1238,7 +1238,7 @@ RSpec.describe Clover, "postgres" do
         vp.update(state: "active")
         page.refresh
         expect(page).to have_content "Use Private DNS?"
-        expect(page.find(".connection-info-box-url-5432-private .copyable-content")["data-content"]).to start_with "postgresql://postgres:#{gcp_pg.superuser_password}@#{gcp_pg.private_hostname}:5432/postgres?"
+        expect(page.find(".connection-info-box-url-5432-private .copyable-content", visible: :all)["data-content"]).to start_with "postgresql://postgres:#{gcp_pg.superuser_password}@#{gcp_pg.private_hostname}:5432/postgres?"
 
         vp.incr_destroy
         page.refresh

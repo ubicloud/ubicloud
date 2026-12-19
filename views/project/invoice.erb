@@ -47,7 +47,11 @@
     <div class="card">
       <div>
         <div id="billing-usage-chart" data-usage-chart="<%= @usage_chart.to_json %>"></div>
-        <p id="billing-usage-caption">Before discounts, credits and VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.<% end %></p>
+
+        <p id="billing-usage-caption">
+          Before discounts, credits and
+          VAT.<% unless @projected_invoice %> After today: existing resources kept running until the end of the month, runner minutes and inference tokens as used so far.<% end %>
+        </p>
       </div>
     </div>
   <% end %>

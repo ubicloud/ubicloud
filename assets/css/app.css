@@ -71,6 +71,7 @@ body {
   --green-800: #166534;
   --green-900: #14532d;
 
+  --yellow-50: #fefce8;
   --yellow-100: #fef9c3;
   --yellow-200: #fef08a;
   --yellow-500: #eab308;
@@ -85,8 +86,10 @@ body {
   --rose-600: #e11d48;
   --rose-700: #be123c;
 
+  --blue-100: #dbeafe;
   --blue-500: #3b82f6;
   --blue-600: #2563eb;
+  --blue-800: #1e40af;
   --sky-300: #7dd3fc;
   --sky-600: #0284c7;
   --emerald-600: #059669;
@@ -95,6 +98,9 @@ body {
   --purple-600: #9333ea;
 
   --slate-100: #f1f5f9;
+  --slate-400: #94a3b8;
+  --slate-500: #64748b;
+  --slate-700: #334155;
   --slate-800: #1e293b;
 }
 
@@ -146,7 +152,10 @@ body {
 
   --danger: var(--red-600);
   --warning-text: var(--amber-600);
+  --warning-soft: var(--yellow-50);
+  --warning-strong: var(--yellow-800);
   --danger-strong: var(--red-800);
+  --danger-stronger: var(--red-900);
   --danger-soft: var(--red-50);
   --danger-icon: var(--red-400);
   --danger-text: var(--red-700);
@@ -178,6 +187,8 @@ body {
   --badge-danger-text: var(--red-800);
   --badge-attention-bg: var(--orange-100);
   --badge-attention-text: var(--orange-800);
+  --badge-info-bg: var(--blue-100);
+  --badge-info-text: var(--blue-800);
 
   --focus-ring: var(--orange-600);
   --highlight: var(--yellow-200);
@@ -221,7 +232,210 @@ body {
   --pg-config-error-bg: var(--red-100);
   --pg-box-bg: var(--gray-200);
 
-  /* GitHub runner and AI inference pages */
+  /* VPC peering of a private subnet */
+#vpc-peering {
+  > * + *,
+  #vpc-peerings > * + * {
+    margin-top: 1.5rem;
+  }
+
+  /* Header */
+  > div:first-child {
+    h3 {
+      font-size: 1.5rem;
+      line-height: 1.75rem;
+      font-weight: 700;
+      color: var(--text-strong);
+
+      @media (width >= 640px) {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        line-height: 2rem;
+        letter-spacing: -0.025em;
+      }
+    }
+
+    p {
+      margin-top: 0.5rem;
+      color: var(--text-muted);
+    }
+  }
+
+  > p {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--text-muted);
+  }
+
+  /* No peerings yet */
+  #vpc-peerings > .card:not([id]) {
+    padding: 1.25rem 1rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--text-muted);
+
+    @media (width >= 640px) {
+      padding: 1.5rem;
+    }
+  }
+
+  /* Peering */
+  #vpc-peerings > .card[id] {
+    > div:first-child {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1rem;
+
+      @media (width >= 640px) {
+        padding-inline: 1.5rem;
+      }
+
+      > div:first-child {
+        min-width: 0;
+
+        > div {
+          display: flex;
+          align-items: center;
+          gap: 0.75rem;
+        }
+
+        span:not(.badge) {
+          font-weight: 600;
+          color: var(--text-strong);
+          word-break: break-all;
+        }
+
+        p {
+          margin-top: 0.25rem;
+          font-size: 0.875rem;
+          line-height: 1.25rem;
+          color: var(--text-muted);
+        }
+      }
+    }
+
+    > div:last-child {
+      padding: 1.25rem 1rem;
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      color: var(--text-secondary);
+
+      @media (width >= 640px) {
+        padding-inline: 1.5rem;
+      }
+
+      &,
+      details > div {
+        > * + * {
+          margin-top: 1rem;
+        }
+      }
+
+      a {
+        font-weight: 500;
+        color: var(--accent);
+
+        &:hover {
+          color: var(--accent-hover);
+        }
+      }
+
+      dl {
+        display: grid;
+        grid-template-columns: repeat(1, minmax(0, 1fr));
+        gap: 0.5rem;
+
+        @media (width >= 640px) {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+
+      dt {
+        font-weight: 500;
+        color: var(--text-muted);
+      }
+
+      dd {
+        @media (width >= 640px) {
+          grid-column: span 2 / span 2;
+        }
+      }
+
+      .warning,
+      .error {
+        border-radius: 0.375rem;
+        padding: 1rem;
+      }
+
+      .warning {
+        background-color: var(--warning-soft);
+        color: var(--warning-strong);
+      }
+
+      .error {
+        background-color: var(--danger-soft);
+        color: var(--danger-strong);
+      }
+
+      summary {
+        cursor: pointer;
+        font-weight: 500;
+        color: var(--text-strong);
+      }
+
+      details > div {
+        margin-top: 1rem;
+      }
+
+      .note {
+        color: var(--text-muted);
+      }
+    }
+  }
+
+  /* Form for requesting a peering */
+  > div:has(> #vpc-peering-form) > h3 {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    color: var(--text-strong);
+  }
+}
+
+#vpc-peering-form {
+  margin-top: 1rem;
+
+  > div {
+    display: grid;
+    gap: 1rem;
+
+    > p {
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      color: var(--text-muted);
+    }
+
+    > div > .field + p {
+      margin-top: 0.25rem;
+      font-size: 0.75rem;
+      line-height: 1rem;
+      color: var(--text-muted);
+    }
+  }
+}
+
+.copyable-content.command {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  word-break: break-all;
+}
+
+/* GitHub runner and AI inference pages */
   --pill-accent-bg: rgb(234 88 12 / 0.1);
   --pill-success-bg: rgb(22 163 74 / 0.1);
   --tag-bg: var(--slate-100);
@@ -240,6 +454,20 @@ body {
   --snippet-text: var(--white);
   --snippet-string: var(--green-400);
   --snippet-variable: var(--orange-500);
+
+  /* GitHub workflow runs, jobs, and analytics */
+  --run-status-success: var(--green-600);
+  --run-status-danger: var(--red-600);
+  --run-status-warning: var(--yellow-500);
+  --run-status-info: var(--blue-600);
+  --run-status-neutral: var(--slate-400);
+  --branch-bg: var(--slate-100);
+  --branch-text: var(--slate-700);
+  --branch-fork-text: var(--slate-500);
+  --event-bg: var(--gray-100);
+  --duration-bar-bg: var(--gray-100);
+  --duration-bar-p90: var(--orange-200);
+  --duration-bar-median: var(--orange-500);
 }
 
 /* 2. Reset and base element styles (equivalent to Tailwind's preflight) */
@@ -1021,6 +1249,32 @@ button[role="switch"] {
 }
 
 #creation-form {
+  /* Shorter text input */
+  input.short {
+    @media (width >= 640px) {
+      width: 14rem;
+    }
+  }
+
+  /* Optional fields that are collapsed by default */
+  details {
+    > summary {
+      cursor: pointer;
+      font-size: 0.875rem;
+      line-height: 1.5rem;
+      font-weight: 500;
+      color: var(--text-strong);
+    }
+
+    > div {
+      margin-top: 1rem;
+
+      @media (width >= 640px) {
+        width: 50%;
+      }
+    }
+  }
+
   &:has(select#health_check_protocol option[value=tcp]:checked) #health-check-endpoint-wrapper {
     display: none;
   }
@@ -1876,7 +2130,13 @@ button[role="switch"] {
       }
     }
 
-    > div {
+    /* Title given as HTML */
+    > div:first-child {
+      min-width: 0;
+    }
+
+    /* Items on the right */
+    > * + div {
       margin-top: 1rem;
       display: flex;
       gap: 0.5rem;
@@ -1997,6 +2257,17 @@ button.button svg {
   &.attention {
     background-color: var(--badge-attention-bg);
     color: var(--badge-attention-text);
+  }
+
+  &.info {
+    background-color: var(--badge-info-bg);
+    color: var(--badge-info-text);
+  }
+
+  /* Status badge without a dot */
+  &.status {
+    border-radius: 0.375rem;
+    font-weight: 500;
   }
 }
 
@@ -4579,6 +4850,17 @@ form.rodauth .form-group {
 #billing-usage-chart {
   height: 20rem;
   width: 100%;
+
+  /* Chart tooltip */
+  .projected {
+    color: var(--text-muted);
+  }
+
+  .cap-note {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--text-muted);
+  }
 }
 
 #billing-usage-caption {
@@ -5191,6 +5473,22 @@ form.rodauth .form-group {
   > p.unavailable {
     margin-top: 0.5rem;
     color: var(--text-muted);
+  }
+
+  /* Upgrade failure, and retrying the upgrade */
+  > [role="alert"] {
+    margin-top: 1rem;
+
+    + p {
+      margin-top: 1rem;
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      color: var(--text-tertiary);
+    }
+
+    ~ form {
+      margin-top: 1rem;
+    }
   }
 
   > form {
@@ -6580,21 +6878,729 @@ form.rodauth .form-group {
   font-weight: 500;
 }
 
+/* GitHub workflow runs, jobs, and analytics */
+.github-runs {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+#github-setup {
+  max-width: 48rem;
+  border-radius: 0.5rem;
+  background-color: var(--surface);
+  padding: 1.5rem 1rem;
+  box-shadow: 0 1px 3px 0 var(--shadow-color), 0 1px 2px -1px var(--shadow-color);
+
+  @media (width >= 640px) {
+    padding-inline: 2.5rem;
+  }
+}
+
+.status-icon {
+  display: flex;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--run-status-neutral);
+
+  &.success {
+    color: var(--run-status-success);
+  }
+
+  &.danger {
+    color: var(--run-status-danger);
+  }
+
+  &.warning {
+    color: var(--run-status-warning);
+  }
+
+  &.info {
+    color: var(--run-status-info);
+  }
+
+  svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  /* Spinner */
+  > span:not(.sr-only) {
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 9999px;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    animation: spin 1s linear infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.view-on-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--accent);
+
+  &:hover {
+    color: var(--accent-hover);
+  }
+
+  svg {
+    width: 1rem;
+    height: 1rem;
+  }
+}
+
+.run-event {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 0.375rem;
+
+  > span {
+    border-radius: 0.25rem;
+    background-color: var(--event-bg);
+    padding-inline: 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    color: var(--text-tertiary);
+  }
+
+  > a {
+    display: inline-flex;
+    align-items: center;
+    column-gap: 0.25rem;
+
+    &:hover {
+      text-decoration-line: underline;
+    }
+  }
+
+  img {
+    width: 1rem;
+    height: 1rem;
+    border-radius: 9999px;
+  }
+}
+
+/* Branch and commit of a workflow run */
+.branch {
+  display: inline-block;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 0.25rem;
+  background-color: var(--branch-bg);
+  padding-inline: 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: var(--branch-text);
+
+  > span {
+    color: var(--branch-fork-text);
+  }
+}
+
+.commit {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  column-gap: 0.5rem;
+
+  > a {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+
+    &:hover {
+      text-decoration-line: underline;
+    }
+  }
+
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+span.duration {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* Header of a workflow run or job */
+.run-header {
+  @media (width >= 768px) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  > div:first-child {
+    min-width: 0;
+  }
+
+  h3 {
+    font-size: 1.5rem;
+    line-height: 1.75rem;
+    font-weight: 700;
+    color: var(--text-strong);
+
+    @media (width >= 640px) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      letter-spacing: -0.025em;
+    }
+  }
+
+  .meta,
+  .refs {
+    margin-top: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 0.25rem;
+    color: var(--text-muted);
+  }
+
+  .meta {
+    column-gap: 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+
+    > span:nth-child(2) {
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+  }
+
+  .refs {
+    column-gap: 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  .timing {
+    margin-top: 0.25rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--text-muted);
+  }
+
+  > div:last-child:not(:first-child) {
+    margin-top: 1rem;
+    flex-shrink: 0;
+
+    @media (width >= 768px) {
+      margin-top: 0;
+    }
+  }
+
+  .object-show & {
+    padding-bottom: 1.5rem;
+  }
+}
+
+/* Job page, which only has a submenu when metrics are shown */
+.object-show.no-submenu > div {
+  border-top: 0;
+  padding-top: 0;
+
+  @media (width >= 1024px) {
+    border-left: 0;
+    padding: 2rem;
+  }
+}
+
+#job-overview {
+  padding-top: 1.5rem;
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+/* Summary numbers of a job or of analytics */
+dl.stats {
+  display: grid;
+  gap: 1rem;
+
+  > div {
+    overflow: hidden;
+    border-radius: 0.5rem;
+    background-color: var(--surface);
+    padding: 1.25rem 1rem;
+    box-shadow: 0 0 0 1px var(--ring), 0 1px 3px 0 var(--shadow-color), 0 1px 2px -1px var(--shadow-color);
+
+    @media (width >= 640px) {
+      padding: 1.5rem;
+    }
+  }
+
+  dt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin-top: 0.25rem;
+  }
+
+  :is(#job-metrics-stats dd, #job-summary dd > span:first-child) {
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--text-strong);
+
+    @media (width >= 640px) {
+      font-size: 1.875rem;
+      line-height: 2.25rem;
+    }
+  }
+}
+
+#job-summary {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+
+  @media (width >= 640px) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+
+    > span:last-child:not(:first-child) {
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      color: var(--text-muted);
+    }
+  }
+}
+
+#job-metrics-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+
+  @media (width >= 1340px) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+#job-metrics-scope {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--text-muted);
+}
+
+#no-job-metrics {
+  padding: 1rem 2rem;
+
+  > .empty-state {
+    padding: 0;
+  }
+
+  @media (width >= 1024px) {
+    padding-inline: 8rem;
+  }
+}
+
+/* Workflow runs and jobs tables */
+:is(#workflow-runs, #workflow-jobs) {
+  td:not([colspan]) {
+    padding-block: 1rem;
+    color: inherit;
+    font-weight: inherit;
+    white-space: normal;
+
+    &:first-child {
+      width: 100%;
+      max-width: 0;
+      color: inherit;
+      font-weight: inherit;
+
+      > div {
+        display: flex;
+        column-gap: 0.75rem;
+
+        > div {
+          min-width: 0;
+          flex: 1 1 0%;
+
+          > div:first-child {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-weight: 500;
+
+            a {
+              color: var(--accent);
+
+              &:hover {
+                color: var(--accent-hover);
+              }
+            }
+          }
+
+          > div + div {
+            margin-top: 0.25rem;
+            font-size: 0.75rem;
+            line-height: 1rem;
+            color: var(--text-muted);
+          }
+
+          /* Timing, shown in its own column when wide enough */
+          > div:last-child:not(:first-child) {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+
+            @media (width >= 640px) {
+              display: none;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  :is(th, td).timing {
+    display: none;
+
+    @media (width >= 640px) {
+      display: table-cell;
+    }
+  }
+
+  td.timing {
+    color: var(--text-muted);
+    white-space: nowrap;
+
+    > div.duration {
+      color: var(--text-strong);
+    }
+
+    > div:not(.duration) {
+      margin-top: 0.25rem;
+      font-size: 0.75rem;
+      line-height: 1rem;
+    }
+  }
+}
+
+#workflow-runs {
+  td {
+    vertical-align: top;
+  }
+
+  td:not([colspan]):first-child {
+    @media (width >= 1536px) {
+      width: 50%;
+    }
+
+    /* Repository, trigger and branch, shown in their own columns when wide enough */
+    > div > div > div:nth-child(2) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 0.5rem;
+
+      > span:not(.narrow-only) {
+        font-weight: 500;
+        color: var(--text-secondary);
+      }
+    }
+  }
+
+  .narrow-only {
+    display: contents;
+  }
+
+  @media (width >= 1536px) {
+    .narrow-only {
+      display: none !important;
+    }
+  }
+
+  :is(th, td):is(.trigger-column, .branch-column) {
+    display: none;
+
+    @media (width >= 1536px) {
+      display: table-cell;
+    }
+  }
+
+  td.trigger-column {
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  td.branch-column > div {
+    display: flex;
+    max-width: 16rem;
+    flex-direction: column;
+    align-items: flex-start;
+    row-gap: 0.25rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--text-muted);
+  }
+
+  + div {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0.75rem 1rem;
+
+    @media (width >= 640px) {
+      padding-inline: 1.5rem;
+    }
+
+    a {
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      font-weight: 500;
+      color: var(--accent);
+
+      &:hover {
+        text-decoration-line: underline;
+      }
+    }
+  }
+}
+
+#workflow-jobs td:first-child > div > div > div:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Analytics */
+.card > div:has(> #job-metrics-workflows) {
+  padding: 0;
+  overflow-x: auto;
+}
+
+#job-metrics-workflows {
+  th:not(:first-child, :last-child) {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  td:not([colspan]) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+
+    &:first-child {
+      width: 100%;
+      max-width: 0;
+      text-align: left;
+      font-variant-numeric: normal;
+      white-space: normal;
+
+      > div {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        i {
+          color: var(--text-muted);
+        }
+
+        + div {
+          margin-top: 0.25rem;
+          font-size: 0.75rem;
+          line-height: 1rem;
+          font-weight: 400;
+          color: var(--text-muted);
+        }
+      }
+    }
+
+    &.median {
+      font-weight: 500;
+      color: var(--text-strong);
+    }
+
+    &.duration {
+      font-size: inherit;
+      line-height: inherit;
+      color: inherit;
+      white-space: normal;
+      font-variant-numeric: normal;
+      text-align: left;
+    }
+  }
+
+  :is(th, td) {
+    &.median,
+    &.p90,
+    &.p99,
+    &.slowest,
+    &.runner-time,
+    &.duration {
+      display: none;
+    }
+  }
+
+  @media (width >= 460px) {
+    :is(th, td).median {
+      display: table-cell;
+    }
+  }
+
+  @media (width >= 790px) and (width < 1024px), (width >= 1100px) {
+    :is(th, td).p90 {
+      display: table-cell;
+    }
+  }
+
+  @media (width >= 890px) and (width < 1024px), (width >= 1200px) {
+    :is(th, td).p99 {
+      display: table-cell;
+    }
+  }
+
+  @media (width >= 700px) {
+    :is(th, td).slowest {
+      display: table-cell;
+    }
+  }
+
+  @media (width >= 580px) {
+    :is(th, td).runner-time {
+      display: table-cell;
+    }
+  }
+
+  @media (width >= 1430px) {
+    :is(th, td).duration {
+      display: table-cell;
+    }
+  }
+
+  rect {
+    fill: var(--duration-bar-bg);
+
+    + rect {
+      fill: var(--duration-bar-p90);
+
+      + rect {
+        fill: var(--duration-bar-median);
+      }
+    }
+  }
+}
+
+.card > div:has(> #job-metrics-workflows) + div {
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--text-muted);
+
+  @media (width >= 640px) {
+    padding-inline: 1.5rem;
+  }
+
+  @media (width >= 1430px) {
+    display: flex;
+  }
+
+  > span {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+
+    > span {
+      width: 0.75rem;
+      height: 0.75rem;
+      border-radius: 0.125rem;
+      background-color: var(--duration-bar-median);
+    }
+
+    + span > span {
+      background-color: var(--duration-bar-p90);
+    }
+  }
+}
+
 /* GitHub runner and AI inference pages */
 
-/* Installation switcher in the page header */
+/* Installation switcher, as the page title */
 #installation-switcher {
   position: relative;
   display: inline-block;
-  text-align: left;
+  max-width: 100%;
+  min-width: 0;
+
+  > h2 > button {
+    display: flex;
+    max-width: 100%;
+    align-items: center;
+    column-gap: 0.75rem;
+    border-radius: 0.375rem;
+
+    &:hover {
+      color: var(--text-secondary);
+    }
+
+    > img {
+      width: 2rem;
+      height: 2rem;
+      flex-shrink: 0;
+      border-radius: 0.5rem;
+      filter: drop-shadow(0 1px 1px var(--shadow-color-light));
+    }
+
+    > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    > svg {
+      flex-shrink: 0;
+      color: var(--text-subtle);
+    }
+  }
 
   > [role="menu"] {
     position: absolute;
-    right: -0.5rem;
+    left: 0;
     z-index: 10;
     margin-top: 0.5rem;
     width: 18rem;
-    transform-origin: top right;
+    transform-origin: top left;
     border-radius: 0.375rem;
     background-color: var(--surface);
     box-shadow: 0 0 0 1px var(--ring), 0 10px 15px -3px var(--shadow-color), 0 4px 6px -4px var(--shadow-color);
@@ -6646,6 +7652,90 @@ form.rodauth .form-group {
           color: var(--text-on-accent);
         }
       }
+    }
+  }
+}
+
+/* Repository filter of workflow runs and analytics */
+#repository-picker {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+
+  > button {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    column-gap: 0.5rem;
+    border-radius: 0.375rem;
+    background-color: var(--surface);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    color: var(--text-strong);
+    box-shadow: inset 0 0 0 1px var(--form-ring), 0 1px 2px 0 var(--shadow-color-light);
+
+    &:hover {
+      background-color: var(--surface-subtle);
+    }
+
+    > svg {
+      width: 1rem;
+      height: 1rem;
+      flex-shrink: 0;
+      color: var(--text-subtle);
+
+      &:first-child {
+        color: var(--text-muted);
+      }
+    }
+
+    > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  > [role="menu"] {
+    position: absolute;
+    left: 0;
+    z-index: 10;
+    margin-top: 0.5rem;
+    width: 18rem;
+    max-width: 90vw;
+    max-height: 24rem;
+    overflow-y: auto;
+    transform-origin: top left;
+    border-radius: 0.375rem;
+    background-color: var(--surface);
+    box-shadow: 0 0 0 1px var(--ring), 0 10px 15px -3px var(--shadow-color), 0 4px 6px -4px var(--shadow-color);
+
+    > * + * {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    a {
+      display: block;
+      padding: 0.625rem 1rem;
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      color: var(--text-secondary);
+
+      &:hover {
+        background-color: var(--surface-subtle);
+      }
+
+      &[aria-current] {
+        font-weight: 600;
+      }
+    }
+
+    div > a {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
   }
 }
@@ -6705,6 +7795,47 @@ form.rodauth .form-group {
       color: var(--text-muted);
     }
   }
+}
+
+#spending-cutoff-warning {
+  margin-bottom: 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-left: 4px solid var(--danger-icon);
+  border-radius: 0.375rem;
+  background-color: var(--danger-soft);
+  padding: 1rem;
+
+  svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    color: var(--danger-icon);
+  }
+}
+
+:is(#spending-cutoff-warning, #concurrency-limit) {
+  h3 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    color: var(--danger-strong);
+  }
+
+  a {
+    font-weight: 600;
+    text-decoration-line: underline;
+
+    &:hover {
+      color: var(--danger-stronger);
+    }
+  }
+}
+
+/* Runner actions: metrics and terminate */
+.card table td > .actions {
+  gap: 0.5rem;
 }
 
 #concurrency-limit {

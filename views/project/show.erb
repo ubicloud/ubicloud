@@ -83,8 +83,7 @@ resource_types.push("GithubRunnerVCpu", "GithubRunnerVCpuArm") if hard_runner_li
         <p>
           <% if limited %>
             Company emails have higher concurrency limits, so we recommend
-            <a href="/account/change-login">updating your account email</a>
-            to your company email address.
+            <a href="/account/change-login">updating your account email</a> to your company email address.
           <% else %>
             GitHub Actions runners do not count toward your VmVCpu quota. You can think of our runner concurrency limits
             as soft limits. When we have spare capacity in the fleet, your jobs can run well past the limit.

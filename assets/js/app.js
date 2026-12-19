@@ -701,8 +701,8 @@ function setupBillingUsageChart() {
       trigger: 'axis',
       formatter: function (params) {
         const [timestamp, value] = params[0].value;
-        const projected = (timestamp > nowMs) ? ' <span class="text-gray-500">(projected)</span>' : '';
-        const capNote = (data.cap_ms != null && timestamp > data.cap_ms) ? '<br/><span class="text-xs text-gray-500">Resources running all month are billed for 672 hours at most.</span>' : '';
+        const projected = (timestamp > nowMs) ? ' <span class="projected">(projected)</span>' : '';
+        const capNote = (data.cap_ms != null && timestamp > data.cap_ms) ? '<br/><span class="cap-note">Resources running all month are billed for 672 hours at most.</span>' : '';
         return `<strong>${dateLabel(timestamp)}</strong>${projected}<br/>Subtotal: ${money(value)}${capNote}`;
       }
     },

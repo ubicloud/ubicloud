@@ -40,7 +40,7 @@ RSpec.describe Clover, "github" do
   end
 
   def active_tab
-    page.all("nav[aria-label=Tabs] a.text-orange-600").map(&:text)
+    page.all("nav[aria-label=Tabs] a[aria-current]").map(&:text)
   end
 
   it "disabled when GitHub app name not provided" do
@@ -430,16 +430,16 @@ RSpec.describe Clover, "github" do
       expect(page.status_code).to eq(200)
       expect(page.title).to eq("Ubicloud - Active Runners")
       expect(page).to have_no_content runner_deleted.ubid
-      displayed_runner_rows = page.all("table.min-w-full tbody tr").map { |row| row.all("td").map(&:text) }
+      displayed_runner_rows = page.all(".table-card tbody tr").map { |row| row.all("td").map(&:text) }
       expect(displayed_runner_rows).to eq [
-        ["my-repo", "#{runner_with_job.ubid}\n4 vCPU\npremium\nx64\nubuntu-24", "test-job\ntest-workflow", "Running for 40s\nStarted in 20s", ""],
-        ["my-repo", "#{runner_waiting_job.ubid}\n2 vCPU\nstandard\nx64\nubuntu-24", "Waiting for GitHub to assign a job\nReady for 6m 40s", "", ""],
-        ["my-repo", "#{runner_not_created.ubid}\n2 vCPU\nstandard\narm64\nubuntu-24", "Provisioning an ephemeral virtual machine\nWaiting for 38s", "", ""],
-        ["my-repo", "#{runner_allocation_slot.ubid}\n2 vCPU\nstandard\nx64\nubuntu-24", "Queued for provisioning\nWaiting for 1m", "", ""],
-        ["my-repo", "#{runner_custom_label_quota.ubid}\n4 vCPU\nstandard\nx64\nubuntu-24", "Checking concurrency quota for custom labels\nWaiting for 2m", "", ""],
-        ["my-repo", "#{runner_concurrency_limit.ubid}\n2 vCPU\nstandard\nx64\nubuntu-24", "Reached your concurrency limit\nWaiting for 3h 40m 48s", "", ""],
+        ["my-repo", "#{runner_with_job.ubid}\n4 vCPU premium x64 ubuntu-24", "test-job\ntest-workflow", "Running for 40s\nStarted in 20s", ""],
+        ["my-repo", "#{runner_waiting_job.ubid}\n2 vCPU standard x64 ubuntu-24", "Waiting for GitHub to assign a job\nReady for 6m 40s", "", ""],
+        ["my-repo", "#{runner_not_created.ubid}\n2 vCPU standard arm64 ubuntu-24", "Provisioning an ephemeral virtual machine\nWaiting for 38s", "", ""],
+        ["my-repo", "#{runner_allocation_slot.ubid}\n2 vCPU standard x64 ubuntu-24", "Queued for provisioning\nWaiting for 1m", "", ""],
+        ["my-repo", "#{runner_custom_label_quota.ubid}\n4 vCPU standard x64 ubuntu-24", "Checking concurrency quota for custom labels\nWaiting for 2m", "", ""],
+        ["my-repo", "#{runner_concurrency_limit.ubid}\n2 vCPU standard x64 ubuntu-24", "Reached your concurrency limit\nWaiting for 3h 40m 48s", "", ""],
       ]
-      expect(page.all("#current-usages div").map { it.text.split("\n") }).to eq [
+      expect(page.all("#current-usages div").map { [it.find("dt").text, it.find("dd").text] }).to eq [
         ["Allocated vCPU", "4 vCPU"],
         ["Requested vCPU", "16 vCPU"],
         ["Today", "$0.82"],
@@ -627,15 +627,15 @@ RSpec.describe Clover, "github" do
       expect(page.status_code).to eq(200)
       expect(page).to have_content "3 cache entries"
       expect(page).to have_content "21.4 KB used of 100 GB"
-      expect(page).to have_content "created just now"
-      expect(page).to have_content "Never used"
-      expect(page).to have_content "800 B"
-      expect(page).to have_content "created 10 minutes ago"
-      expect(page).to have_content "5 minutes ago"
-      expect(page).to have_content "20.6 KB"
-      expect(page).to have_content "created 4 days ago"
-      expect(page).to have_content "3 hours ago"
-      expect(page.find("span", text: "3 hours ago")[:title]).to eq entry.last_accessed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC")
+      expect(page).to have_text :all, "created just now"
+      expect(page).to have_text :all, "Never used"
+      expect(page).to have_text :all, "800 B"
+      expect(page).to have_text :all, "created 10 minutes ago"
+      expect(page).to have_text :all, "5 minutes ago"
+      expect(page).to have_text :all, "20.6 KB"
+      expect(page).to have_text :all, "created 4 days ago"
+      expect(page).to have_text :all, "3 hours ago"
+      expect(page.find("span", text: "3 hours ago", visible: :all)[:title]).to eq entry.last_accessed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC")
     end
 
     it "shows the cache storage limit of each repository" do
@@ -652,7 +652,7 @@ RSpec.describe Clover, "github" do
     it "can delete a cache entry" do
       entry = create_cache_entry(key: "new-cache")
       visit "#{project.path}/github/#{installation.ubid}/cache"
-      find("#entry-#{entry.ubid} input[type=checkbox]").check
+      find("#entry-#{entry.ubid} input[type=checkbox]", visible: :all).check
       click_button "Delete Selected Cache Entries"
 
       expect(DB[:audit_log].where(action: "destroy").count).to eq(1)
@@ -675,8 +675,8 @@ RSpec.describe Clover, "github" do
       allow(client).to receive(:delete_object)
 
       visit "#{project.path}/github/#{installation.ubid}/cache"
-      find("#entry-#{entry1.ubid} input[type=checkbox]").check
-      find("#entry-#{entry2.ubid} input[type=checkbox]").check
+      find("#entry-#{entry1.ubid} input[type=checkbox]", visible: :all).check
+      find("#entry-#{entry2.ubid} input[type=checkbox]", visible: :all).check
       click_button "Delete Selected Cache Entries"
 
       expect(page.title).to eq "Ubicloud - Caches"
@@ -817,7 +817,7 @@ RSpec.describe Clover, "github" do
       expect(page.status_code).to eq(200)
       expect(page.title).to eq "Ubicloud - Workflow Runs"
       expect(page).to have_content "No workflow runs were created between #{today - 6} and #{today} (UTC)."
-      expect(page).to have_no_css ".auto-refresh"
+      expect(page).to have_no_css ".auto-refresh", visible: :all
 
       click_link "Older Runs"
       expect(page).to have_current_path("#{runs_path}&date=#{today - 7}")
@@ -850,7 +850,7 @@ RSpec.describe Clover, "github" do
       visit runs_path
 
       expect(page.status_code).to eq(200)
-      expect(page).to have_css ".auto-refresh"
+      expect(page).to have_css ".auto-refresh", visible: :all
       expect(run_ids).to eq %w[run-1006-1 run-1005-2 run-1004-1 run-1003-1 run-503-1 run-502-1 run-501-1]
       expect(page).to have_link "Older Runs", href: "?repository=#{repository.ubid}&date=#{Time.now.utc.to_date - 7}"
       expect(page.all("#workflow-runs th").map(&:text)).to eq ["Workflow Run", "Trigger", "Branch / Commit", "Timing"]
@@ -867,7 +867,7 @@ RSpec.describe Clover, "github" do
       expect(row).to have_link "alice", href: "https://github.com/alice"
       expect(row).to have_css "img[src='https://github.com/alice.png?size=32']"
       expect(row).to have_content "In progress"
-      expect(row).to have_css "[title='In progress'] .animate-spin"
+      expect(row).to have_css ".status-icon.info[title='In progress']"
       expect(row).to have_content "contributor:feature"
       expect(row).to have_link "aaaaaaa", href: "https://github.com/contributor/test-repo/commit/#{"a" * 40}"
       expect(row).to have_no_content "Details"
@@ -876,7 +876,7 @@ RSpec.describe Clover, "github" do
 
       row = find_by_id("run-1004-1")
       expect(row).to have_content "Success"
-      expect(row).to have_css ".text-green-600[title=Success] svg"
+      expect(row).to have_css ".status-icon.success[title=Success] svg"
       expect(row).to have_content "Took 1m 30s"
       expect(row).to have_no_content "contributor"
 
@@ -894,7 +894,7 @@ RSpec.describe Clover, "github" do
 
       row = find_by_id("run-502-1")
       expect(row).to have_content "Action required"
-      expect(row).to have_css ".text-yellow-500[title='Action required'] svg"
+      expect(row).to have_css ".status-icon.warning[title='Action required'] svg"
       expect(row).to have_no_content "Took"
       expect(row).to have_content "Created just now"
 
@@ -928,7 +928,7 @@ RSpec.describe Clover, "github" do
       expect(page).to have_current_path("#{runs_path}&date=#{today - 7}")
       expect(run_ids).to eq %w[run-400-1]
       expect(page).to have_link "Older Runs", href: "?repository=#{repository.ubid}&date=#{today - 14}"
-      expect(page).to have_no_css ".auto-refresh"
+      expect(page).to have_no_css ".auto-refresh", visible: :all
     end
 
     describe "all repositories" do
@@ -1158,7 +1158,7 @@ RSpec.describe Clover, "github" do
 
         expect(page.status_code).to eq(200)
         expect(page.title).to eq "Ubicloud - Run #1005"
-        expect(page).to have_css ".auto-refresh"
+        expect(page).to have_css ".auto-refresh", visible: :all
         expect(page).to have_content "In progress"
         expect(page).to have_content "CI"
         expect(page).to have_content "pull_request by alice"
@@ -1221,7 +1221,7 @@ RSpec.describe Clover, "github" do
           ["Run #1005", "#"],
         ]
         expect(active_tab).to eq ["Workflow Runs"]
-        expect(page).to have_no_css ".auto-refresh"
+        expect(page).to have_no_css ".auto-refresh", visible: :all
         expect(page).to have_content "Took 1m 30s"
         expect(job_ids).to eq %w[job-20 job-21]
         expect(find_by_id("job-20")).to have_content "Success"
@@ -1278,7 +1278,7 @@ RSpec.describe Clover, "github" do
           visit "#{run_path_prefix}/#{today}/1005/2/20"
           expect(page.status_code).to eq(200)
           expect(page.title).to eq "Ubicloud - Job #20"
-          expect(page).to have_no_css ".auto-refresh"
+          expect(page).to have_no_css ".auto-refresh", visible: :all
           expect(page).to have_css "h3", text: "Completed job 20"
           expect(page).to have_content "Failure"
           expect(page).to have_content "pull_request by alice"
@@ -1297,7 +1297,7 @@ RSpec.describe Clover, "github" do
             "Workflow Run" => "1005",
             "Workflow Name" => "CI",
             "Label" => "ubicloud-standard-4-arm",
-            "Runner" => "4 vCPU\nstandard\narm64\nubuntu-24",
+            "Runner" => "4 vCPU standard arm64 ubuntu-24",
             "Runner ID" => UBID.to_ubid(runner_id),
             "Job ID" => "20",
             "Created At" => (now - 125).getutc.strftime(time_format),
@@ -1329,10 +1329,10 @@ RSpec.describe Clover, "github" do
             "Cost" => "$0.024 (3 min)",
             "Workflow Name" => "-",
             "Workflow Run" => "1005",
-            "Runner" => "8 vCPU\npremium\nx64\nubuntu-24",
+            "Runner" => "8 vCPU premium x64 ubuntu-24",
             "Completed At" => completed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC"),
           )
-          expect(page).to have_css ".bg-orange-100", text: "premium"
+          expect(page).to have_css ".runner-labels .premium", text: "premium"
         end
 
         it "shows metrics of a completed job for its run window when the project enables runner metrics" do
@@ -1387,7 +1387,7 @@ RSpec.describe Clover, "github" do
 
           expect(page.status_code).to eq(200)
           expect(page.title).to eq "Ubicloud - Job #30"
-          expect(page).to have_css ".auto-refresh"
+          expect(page).to have_css ".auto-refresh", visible: :all
           expect(page).to have_css "h3", text: "Runner job 30"
           expect(page).to have_content "In progress"
           expect(page).to have_link "View on GitHub", href: "https://github.com/#{repository.name}/actions/runs/1005/job/30"
@@ -1401,7 +1401,7 @@ RSpec.describe Clover, "github" do
             "Workflow Run" => "1005",
             "Workflow Name" => "CI",
             "Label" => "ubicloud-standard-2",
-            "Runner" => "2 vCPU\npremium\nx64\nubuntu-24",
+            "Runner" => "2 vCPU premium x64 ubuntu-24",
             "Runner ID" => runner.ubid,
             "Job ID" => "30",
             "Created At" => (now - 95).getutc.strftime(time_format),
@@ -1428,7 +1428,7 @@ RSpec.describe Clover, "github" do
           expect(rows).to include(
             "Started In" => "-",
             "Duration" => "-",
-            "Runner" => "4 vCPU\nstandard\narm64\nubuntu-24",
+            "Runner" => "4 vCPU standard arm64 ubuntu-24",
             "Created At" => "-",
             "Started At" => "-",
           )
@@ -1442,10 +1442,10 @@ RSpec.describe Clover, "github" do
           create_runner(30, status: "in_progress", label: "ubicloud-standard-2", ready_at: now - 1205, job_created_at: now - 1210, job_started_at: now - 1200)
 
           visit "#{run_path_prefix}/#{today}/1005/2/30"
-          expect(page).to have_css ".auto-refresh"
+          expect(page).to have_css ".auto-refresh", visible: :all
           within("#job-submenu") { click_link "Metrics" }
           expect(page).to have_current_path("#{run_path_prefix}/#{today}/1005/2/30/charts")
-          expect(page).to have_no_css ".auto-refresh"
+          expect(page).to have_no_css ".auto-refresh", visible: :all
           container = page.find_by_id("metrics-container")
           expect(container["data-start"]).to eq((now - 1200).utc.iso8601)
           expect(container["data-end"]).to be_nil

@@ -1,7 +1,7 @@
 <% @page_title = "Run ##{@run.run_id}" %>
 
 <% unless @run.completed? %>
-  <div class="auto-refresh hidden" data-interval="10"></div>
+  <div class="auto-refresh" data-interval="10" hidden></div>
 <% end %>
 
 <% now = Time.now
@@ -11,22 +11,19 @@
    run_url = "https://github.com/#{repository_name}/actions/runs/#{run.run_id}/attempts/#{run.run_attempt}"
    run_path = "#{repository_path}/run/#{run.create_date}/#{run.run_id}/#{run.run_attempt}"
    workflow_name = @jobs.find(&:workflow_name)&.workflow_name
-   badge_class = "inline-flex items-baseline rounded-md px-2 text-xs font-medium leading-5"
-   run_status_text, run_status_color = github_workflow_run_status_label(run) %>
+   run_status_text, run_status_kind = github_workflow_run_status_label(run) %>
 
 <%== part("github/tabbar", parent_breadcrumbs: [["Workflow Runs", "#{path(@installation)}/runs?repository=#{@repository.ubid}"]]) %>
 
-<div class="grid grid-cols-1 gap-6">
-  <div class="md:flex md:items-start md:justify-between md:gap-4">
-    <div class="min-w-0">
-      <h3 class="text-2xl font-bold leading-7 text-gray-900 sm:truncate sm:tracking-tight">
-        <%= run.display_title %>
-      </h3>
+<div class="github-runs">
+  <div class="run-header">
+    <div>
+      <h3><%= run.display_title %></h3>
 
-      <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
-        <span class="<%= badge_class %> <%= run_status_color %>"><%= run_status_text %></span>
+      <div class="meta">
+        <span class="badge status <%= run_status_kind %>"><%= run_status_text %></span>
 
-        <span class="font-medium text-gray-700"><%= repository_name %></span>
+        <span><%= repository_name %></span>
 
         <% if workflow_name %>
           <span><%= workflow_name %></span>
@@ -40,44 +37,36 @@
       </div>
 
       <% if run.head_branch || run.commit_hash %>
-        <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
+        <div class="refs">
           <%== part("github/run_branch", run:, repository_name:) %>
         </div>
       <% end %>
 
-      <div class="mt-1 text-gray-500 text-xs truncate">
+      <div class="timing">
         <%== part("github/run_timing", run:, now:, compact: true) %>
       </div>
     </div>
 
-    <div class="mt-4 md:mt-0 shrink-0">
+    <div>
       <%== part("github/view_on_github", url: run_url) %>
     </div>
   </div>
 
-  <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200">
-    <table id="workflow-jobs" class="min-w-full divide-y divide-gray-300">
+  <div class="card">
+    <table id="workflow-jobs">
       <% unless @jobs.empty? %>
-        <thead class="bg-gray-50">
+        <thead>
           <tr>
-            <th scope="col" class="pl-4 pr-3 sm:pl-6 py-3.5 text-left text-sm font-semibold text-gray-900">
-              Job
-            </th>
-
-            <th
-              scope="col"
-              class="hidden sm:table-cell pl-3 pr-4 sm:pr-6 py-3.5 text-left text-sm font-semibold text-gray-900"
-            >
-              Timing
-            </th>
+            <th scope="col">Job</th>
+            <th scope="col" class="timing">Timing</th>
           </tr>
         </thead>
       <% end %>
 
-      <tbody class="divide-y divide-gray-200 bg-white">
+      <tbody>
         <% if @jobs.empty? %>
           <tr>
-            <td colspan="2" class="text-center py-4 px-8 lg:px-32">
+            <td colspan="2">
               <%== part(
                 "components/empty_state",
                 icon: "hero-clock",
@@ -97,20 +86,20 @@
                end %>
 
             <tr id="job-<%= job.job_id %>">
-              <td class="w-full max-w-0 pl-4 pr-3 sm:pl-6 py-4 text-sm">
-                <div class="flex gap-x-3">
+              <td>
+                <div>
                   <%== part("github/status_icon", run: job) %>
 
-                  <div class="min-w-0 flex-1">
-                    <div class="font-medium truncate">
-                      <a href="<%= job_link %>" class="text-orange-600 hover:text-orange-700"><%= job.job_name %></a>
+                  <div>
+                    <div>
+                      <a href="<%= job_link %>"><%= job.job_name %></a>
                     </div>
 
-                    <div class="mt-1 text-gray-500 text-xs truncate"><%= job.label %></div>
+                    <div><%= job.label %></div>
 
-                    <div class="mt-1 text-gray-500 text-xs truncate sm:hidden">
+                    <div>
                       <% if duration_text %>
-                        <span class="font-medium text-gray-700"><%= duration_text %></span>
+                        <span class="duration"><%= duration_text %></span>
                         <% if started_at %>
                           |
                         <% end %>
@@ -124,13 +113,13 @@
                 </div>
               </td>
 
-              <td class="hidden sm:table-cell pl-3 pr-4 sm:pr-6 py-4 text-sm text-gray-500 whitespace-nowrap">
+              <td class="timing">
                 <% if duration_text %>
-                  <div class="text-gray-900"><%= duration_text %></div>
+                  <div class="duration"><%= duration_text %></div>
                 <% end %>
 
                 <% if started_at %>
-                  <div class="mt-1 text-xs">Started <%== part("components/time_ago", time: started_at) %></div>
+                  <div>Started <%== part("components/time_ago", time: started_at) %></div>
                 <% end %>
               </td>
             </tr>
