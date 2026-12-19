@@ -142,7 +142,7 @@ class Prog::Vnet::CertNexus < Prog::Base
     end
 
     if all_valid
-      cert.update(csr_key: OpenSSL::PKey::EC.generate("prime256v1").to_der)
+      cert.update(csr_key: OpenSSL::PKey::EC.generate("secp384r1").to_der)
       hop_cert_finalization
     else
       # At least one authorization still pending or processing
