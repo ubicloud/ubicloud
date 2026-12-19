@@ -565,6 +565,23 @@ PGDATA=/dat/17/data
     end
   end
 
+  describe "#any_backup?" do
+    it "returns true when a backup has completed" do
+      expect(postgres_timeline).to receive(:list_objects).with("basebackups_005/", delimiter: "/").and_return([instance_double(Minio::Client::Blob, key: "basebackups_005/0001_backup_stop_sentinel.json")])
+      expect(postgres_timeline.any_backup?).to be true
+    end
+
+    it "returns false when no backup has completed" do
+      expect(postgres_timeline).to receive(:list_objects).with("basebackups_005/", delimiter: "/").and_return([instance_double(Minio::Client::Blob, key: "basebackups_005/unrelated_file.txt")])
+      expect(postgres_timeline.any_backup?).to be false
+    end
+
+    it "propagates errors from listing backups" do
+      expect(postgres_timeline).to receive(:list_objects).and_raise(RuntimeError.new("AccessDenied"))
+      expect { postgres_timeline.any_backup? }.to raise_error(RuntimeError, "AccessDenied")
+    end
+  end
+
   describe "#latest_backup_label_before_target" do
     it "returns most recent backup before given target" do
       most_recent_backup_time = Time.now
