@@ -2030,15 +2030,24 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "Upgrade the read replicas"
       end
 
-      it "starts the upgrade when user clicks on start upgrade button" do
-        old_version_int = pg.version.to_i
+      it "starts the upgrade to the next version by default" do
         pg.strand.update(label: "wait")
         visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content "Your database can be upgraded to Postgres 17, 18, 19."
         click_button "Start Upgrade"
-        expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_content "Database upgrade to Postgres 17 is in progress"
         expect(page).to have_css("#upgrade-stage-start")
         expect(page).to have_flash_notice "Database upgrade started successfully"
-        expect(pg.reload.target_version.to_i).to eq(old_version_int + 1)
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "starts the upgrade to the selected version" do
+        pg.strand.update(label: "wait")
+        visit "#{project.path}#{pg.path}/upgrade"
+        select "Postgres 18", from: "target_version"
+        click_button "Start Upgrade"
+        expect(page).to have_content "Database upgrade to Postgres 18 is in progress"
+        expect(pg.reload.target_version).to eq("18")
       end
 
       it "shows upgrade progress when upgrade is in progress" do
@@ -2048,7 +2057,7 @@ RSpec.describe Clover, "postgres" do
         pg.strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource").first&.update(label: "wait_for_maintenance_window")
 
         visit "#{project.path}#{pg.path}/upgrade"
-        expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_content "Database upgrade to Postgres 17 is in progress"
         expect(page).to have_css("#upgrade-stage-start")
       end
 
@@ -2060,7 +2069,7 @@ RSpec.describe Clover, "postgres" do
         pg.strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource").first&.update(label: "upgrade_standby")
 
         visit "#{project.path}#{pg.path}/upgrade"
-        expect(page).to have_content "Database upgrade is in progress"
+        expect(page).to have_content "Database upgrade to Postgres 17 is in progress"
       end
 
       it "shows failed upgrade indication when upgrade fails" do
@@ -2074,7 +2083,58 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "Database upgrade failed"
         expect(page).to have_css('[role="alert"]', text: "Database upgrade failed")
         expect(page).to have_no_css('[id^="upgrade-stage-"]')
+        expect(page).to have_link "upgrade logs", href: "#{project.path}#{pg.path}/logs?stream_name=upgrade&server_role=&max_log_lines=500"
         expect(page).to have_no_button("Retry Upgrade")
+      end
+
+      it "shows no upgrade logs link once the logs of the failure are too old to query" do
+        pg.strand.update(label: "wait")
+        pg.update(target_version: "17")
+        failed_at = Time.now - Option::POSTGRES_LOG_MAX_AGE - 60 * 60
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_failed_at" => failed_at.strftime("%F %T.%6N %z")}])
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content "Database upgrade failed"
+        expect(page).to have_no_link "upgrade logs"
+      end
+
+      it "shows that the upgrade is being canceled after the cancel request" do
+        pg.strand.update(label: "wait")
+        pg.update(target_version: "17")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "pg_upgrade failed"}])
+        Semaphore.incr(st.id, :cancel_upgrade)
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content "The failed upgrade is being canceled. The database stays on Postgres 16."
+        expect(page).to have_no_content "pg_upgrade failed"
+        expect(page).to have_no_button "Cancel Upgrade"
+        expect(page).to have_no_css('[id^="upgrade-stage-"]')
+      end
+
+      it "cancels a failed upgrade when user clicks on cancel upgrade button" do
+        pg.strand.update(label: "wait")
+        pg.update(target_version: "17")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content "To stay on Postgres 16, or to start again after you fix the cause, cancel the upgrade."
+        click_button "Cancel Upgrade"
+        expect(page).to have_flash_notice "The failed upgrade will be canceled in a few seconds"
+        expect(page).to have_current_path "#{project.path}#{pg.path}/upgrade", ignore_query: true
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(1)
+      end
+
+      it "does not show cancel upgrade button when user has read only permissions" do
+        AccessControlEntry.create(project_id: project_wo_permissions.id, subject_id: user.id, action_id: ActionType::NAME_MAP["Postgres:view"])
+        pg_wo_permission.strand.update(label: "wait")
+        pg_wo_permission.update(target_version: "17")
+        Strand.create(parent_id: pg_wo_permission.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+
+        visit "#{project_wo_permissions.path}#{pg_wo_permission.path}/upgrade"
+        expect(page).to have_content "Database upgrade failed"
+        expect(page).to have_no_button "Cancel Upgrade"
       end
 
       it "shows latest version message if the database is already on the latest version" do
@@ -2119,11 +2179,40 @@ RSpec.describe Clover, "postgres" do
         click_button "Retry Upgrade"
 
         expect(page).to have_flash_notice("Database upgrade retry requested")
-        expect(page).to have_content("Database upgrade is in progress")
+        expect(page).to have_content("Database upgrade to Postgres 17 is in progress")
         expect(page).to have_no_css('[role="alert"]')
         expect(page).to have_no_button("Retry Upgrade")
         expect(pg.reload.target_version).to eq("17")
         expect(workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+      end
+
+      it "offers a cancel next to the retry of a retryable failed upgrade" do
+        pg.strand.update(label: "wait")
+        pg.representative_server.strand.update(label: "wait")
+        pg.update(target_version: "17")
+        workflow = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content("After resolving the reported problem, retry the upgrade. To stay on Postgres 16 or to choose another version, cancel it.")
+        expect(page).to have_button("Retry Upgrade")
+        click_button "Cancel Upgrade"
+
+        expect(page).to have_flash_notice "The failed upgrade will be canceled in a few seconds"
+        expect(workflow.semaphores_dataset.where(name: "cancel_upgrade").count).to eq(1)
+      end
+
+      it "does not offer a retry while the primary is not ready, but keeps the retry advice" do
+        pg.strand.update(label: "wait")
+        pg.representative_server.strand.update(label: "unavailable")
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        visit "#{project.path}#{pg.path}/upgrade"
+        expect(page).to have_content("After resolving the reported problem, retry the upgrade.")
+        expect(page).to have_no_button("Retry Upgrade")
+        expect(page).to have_button("Cancel Upgrade")
       end
 
       it "does not offer a retry to a read-only user" do

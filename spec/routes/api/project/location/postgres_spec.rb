@@ -1795,7 +1795,6 @@ RSpec.describe Clover, "postgres" do
       end
 
       it "success post" do
-        old_pg_version = pg.version.to_i
         post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
 
         expect(last_response.status).to eq(200)
@@ -1803,7 +1802,32 @@ RSpec.describe Clover, "postgres" do
         expect(response["upgrade_status"]).to eq("running")
         expect(response["current_version"]).to eq(pg.version)
         expect(response["target_version"]).to eq(pg.reload.target_version)
-        expect(pg.reload.target_version.to_i).to eq(old_pg_version + 1)
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "upgrades directly to a later version when target_version is given" do
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "18"}.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to include("current_version" => "16", "target_version" => "18")
+        expect(pg.reload.target_version).to eq("18")
+      end
+
+      it "fails when target_version is not later than the current version" do
+        pg.representative_server.update(version: "17")
+        pg.update(target_version: "17")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "17"}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: target_version")
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "fails when the configuration is not valid for the target version" do
+        pg.update(user_config: {"old_snapshot_threshold" => "-1"})
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "18"}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: pg_config.old_snapshot_threshold")
+        expect(pg.reload.target_version).to eq("16")
       end
 
       it "logs the upgrade request" do
@@ -1832,8 +1856,6 @@ RSpec.describe Clover, "postgres" do
       end
 
       it "success get" do
-        old_pg_version = pg.version.to_i
-
         post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
         get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
 
@@ -1842,7 +1864,79 @@ RSpec.describe Clover, "postgres" do
         expect(response["upgrade_status"]).to eq("running")
         expect(response["current_version"]).to eq(pg.version)
         expect(response["target_version"]).to eq(pg.reload.target_version)
-        expect(pg.reload.target_version.to_i).to eq(old_pg_version + 1)
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "returns the failure time of a failed upgrade" do
+        failed_at = Time.now.utc.floor - 2 * 60 * 60
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", stack: [{"upgrade_failed_at" => failed_at.strftime("%F %T.%6N %z")}])
+        get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to include(
+          "upgrade_status" => "failed", "upgrade_failed_at" => failed_at.iso8601,
+          "upgrade_logs_start" => (failed_at - 60 * 60).iso8601, "upgrade_logs_end" => (failed_at + 60).iso8601,
+        )
+      end
+
+      it "returns no log time range once the logs of the failure are too old to query" do
+        failed_at = Time.now.utc.floor - Option::POSTGRES_LOG_MAX_AGE - 60 * 60
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", stack: [{"upgrade_failed_at" => failed_at.strftime("%F %T.%6N %z")}])
+        get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(JSON.parse(last_response.body)).to include("upgrade_failed_at" => failed_at.iso8601, "upgrade_logs_start" => nil, "upgrade_logs_end" => nil)
+      end
+
+      it "cancels a failed upgrade" do
+        pg.update(target_version: "17")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade/cancel"
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to include("upgrade_status" => "canceling", "upgrade_stage" => "cancel_upgrade", "target_version" => "17")
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(1)
+      end
+
+      it "does not cancel a failed upgrade while a retry is pending" do
+        pg.update(target_version: "17")
+        pg.representative_server.strand.update(label: "wait")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+        Semaphore.incr(st.id, :retry_upgrade)
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade/cancel"
+
+        expect(last_response).to have_api_error(400, "Only a failed upgrade can be canceled")
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(0)
+      end
+
+      it "asks to wait, not to cancel, when a retryable failed upgrade cannot be retried yet" do
+        pg.update(target_version: "17")
+        pg.representative_server.strand.update(label: "unavailable")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade"
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: needs_convergence", {"needs_convergence" => "Database cluster is waiting for convergence, please wait for it to complete"})
+      end
+
+      it "asks to cancel a failed upgrade that cannot be retried before starting a new one" do
+        pg.update(target_version: "17")
+        Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "18"}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: upgrade", {"upgrade" => "Cancel the failed upgrade before you start a new one"})
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "does not cancel an upgrade that has not failed" do
+        pg.update(target_version: "17")
+        st = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_standby")
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade/cancel"
+
+        expect(last_response).to have_api_error(400, "Only a failed upgrade can be canceled")
+        expect(Semaphore.where(strand_id: st.id, name: "cancel_upgrade").count).to eq(0)
       end
 
       it "no ongoing upgrade" do
@@ -1874,6 +1968,31 @@ RSpec.describe Clover, "postgres" do
         expect(last_response.status).to eq(200)
         expect(JSON.parse(last_response.body)).to include("upgrade_status" => "running", "target_version" => "17", "upgrade_error" => nil, "upgrade_retryable" => false)
         expect(workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+        expect(pg.reload.target_version).to eq("17")
+      end
+
+      it "retries at the existing target version when the same target_version is given" do
+        pg.update(target_version: "17")
+        pg.representative_server.strand.update(label: "wait")
+        workflow = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "17"}.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(workflow.semaphores_dataset.where(name: "retry_upgrade").count).to eq(1)
+      end
+
+      it "refuses a different target_version while a failed upgrade can be retried" do
+        pg.update(target_version: "17")
+        pg.representative_server.strand.update(label: "wait")
+        workflow = Strand.create(parent_id: pg.strand.id, prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed",
+          stack: [{"subject_id" => pg.id, "upgrade_error" => "Preflight failed", "upgrade_retryable" => true}])
+
+        post "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/upgrade", {target_version: "18"}.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: target_version", {"target_version" => "The failed upgrade can only be retried at version 17. Cancel it first to choose another version."})
+        expect(workflow.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
         expect(pg.reload.target_version).to eq("17")
       end
 

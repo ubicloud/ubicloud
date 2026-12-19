@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
 require_relative "../lib/postgres_upgrade"
+require "tmpdir"
 
 RSpec.describe PostgresUpgrade do
   let(:logger) { instance_double(Logger, info: nil, warn: nil) }
-  let(:postgres_upgrade) { described_class.new("17", logger) }
+  let(:postgres_upgrade) { described_class.new("17", "16", logger) }
 
   before do
     # Mock the util methods from common/lib/util
@@ -16,16 +17,16 @@ RSpec.describe PostgresUpgrade do
   end
 
   describe "#initialize" do
-    it "sets version and prev_version correctly" do
-      upgrade = described_class.new("17", logger)
+    it "converts the target and source versions to integers" do
+      upgrade = described_class.new("17", "16", logger)
       expect(upgrade.instance_variable_get(:@version)).to eq(17)
       expect(upgrade.instance_variable_get(:@prev_version)).to eq(16)
     end
 
-    it "converts string version to integer" do
-      upgrade = described_class.new("16", logger)
-      expect(upgrade.instance_variable_get(:@version)).to eq(16)
-      expect(upgrade.instance_variable_get(:@prev_version)).to eq(15)
+    it "accepts a source more than one major version older" do
+      upgrade = described_class.new("18", "16", logger)
+      expect(upgrade.instance_variable_get(:@version)).to eq(18)
+      expect(upgrade.instance_variable_get(:@prev_version)).to eq(16)
     end
   end
 
@@ -51,24 +52,24 @@ RSpec.describe PostgresUpgrade do
     end
   end
 
-  describe "#promote" do
+  describe ".promote" do
     it "promotes server using pg_promote" do
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("t\n")
-      postgres_upgrade.promote(16)
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("t\n")
+      described_class.promote(logger)
     end
 
     it "fails when pg_promote returns false" do
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("f\n")
-      expect { postgres_upgrade.promote(16) }.to raise_error(RuntimeError, /pg_promote returned "f"/)
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("t\n")
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"").and_return("f\n")
+      expect { described_class.promote(logger) }.to raise_error(RuntimeError, /pg_promote returned "f"/)
     end
 
     it "skips promotion if server is already promoted" do
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("f\n")
-      expect(postgres_upgrade).not_to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"")
+      expect(described_class).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT pg_catalog.pg_is_in_recovery();' 2>/dev/null || echo 't'").and_return("f\n")
+      expect(described_class).not_to receive(:_run_command).with("sudo -u postgres psql -t -c \"SELECT pg_promote(true, 300)\"")
       expect(logger).to receive(:info).with("Server is already promoted (not in recovery mode)")
-      postgres_upgrade.promote(16)
+      described_class.promote(logger)
     end
   end
 
@@ -197,6 +198,20 @@ RSpec.describe PostgresUpgrade do
 
       postgres_upgrade.run_post_upgrade_extension_update
     end
+
+    it "runs each script once across all skipped versions" do
+      stub_const("EXTENSION_UPGRADE_SCRIPTS", {
+        17 => {"postgis" => "SELECT postgis_extensions_upgrade();", "ext17" => "SELECT 17;"},
+        19 => {"postgis" => "SELECT postgis_extensions_upgrade();"},
+      })
+      upgrade = described_class.new("19", "16", logger)
+      expect(upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").and_return("postgres\n")
+      expect(upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("1")
+      expect(upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", stdin: "SELECT postgis_extensions_upgrade();").once
+      expect(upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'ext17'").and_return("")
+
+      upgrade.run_post_upgrade_extension_update
+    end
   end
 
   describe "#run_pg_upgrade_cmd" do
@@ -219,16 +234,27 @@ RSpec.describe PostgresUpgrade do
         "--check"]
       expect(postgres_upgrade.pg_upgrade_cmdline("--check")).to eq(expected_cmd)
     end
+
+    it "uses the binaries and data of the given previous version" do
+      expected_cmd = ["sudo", "-u", "postgres", "/usr/lib/postgresql/18/bin/pg_upgrade",
+        "--old-bindir", "/usr/lib/postgresql/16/bin",
+        "--old-datadir", "/etc/postgresql/16/main/",
+        "--new-bindir", "/usr/lib/postgresql/18/bin",
+        "--new-datadir", "/etc/postgresql/18/main/",
+        "--link"]
+      expect(described_class.new("18", "16", logger).pg_upgrade_cmdline("--link")).to eq(expected_cmd)
+    end
   end
 
   describe "#upgrade" do
     it "executes complete upgrade workflow in correct order" do
       user_config = {"wal_level" => "logical"}
+      expect(postgres_upgrade).to receive(:rm_if_exists).with("/dat/upgrade/17/failure.json").ordered
       expect(postgres_upgrade).to receive(:create_upgrade_dir).ordered
       expect(postgres_upgrade).to receive(:remove_walg_credentials).ordered
       expect(postgres_upgrade).to receive(:disable_archiving).with(16, reload: true).ordered
       expect(postgres_upgrade).to receive(:wait_for_postgres_to_start).ordered
-      expect(postgres_upgrade).to receive(:promote).with(16).ordered
+      expect(described_class).to receive(:promote).with(logger).ordered
       expect(postgres_upgrade).to receive(:initialize_new_version).ordered
       expect(postgres_upgrade).to receive(:apply_user_config).with(user_config).ordered
       expect(postgres_upgrade).to receive(:run_check).ordered
@@ -239,6 +265,148 @@ RSpec.describe PostgresUpgrade do
       expect(postgres_upgrade).to receive(:run_post_upgrade_scripts).ordered
       expect(postgres_upgrade).to receive(:run_post_upgrade_extension_update).ordered
       postgres_upgrade.upgrade({"user_config" => user_config})
+    end
+
+    it "writes a failure report and raises again when a step fails" do
+      error = RuntimeError.new("Postgres failed to start")
+      expect(postgres_upgrade).to receive(:rm_if_exists).with("/dat/upgrade/17/failure.json")
+      expect(postgres_upgrade).to receive(:create_upgrade_dir)
+      expect(postgres_upgrade).to receive(:remove_walg_credentials).and_raise(error)
+      expect(postgres_upgrade).to receive(:write_failure).with(error)
+
+      expect { postgres_upgrade.upgrade({"user_config" => {}}) }.to raise_error(error)
+    end
+  end
+
+  describe "#write_failure" do
+    let(:report_path) { "/dat/upgrade/17/failure.json" }
+
+    before { postgres_upgrade.log_step("Running check") }
+
+    it "reports a failed check with its problem objects, up to a limit" do
+      Dir.mktmpdir do |dir|
+        libraries = File.join(dir, "loadable_libraries.txt")
+        File.write(libraries, (1..12).map { |i| "could not load library \"$libdir/lib#{i}\"" }.join("\n") + "\n\n")
+        stdout = <<~OUTPUT
+          Checking for presence of required libraries                 fatal
+
+          Your installation references loadable libraries that are missing from the
+          new installation.  You can add these libraries to the new installation,
+          or remove the functions using them from the old installation.  A list of
+          problem libraries is in the file:
+              #{libraries}
+          Failure, exiting
+        OUTPUT
+        problems = (1..10).map { |i| "could not load library \"$libdir/lib#{i}\"" } + ["2 more in the upgrade logs"]
+        expect(logger).to receive(:info).with(/\AChecking for presence of required libraries: could not load library/).exactly(12).times
+        expect(postgres_upgrade).to receive(:safe_write_to_file).with(report_path, JSON.generate({
+          "step" => "Running check",
+          "details" => [{"Check" => "Checking for presence of required libraries", "Problems" => problems.join("; ")}],
+        }))
+
+        postgres_upgrade.write_failure(CommandFail.new("command failed: pg_upgrade --check", stdout, ""))
+      end
+    end
+
+    it "matches each failed data type check of pg_upgrade 17 and later to its problem file" do
+      Dir.mktmpdir do |dir|
+        reg_types = File.join(dir, "tables_using_reg.txt")
+        File.write(reg_types, "In database: app\n  public.jobs.handler\n")
+        aclitem = File.join(dir, "tables_using_aclitem.txt")
+        File.write(aclitem, "In database: app\n  public.grants.acl\n")
+        stdout = <<~OUTPUT
+          Checking data type usage                                    failed check: Checking for reg* data types in user tables
+          failed check: Checking for incompatible "aclitem" data type
+
+          Data type checks failed: 
+          Your installation contains one of the reg* data types in user tables.
+          These data types reference system OIDs that are not preserved by
+          pg_upgrade, so this cluster cannot currently be upgraded.  You can
+          drop the problem columns and restart the upgrade.
+          A list of the problem columns is in the file:
+              #{reg_types}
+
+          Your installation contains the "aclitem" data type in user tables.
+          The internal format of "aclitem" changed in PostgreSQL version 16
+          so this cluster cannot currently be upgraded.  You can drop the
+          problem columns and restart the upgrade.
+          A list of the problem columns is in the file:
+              #{aclitem}
+          Failure, exiting
+        OUTPUT
+        expect(logger).to receive(:info).with(/\AChecking for reg\* data types in user tables: /).twice
+        expect(logger).to receive(:info).with(/\AChecking for incompatible "aclitem" data type: /).twice
+        expect(postgres_upgrade).to receive(:safe_write_to_file).with(report_path, JSON.generate({
+          "step" => "Running check",
+          "details" => [
+            {"Check" => "Checking for reg* data types in user tables", "Problems" => "In database: app; public.jobs.handler"},
+            {"Check" => "Checking for incompatible \"aclitem\" data type", "Problems" => "In database: app; public.grants.acl"},
+          ],
+        }))
+
+        postgres_upgrade.write_failure(CommandFail.new("command failed: pg_upgrade --check", stdout, ""))
+      end
+    end
+
+    it "replaces bytes that are not valid UTF-8 in problem objects" do
+      Dir.mktmpdir do |dir|
+        reg_types = File.join(dir, "tables_using_reg.txt")
+        File.binwrite(reg_types, "In database: caf\xE9\n  public.caf\xC3\xA9.handler\n")
+        stdout = <<~OUTPUT
+          Checking data type usage                                    failed check: Checking for reg* data types in user tables
+
+          Data type checks failed: 
+          A list of the problem columns is in the file:
+              #{reg_types}
+        OUTPUT
+        expect(logger).to receive(:info).with("Checking for reg* data types in user tables: In database: caf\uFFFD")
+        expect(logger).to receive(:info).with("Checking for reg* data types in user tables: public.caf\u00E9.handler")
+        expect(postgres_upgrade).to receive(:safe_write_to_file).with(report_path, JSON.generate({
+          "step" => "Running check",
+          "details" => [{"Check" => "Checking for reg* data types in user tables", "Problems" => "In database: caf\uFFFD; public.caf\u00E9.handler"}],
+        }))
+
+        postgres_upgrade.write_failure(CommandFail.new("command failed: pg_upgrade --check", stdout, ""))
+      end
+    end
+
+    it "leaves out the check name when a problem file has no check before it" do
+      Dir.mktmpdir do |dir|
+        reg_types = File.join(dir, "tables_using_reg.txt")
+        File.write(reg_types, "public.jobs.handler\n")
+        expect(logger).to receive(:info).with("public.jobs.handler")
+        expect(postgres_upgrade).to receive(:safe_write_to_file).with(report_path, JSON.generate({
+          "step" => "Running check",
+          "details" => [{"Problems" => "public.jobs.handler"}],
+        }))
+
+        postgres_upgrade.write_failure(CommandFail.new("command failed: pg_upgrade --check", "    #{reg_types}\n", ""))
+      end
+    end
+
+    it "reports the error when pg_upgrade lists no problem files" do
+      expect(postgres_upgrade).to receive(:safe_write_to_file).with(report_path, JSON.generate({
+        "step" => "Running check",
+        "details" => [{"Error" => "command failed: pg_upgrade --check"}],
+      }))
+
+      postgres_upgrade.write_failure(CommandFail.new("command failed: pg_upgrade --check", "Failure, exiting\n", ""))
+    end
+
+    it "reports the error of a failure that has no command output" do
+      expect(postgres_upgrade).to receive(:safe_write_to_file).with(report_path, JSON.generate({
+        "step" => "Running check",
+        "details" => [{"Error" => "Postgres failed to start"}],
+      }))
+
+      postgres_upgrade.write_failure(RuntimeError.new("Postgres failed to start"))
+    end
+
+    it "logs a warning when the report cannot be written" do
+      expect(postgres_upgrade).to receive(:safe_write_to_file).and_raise(Errno::ENOENT, report_path)
+      expect(logger).to receive(:warn).with("Could not write the upgrade failure report: No such file or directory - #{report_path}")
+
+      postgres_upgrade.write_failure(RuntimeError.new("Postgres failed to start"))
     end
   end
 end

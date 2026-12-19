@@ -527,8 +527,17 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
 
   describe "#wait_for_maintenance_window" do
     before do
-      strand.update(label: "wait_for_maintenance_window")
+      strand.update(label: "wait_for_maintenance_window", stack: [strand.stack.first.merge("upgrade_rhizome_installed" => true)])
       pg.update(maintenance_window_start_at: nil)
+    end
+
+    it "installs the current rhizome on the upgrade candidate before fencing" do
+      strand.update(stack: [strand.stack.first.except("upgrade_rhizome_installed")])
+      server = create_server(is_representative: true, version: "16")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      expect { nx.wait_for_maintenance_window }.to hop("wait_upgrade_candidate_rhizome")
+      expect(candidate.install_rhizome_set?(cached: false)).to be true
+      expect(server.fence_set?(cached: false)).to be false
     end
 
     it "hops to provision_servers if there are not enough fresh servers" do
@@ -725,26 +734,63 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.upgrade_standby }.to hop("update_metadata")
     end
 
-    it "hops to upgrade_failed when upgrade fails" do
+    it "records the failure report of the candidate and hops to upgrade_failed when upgrade fails" do
+      pg.update(target_version: "18")
+      details = [{"Check" => "Checking for presence of required libraries", "Problems" => "could not load library \"$libdir/adminpack\""}]
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
+      expect(candidate.vm.sshable).to receive(:_cmd).with("sudo cat /dat/upgrade/18/failure.json").and_return(JSON.generate({"step" => "Running check", "details" => details}))
       expect { nx.upgrade_standby }.to hop("upgrade_failed")
-      expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [], "upgrade_retryable" => false)
+      expect(strand.stack.first).to include(
+        "upgrade_error" => "Database upgrade failed at the step \"Running check\". We have reverted the database to the previous version, and it is now available again.",
+        "upgrade_error_details" => details, "upgrade_retryable" => false,
+      )
+      expect(Time.parse(nx.strand.stack[0]["upgrade_failed_at"])).to be_within(5).of(Time.now)
+    end
+
+    it "uses a generic message when the candidate has no failure report" do
+      pg.update(target_version: "18")
+      expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
+      expect(candidate.vm.sshable).to receive(:_cmd).with("sudo cat /dat/upgrade/18/failure.json").and_raise(Sshable::SshError.new("cat", "", "No such file or directory", 1, nil))
+      expect { nx.upgrade_standby }.to hop("upgrade_failed")
+      expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [])
+    end
+
+    ["{", "[]", "null", '{"step": "Running check"}', '{"details": "Problems"}', '{"details": ["Problems"]}'].each do |body|
+      it "uses a generic message when the failure report is malformed (#{body})" do
+        pg.update(target_version: "18")
+        expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("Failed")
+        expect(candidate.vm.sshable).to receive(:_cmd).with("sudo cat /dat/upgrade/18/failure.json").and_return(body)
+        expect { nx.upgrade_standby }.to hop("upgrade_failed")
+        expect(strand.stack.first).to include("upgrade_error" => "Database upgrade failed. We have reverted the database to the previous version, and it is now available again.", "upgrade_error_details" => [])
+      end
     end
 
     it "starts upgrade when not started" do
+      create_server(is_representative: true, version: "17")
+      pg.update(target_version: "18")
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
-      expect(candidate).to receive(:configure_hash).and_return({"user_config" => {"wal_level" => "logical"}})
-      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", pg.target_version, stdin: JSON.generate({"user_config" => {"wal_level" => "logical"}}))
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "17", stdin: JSON.generate(candidate.configure_hash))
+      expect { nx.upgrade_standby }.to nap(5)
+      expect(nx.strand.stack[0]["upgrade_candidate_id"]).to eq(candidate.id)
+    end
+
+    it "passes the older source version when skipping major versions" do
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "18")
+      expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "16", stdin: JSON.generate(candidate.configure_hash))
       expect { nx.upgrade_standby }.to nap(5)
     end
 
     it "cancels the timeline's in-flight backup before starting pg_upgrade" do
+      create_server(is_representative: true, version: "17")
+      pg.update(target_version: "18")
       candidate.timeline.update(backup_inprogress_server_id: create_server.id, backup_from_standby: true)
       expect(candidate.vm.sshable).to receive(:d_check).with("upgrade_postgres").and_return("NotStarted")
       expect(candidate.timeline.backup_inprogress_server.vm.sshable).to receive(:_cmd)
         .with("sudo postgres/bin/cancel-ongoing-backup").and_return("").ordered
       expect(candidate).to receive(:configure_hash).and_return({})
-      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", pg.target_version, stdin: "{}").ordered
+      expect(candidate.vm.sshable).to receive(:d_run).with("upgrade_postgres", "sudo", "postgres/bin/upgrade", "18", "17", stdin: "{}").ordered
 
       expect { nx.upgrade_standby }.to nap(5)
       expect(timeline.reload.backup_inprogress_server_id).to be_nil
@@ -815,6 +861,38 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     it "hops to wait_for_maintenance_window if the family candidate is gone" do
       candidate.update(image_family: "ubuntu-2204")
       expect { nx.wait_reindex_decision }.to hop("wait_for_maintenance_window")
+    end
+  end
+
+  describe "#wait_upgrade_candidate_rhizome" do
+    let(:candidate) { create_server(version: "16", upgrade_candidate: true) }
+
+    before do
+      strand.update(label: "wait_upgrade_candidate_rhizome")
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "18")
+      candidate
+    end
+
+    it "naps until the candidate picks up the rhizome install" do
+      candidate.incr_install_rhizome
+      expect { nx.wait_upgrade_candidate_rhizome }.to nap(5)
+      expect(strand.stack.first["upgrade_rhizome_installed"]).to be_nil
+    end
+
+    it "naps while the candidate installs the rhizome" do
+      candidate.strand.update(label: "install_rhizome")
+      expect { nx.wait_upgrade_candidate_rhizome }.to nap(5)
+    end
+
+    it "hops to provision_servers when the candidate is gone" do
+      candidate.destroy
+      expect { nx.wait_upgrade_candidate_rhizome }.to hop("provision_servers")
+    end
+
+    it "marks the rhizome installed and hops to wait_for_maintenance_window once the candidate is back in wait" do
+      expect { nx.wait_upgrade_candidate_rhizome }.to hop("wait_for_maintenance_window")
+      expect(nx.strand.stack.first["upgrade_rhizome_installed"]).to be true
     end
   end
 
@@ -905,11 +983,11 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
 
     it "consumes a retry request and clears the previous failure and deadline" do
       primary.strand.update(label: "wait")
-      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true, "upgrade_error" => "old failure", "upgrade_error_details" => [{"Setting" => "old"}], "deadline_target" => "wait_for_maintenance_window", "deadline_at" => Time.now.iso8601, "deadline_notified" => true}])
+      strand.update(stack: [{"subject_id" => pg.id, "upgrade_retryable" => true, "upgrade_error" => "old failure", "upgrade_error_details" => [{"Setting" => "old"}], "upgrade_failed_at" => "2026-12-01 10:00:00.000000 +0000", "deadline_target" => "wait_for_maintenance_window", "deadline_at" => Time.now.iso8601, "deadline_notified" => true}])
       Semaphore.incr(strand.id, :retry_upgrade)
 
       expect { nx.upgrade_failed }.to hop("start")
-      expect(strand.stack.first).not_to include("upgrade_error", "upgrade_error_details", "upgrade_retryable", "deadline_at", "deadline_notified")
+      expect(strand.stack.first).not_to include("upgrade_error", "upgrade_error_details", "upgrade_retryable", "upgrade_failed_at", "deadline_at", "deadline_notified")
       expect(strand.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
       expect(primary.fence_set?(cached: false)).to be false
     end
@@ -973,6 +1051,91 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.upgrade_failed }.to nap(6 * 60 * 60)
 
       expect(primary.unfence_set?(cached: false)).to be false
+    end
+
+    it "hops to wait_cancel_upgrade when a cancel is requested" do
+      primary.strand.update(label: "wait")
+      Semaphore.incr(strand.id, :cancel_upgrade)
+
+      expect { nx.upgrade_failed }.to hop("wait_cancel_upgrade")
+    end
+  end
+
+  describe "#wait_cancel_upgrade" do
+    let(:primary) { create_server(is_representative: true, version: "16") }
+    let(:candidate) { create_server(version: "16", upgrade_candidate: true) }
+
+    before do
+      pg.update(target_version: "17")
+      strand.update(label: "wait_cancel_upgrade")
+      Semaphore.incr(strand.id, :cancel_upgrade)
+    end
+
+    it "waits without changes while the primary is fenced" do
+      primary.strand.update(label: "wait_in_fence")
+      candidate
+
+      expect { nx.wait_cancel_upgrade }.to nap(5)
+      expect(Semaphore.where(strand_id: strand.id, name: "cancel_upgrade").count).to eq(1)
+      expect(candidate.destroy_set?(cached: false)).to be false
+      expect(pg.reload.target_version).to eq("17")
+    end
+
+    it "hops to cancel_upgrade once the primary is unfenced" do
+      primary.strand.update(label: "wait")
+
+      expect { nx.wait_cancel_upgrade }.to hop("cancel_upgrade")
+    end
+  end
+
+  describe "#cancel_upgrade" do
+    before do
+      strand.update(label: "cancel_upgrade")
+      Semaphore.incr(strand.id, :cancel_upgrade)
+    end
+
+    it "destroys the candidate, reverts the target version and resolves the page" do
+      primary = create_server(is_representative: true, version: "16")
+      pg.update(target_version: "18")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      strand.update(stack: [strand.stack.first.merge("upgrade_candidate_id" => candidate.id)])
+      replica = create_postgres_resource(project:, location_id:)
+      replica.update(parent_id: pg.id, target_version: "18")
+      Prog::PageNexus.assemble("#{pg.ubid} upgrade failed", ["PostgresUpgradeFailed", pg.id], pg.ubid, resource_id: pg.id)
+
+      expect { nx.cancel_upgrade }.to hop("wait_prune_servers")
+      expect(candidate.destroy_set?(cached: false)).to be true
+      expect(primary.destroy_set?(cached: false)).to be false
+      expect(nx.strand.stack[0]).to include("servers_to_destroy" => [candidate.id], "deadline_target" => nil, "deadline_message" => "destroy the server of the canceled upgrade")
+      expect(nx.strand.stack[0]["deadline_at"]).not_to be_nil
+      expect(pg.reload.target_version).to eq("16")
+      expect(replica.reload.target_version).to eq("16")
+      expect(Page.from_tag_parts("PostgresUpgradeFailed", pg.id).resolve_set?).to be true
+      expect(Semaphore.where(strand_id: strand.id, name: "cancel_upgrade").count).to eq(0)
+    end
+
+    it "keeps the candidate when pg_upgrade never ran on it, as after a retryable failure" do
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "17")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      strand.update(stack: [strand.stack.first.merge("upgrade_retryable" => true)])
+
+      expect { nx.cancel_upgrade }.to hop("wait_prune_servers")
+      expect(candidate.destroy_set?(cached: false)).to be false
+      expect(nx.strand.stack[0]["servers_to_destroy"]).to eq([])
+      expect(pg.reload.target_version).to eq("16")
+    end
+
+    it "destroys no other standby when the recorded candidate is already gone" do
+      create_server(is_representative: true, version: "16")
+      pg.update(target_version: "17")
+      standby = create_server(version: "16", upgrade_candidate: true)
+      strand.update(stack: [strand.stack.first.merge("upgrade_candidate_id" => PostgresServer.generate_uuid)])
+
+      expect { nx.cancel_upgrade }.to hop("wait_prune_servers")
+      expect(standby.destroy_set?(cached: false)).to be false
+      expect(nx.strand.stack[0]["servers_to_destroy"]).to eq([])
+      expect(pg.reload.target_version).to eq("16")
     end
   end
 
