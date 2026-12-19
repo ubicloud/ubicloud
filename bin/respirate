@@ -11,88 +11,102 @@ partition_number ||= if (pod_index = ENV["K8S_POD_INDEX"])
   (Integer(pod_index) + 1).to_s # Kubernetes StatefulSet (0-based)
 end
 
-if partition_number
-  partition_number = Integer(partition_number)
-  raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number > 256
-end
-
 require_relative "../loader"
 
-d = Scheduling::Dispatcher.new(partition_number:)
-Signal.trap("INT") { d.shutdown }
-Signal.trap("TERM") { d.shutdown }
-
-workers = [
-  {ubid: "stresolvee4block0dnsnamesz", prog: "ResolveGloballyBlockedDnsnames"},
-  {ubid: "stcheckzvsagezalertszzzzza", prog: "CheckUsageAlerts"},
-  {ubid: "stexp1repr0ject1nv1tat10na", prog: "ExpireProjectInvitations"},
-  {ubid: "st10g0vmh0st0vt111zat10nzz", prog: "LogVmHostUtilizations"},
-  {ubid: "stcheck4newh0stkeyszzzzzzz", prog: "CheckForNewHostKeys", label: "start"},
-  {ubid: "stde1etedrecypart1t10nerzy", prog: "DeletedRecordPartitioner"},
-  {ubid: "stde1etedrecyarch1verzzzzy", prog: "DeletedRecordArchiver"},
-  {ubid: "stcheckresp1ratede1ayzzzzz", prog: "CheckRespirateDelay"},
-  {ubid: "stcheckh0stpkt10sszzzzzzzz", prog: "CheckHostPacketLoss"},
-  Config.heartbeat_url ? {ubid: "stheartbeatheartbheartheaz", prog: "Heartbeat"} : nil,
-  Config.github_app_id ? {ubid: "stredelivergith0bfail0reaz", prog: "RedeliverGithubFailures", stack: [{last_check_at: Time.now}]} : nil,
-]
-workers.compact!
-
-Strand.dataset.insert_conflict.import(
-  [:id, :prog, :label, :stack],
-  workers.map { [UBID.parse(it[:ubid]).to_uuid, it[:prog], it[:label] || "wait", (it[:stack] || [{}]).to_json] },
-)
-
-clover_freeze
-
-metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "respirate", project_id: Config.control_plane_metrics_service_project_id, interval: 30).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
+num_workers = Config.respirate_num_workers
 
 if partition_number
-  # Start with a random offset, so that multiple respirate processes are unlikely
-  # to run the old strand scan at the same time.
-  next_old_strand_scan = Time.now + (5 * rand)
+  partition_number = Integer(partition_number)
+  raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * num_workers > 1024
 end
-no_old_strands = true
 
+clover_freeze
+Sequel::DATABASES.each(&:disconnect)
 Process.warmup
-d.handle_disconnects("unexpected respirate scan thread error", db: DB) do
-  until d.shutting_down
-    no_strands = d.start_cohort
 
-    break if d.shutting_down
+supervisor = WorkerForker.new("respirate", num_workers) do |worker_index|
+  partition_number &&= (partition_number - 1) * num_workers + worker_index + 1
 
-    if next_old_strand_scan&.<(Time.now)
-      # Check every 5 seconds for strands still not leased by another respirate
-      # process.  However, if we find old strands, do not wait 5 seconds, because
-      # if we are processing strands from another partition, we should ensure
-      # they are all processed.
-      if (no_old_strands = d.start_cohort(d.scan_old))
-        next_old_strand_scan = Time.now + 5
+  if partition_number.nil? || partition_number == 1
+    workers = [
+      {ubid: "stresolvee4block0dnsnamesz", prog: "ResolveGloballyBlockedDnsnames"},
+      {ubid: "stcheckzvsagezalertszzzzza", prog: "CheckUsageAlerts"},
+      {ubid: "stexp1repr0ject1nv1tat10na", prog: "ExpireProjectInvitations"},
+      {ubid: "st10g0vmh0st0vt111zat10nzz", prog: "LogVmHostUtilizations"},
+      {ubid: "stcheck4newh0stkeyszzzzzzz", prog: "CheckForNewHostKeys", label: "start"},
+      {ubid: "stde1etedrecypart1t10nerzy", prog: "DeletedRecordPartitioner"},
+      {ubid: "stde1etedrecyarch1verzzzzy", prog: "DeletedRecordArchiver"},
+      {ubid: "stcheckresp1ratede1ayzzzzz", prog: "CheckRespirateDelay"},
+      {ubid: "stcheckh0stpkt10sszzzzzzzz", prog: "CheckHostPacketLoss"},
+      Config.heartbeat_url ? {ubid: "stheartbeatheartbheartheaz", prog: "Heartbeat"} : nil,
+      Config.github_app_id ? {ubid: "stredelivergith0bfail0reaz", prog: "RedeliverGithubFailures", stack: [{last_check_at: Time.now}]} : nil,
+    ]
+    workers.compact!
+
+    Strand.dataset.insert_conflict.import(
+      [:id, :prog, :label, :stack],
+      workers.map { [UBID.parse(it[:ubid]).to_uuid, it[:prog], it[:label] || "wait", (it[:stack] || [{}]).to_json] },
+    )
+  end
+
+  d = Scheduling::Dispatcher.new(partition_number:)
+  Signal.trap("INT") { d.shutdown }
+  Signal.trap("TERM") { d.shutdown }
+
+  metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "respirate", project_id: Config.control_plane_metrics_service_project_id, interval: 30).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
+
+  if partition_number
+    # Start with a random offset, so that multiple respirate processes are unlikely
+    # to run the old strand scan at the same time.
+    next_old_strand_scan = Time.now + (5 * rand)
+  end
+  no_old_strands = true
+
+  d.handle_disconnects("unexpected respirate scan thread error") do
+    until d.shutting_down
+      no_strands = d.start_cohort
+
+      break if d.shutting_down
+
+      if next_old_strand_scan&.<(Time.now)
+        # Check every 5 seconds for strands still not leased by another respirate
+        # process.  However, if we find old strands, do not wait 5 seconds, because
+        # if we are processing strands from another partition, we should ensure
+        # they are all processed.
+        if (no_old_strands = d.start_cohort(d.scan_old))
+          next_old_strand_scan = Time.now + 5
+        end
+      end
+
+      if no_strands && no_old_strands && !d.shutting_down
+        sleep_duration_sec = d.sleep_duration
+        # Only sleep if not shutting down and there were no strands in previous scan.
+        # Note that this results in an up to a 1 second delay to pick up new strands,
+        # but that is an accept tradeoff, because we do not want to busy loop the
+        # database (potentially, LISTEN/NOTIFY could be used to reduce this latency)
+        sleep sleep_duration_sec
       end
     end
-
-    if no_strands && no_old_strands && !d.shutting_down
-      sleep_duration_sec = d.sleep_duration
-      # Only sleep if not shutting down and there were no strands in previous scan.
-      # Note that this results in an up to a 1 second delay to pick up new strands,
-      # but that is an accept tradeoff, because we do not want to busy loop the
-      # database (potentially, LISTEN/NOTIFY could be used to reduce this latency)
-      sleep sleep_duration_sec
-    end
   end
+
+  Clog.emit("respirate worker process shutdown", {respirate_worker_process_shutdown: {pid: $$, index: worker_index, unfinished_strand_count: d.num_current_strands}})
+
+  exit_status = 1
+
+  # Wait up to 2 seconds for all strand threads to exit.
+  # We cannot wait very long, as every second we wait is potentially an
+  # additional second that no respirate process is processing new strands.
+  Thread.new do
+    d.shutdown_and_cleanup_threads
+    exit_status = 0
+  end.join(2)
+
+  metrics_reporter&.shutdown!
+
+  exit exit_status
 end
 
-Clog.emit("Shutting down.", {unfinished_strand_count: d.num_current_strands})
+Signal.trap("INT") { supervisor.shutdown! }
+Signal.trap("TERM") { supervisor.shutdown! }
 
-exit_status = 1
-
-# Wait up to 2 seconds for all strand threads to exit.
-# We cannot wait very long, as every second we wait is potentially an
-# additional second that no respirate process is processing new strands.
-Thread.new do
-  d.shutdown_and_cleanup_threads
-  exit_status = 0
-end.join(2)
-
-metrics_reporter&.shutdown!
-
-exit exit_status
+exit supervisor.run
