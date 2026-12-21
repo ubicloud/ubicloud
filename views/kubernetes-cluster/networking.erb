@@ -131,7 +131,7 @@ pg_ps_fw_edit_ids = dataset_authorize(pg_ps_fw_ds, "Firewall:edit").select_set(:
             subnets for the cluster and database, and add firewall rules so the PostgreSQL database will accept
             connections from the private IP addresses for the cluster. For this to work correctly, you need to have the
             cluster
-            <a class="text-orange-600 hover:text-orange-700" href="https://www.ubicloud.com/docs/managed-postgresql/connection#private-dns">connect to the PostgreSQL database using the private DNS name</a>.
+            <a class="text-orange-600 hover:text-orange-700" href="<%= Config.docs_url %>/managed-postgresql/connection#private-dns">connect to the PostgreSQL database using the private DNS name</a>.
           </p>
         </div>
       <% end %>
