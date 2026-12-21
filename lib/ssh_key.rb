@@ -9,7 +9,7 @@ require_relative "net_ssh"
 
 class SshKey
   def self.generate
-    new Ed25519::SigningKey.generate
+    new OpenSSL::PKey::EC.generate("secp384r1")
   end
 
   # An Ed25519 keypair is 64 raw bytes. An EC key is stored as DER with

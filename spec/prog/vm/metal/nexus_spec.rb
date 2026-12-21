@@ -386,19 +386,13 @@ RSpec.describe Prog::Vm::Metal::Nexus do
   end
 
   describe ".assemble_with_sshable" do
-    it "calls .assemble with generated ssh key" do
-      st_id = "eb3dbcb3-2c90-8b74-8fb4-d62a244d7ae5"
-      expect(SshKey).to receive(:generate).and_return(instance_double(SshKey, public_key: "public", keypair: "pair"))
-      st = Strand.new(id: st_id)
-      expect(Prog::Vm::Nexus).to receive(:assemble) do |public_key, project_id, **kwargs|
-        expect(public_key).to eq("public")
-        expect(project_id).to eq(project.id)
-        expect(kwargs[:name]).to be_nil
-        expect(kwargs[:size]).to eq("new_size")
-      end.and_return(st)
-      expect(Sshable).to receive(:create_with_id).with(st, host: "temp_#{st_id}", raw_private_key_1: "pair", unix_user: "rhizome")
-
-      Prog::Vm::Nexus.assemble_with_sshable(project.id, size: "new_size")
+    it "creates a vm and an sshable that share a generated P-384 key" do
+      st = Prog::Vm::Nexus.assemble_with_sshable(project.id, name: "p384-vm")
+      vm = st.subject
+      sshable = vm.sshable
+      expect(vm.name).to eq "p384-vm"
+      expect(sshable).to have_attributes(unix_user: "rhizome", host: "temp_#{st.id}", raw_private_key_2: nil)
+      expect(vm.public_key).to eq(sshable.keys.first.public_key).and start_with("ecdsa-sha2-nistp384 ")
     end
   end
 

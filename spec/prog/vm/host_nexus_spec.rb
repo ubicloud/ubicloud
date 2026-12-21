@@ -338,12 +338,11 @@ RSpec.describe Prog::Vm::HostNexus do
   end
 
   describe "#setup_ssh_keys" do
-    it "generates a keypair if one is not set" do
+    it "generates a P-384 keypair if one is not set" do
       expect(Config).to receive(:hetzner_ssh_private_key).and_return(nil)
 
       expect { nx.setup_ssh_keys }.to hop("bootstrap_rhizome")
-      expect(sshable.reload.raw_private_key_1).to be_instance_of(String)
-      expect(sshable.raw_private_key_1.length).to eq 64
+      expect(sshable.reload.keys.first.public_key).to start_with("ecdsa-sha2-nistp384 ")
     end
 
     it "does not generate a keypair if one is already set" do
@@ -372,7 +371,7 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(Config).to receive(:operator_ssh_public_keys).and_return(nil)
       session = Net::SSH::Connection::Session.allocate
       expect(Net::SSH).to receive(:start).with(sshable.host, "root", hash_including(key_data: [root_key.private_key], passphrase: "secret")).and_yield(session)
-      expect(session).to receive(:_exec!).with("echo #{test_public_keys.gsub(" ", "\\ ")} > ~/.ssh/authorized_keys").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
+      expect(session).to receive(:_exec!).with("echo #{test_public_keys.shellescape} > ~/.ssh/authorized_keys").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
 
       expect { nx.setup_ssh_keys }.to hop("bootstrap_rhizome")
     end
@@ -389,7 +388,7 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(Config).to receive(:operator_ssh_public_keys).exactly(2).and_return("#{operational_key_1.public_key}\n#{operational_key_2.public_key}")
       session = Net::SSH::Connection::Session.allocate
       expect(Net::SSH).to receive(:start).and_yield(session)
-      expect(session).to receive(:_exec!).with("echo #{test_public_keys.gsub(" ", "\\ ").gsub("\n", "'\n'")} > ~/.ssh/authorized_keys").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
+      expect(session).to receive(:_exec!).with("echo #{test_public_keys.shellescape} > ~/.ssh/authorized_keys").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 0))
 
       expect { nx.setup_ssh_keys }.to hop("bootstrap_rhizome")
     end
@@ -1424,7 +1423,7 @@ RSpec.describe Prog::Vm::HostNexus do
     let(:st) { assemble_hetzner_host }
 
     it "enables rescue with the root key and hops to reset_for_reinstall" do
-      root_key = SshKey.generate
+      root_key = SshKey.new(Ed25519::SigningKey.generate)
       fingerprint = OpenSSL::Digest::MD5.hexdigest(Base64.decode64(root_key.public_key.split(" ")[1])).scan(/../).join(":")
       rescue_stub = stub_request(:post, "https://robot-ws.your-server.de/boot/1/rescue").with(body: URI.encode_www_form(os: "linux", authorized_key: fingerprint)).to_return(status: 200, body: "{}")
       expect(Config).to receive(:hetzner_ssh_private_key).once.and_return(root_key.private_key)

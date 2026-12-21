@@ -170,7 +170,9 @@ RSpec.describe Prog::RolloutRhizome do
       expect { nx.setup_vms_on_initial_hosts }.to hop("wait_vms_on_initial_hosts")
         .and change { Vm.where(:ip4_enabled).count }.from(0).to(2)
         .and change { strand_ds.count }.from(0).to(2)
-      SshKey.from_binary(Base64.strict_decode64(st.stack[0]["initial_vms_keypair"]))
+      ssh_key = SshKey.from_binary(Base64.strict_decode64(st.stack[0]["initial_vms_keypair"]))
+      expect(ssh_key.public_key).to start_with("ecdsa-sha2-nistp384 ")
+      expect(Vm.distinct.select_map(:public_key)).to eq [ssh_key.public_key]
       expect(Vm.select_order_map(:id)).to eq st.stack[0]["initial_vm_ids"].sort!
     end
   end
