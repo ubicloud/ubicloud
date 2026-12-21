@@ -651,6 +651,106 @@ RSpec.describe PostgresResource do
       end
     end
 
+    describe "with servers placed by the allocator" do
+      before do
+        allow(Config).to receive(:allow_unspread_servers).and_return(false)
+        ps1
+        VmStorageVolume.create(vm_id: vm1.id, size_gib: postgres_resource.target_storage_size_gib, boot: false, disk_index: 0)
+      end
+
+      def create_postgres_host(index, data_center: nil)
+        vm_host = create_vm_host(data_center:, total_cpus: 96, total_sockets: 1)
+        BootImage.create(vm_host_id: vm_host.id, name: postgres_resource.boot_image("17", "x64", postgres_resource.target_image_family), version: "20260824.1.0", activated_at: Time.now, size_gib: 10)
+        StorageDevice.create(vm_host_id: vm_host.id, name: "DEFAULT", available_storage_gib: 1000, total_storage_gib: 1000)
+        VhostBlockBackend.create(vm_host_id: vm_host.id, version: "v0.4.0", allocation_weight: 100)
+        Address.create(cidr: "10.0.#{index}.0/30", routed_to_host_id: vm_host.id).populate_ipv4_addresses
+        vm_host
+      end
+
+      def place_new_standby
+        vm = postgres_resource.reload.provision_new_standby.subject.vm
+        expect { Prog::Vm::Metal::Nexus.new(vm.strand).start }.to hop("create_unix_user", "Vm::Metal::Nexus")
+        vm.reload.vm_host_id
+      end
+
+      it "places each standby on an unused host if no host has a data center" do
+        hosts = Array.new(3) { create_postgres_host(it) }
+        vm1.update(vm_host_id: hosts[0].id)
+
+        standby_host_ids = [place_new_standby, place_new_standby]
+        expect(standby_host_ids).to match_array(hosts[1..].map(&:id))
+      end
+
+      it "places each standby on an unused host if all hosts are in the same data center" do
+        hosts = Array.new(3) { create_postgres_host(it, data_center: "dc1") }
+        vm1.update(vm_host_id: hosts[0].id)
+
+        standby_host_ids = [place_new_standby, place_new_standby]
+        expect(standby_host_ids).to match_array(hosts[1..].map(&:id))
+      end
+
+      it "reuses the host of a server being recycled if there is a single data center" do
+        hosts = Array.new(2) { create_postgres_host(it) }
+        vm1.update(vm_host_id: hosts[0].id)
+        expect(place_new_standby).to eq(hosts[1].id)
+        PostgresServer.first(is_representative: false).incr_recycle
+
+        expect(place_new_standby).to eq(hosts[1].id)
+      end
+
+      it "does not reuse the host of an unavailable server if there is a single data center" do
+        hosts = Array.new(2) { create_postgres_host(it) }
+        vm1.update(vm_host_id: hosts[0].id)
+        expect(place_new_standby).to eq(hosts[1].id)
+        PostgresServer.first(is_representative: false).incr_recycle_unavailable_server
+
+        # Make the allocator prefer the host of the unavailable server.
+        free_host = create_postgres_host(2)
+        free_host.update(score_offset: 10)
+        expect(place_new_standby).to eq(free_host.id)
+      end
+
+      it "does not reuse the host of an unavailable server that is being destroyed" do
+        hosts = Array.new(2) { create_postgres_host(it) }
+        vm1.update(vm_host_id: hosts[0].id)
+        expect(place_new_standby).to eq(hosts[1].id)
+        standby = PostgresServer.first(is_representative: false)
+        standby.incr_recycle_unavailable_server
+        standby.incr_destroy
+
+        free_host = create_postgres_host(2)
+        free_host.update(score_offset: 10)
+        expect(place_new_standby).to eq(free_host.id)
+      end
+
+      it "does not reuse the host of an unavailable server with no data center if there are multiple data centers" do
+        hosts = Array.new(2) { create_postgres_host(it) }
+        vm1.update(vm_host_id: hosts[0].id)
+        expect(place_new_standby).to eq(hosts[1].id)
+        PostgresServer.first(is_representative: false).incr_recycle_unavailable_server
+
+        free_hosts = ["dc1", "dc2"].each_with_index.map { |data_center, index| create_postgres_host(index + 2, data_center:) }
+        free_hosts.each { it.update(score_offset: 10) }
+        expect(free_hosts.map(&:id)).to include(place_new_standby)
+      end
+
+      it "places the standby in another data center if there are multiple" do
+        hosts = ["dc1", "dc1", "dc2"].each_with_index.map { |data_center, index| create_postgres_host(index, data_center:) }
+        vm1.update(vm_host_id: hosts[0].id)
+
+        expect(place_new_standby).to eq(hosts[2].id)
+      end
+
+      it "excludes the host of a server with no data center if there are multiple data centers" do
+        host = create_postgres_host(0)
+        other_hosts = ["dc1", "dc2"].each_with_index.map { |data_center, index| create_postgres_host(index + 1, data_center:) }
+        vm1.update(vm_host_id: host.id)
+
+        standby_host_ids = [place_new_standby, place_new_standby]
+        expect(standby_host_ids).to match_array(other_hosts.map(&:id))
+      end
+    end
+
     describe "use_different_az excludes only active server AZs" do
       before do
         expect(postgres_resource.location).to receive(:provider).and_return(HostProvider::AWS_PROVIDER_NAME).at_least(:once)
