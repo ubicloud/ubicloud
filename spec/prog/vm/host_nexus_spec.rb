@@ -1003,6 +1003,15 @@ RSpec.describe Prog::Vm::HostNexus do
         expect(Time.new(nx.strand.stack[0]["deadline_at"])).to be_within(5).of(Time.now + 600)
       end
 
+      it "hops to patch instead of graceful reboot when both are set" do
+        vm_host.update(allocation_state: "draining")
+        nx.incr_graceful_reboot
+
+        expect { nx.wait }.to hop("patch")
+          .and change { nx.patch_set? }.from(true).to(false)
+        expect(nx.graceful_reboot_set?).to be true
+      end
+
       it "sets graceful_restart semaphore if host was in accepting before patch" do
         nx.vm_host.allocation_state = "draining"
         refresh_frame(nx, new_values: {"accepting_before_patch" => true})
@@ -1043,6 +1052,113 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(nx).to receive(:register_deadline).with("wait", 90, message: "become available")
       expect(nx).to receive(:available?).and_return(false)
       expect { nx.unavailable }.to nap(30)
+    end
+
+    it "drains, provisions spare runners, and gracefully reboots a github runner host with a bad clock source" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID)
+      project = Project.create(name: "customer")
+      installation = GithubInstallation.create(installation_id: 123, name: "ubicloud", type: "Organization", project_id: project.id)
+      runner_vm = create_vm(vm_host_id: vm_host.id)
+      runner = GithubRunner.create(installation_id: installation.id, repository_name: "ubicloud/test", label: "ubicloud", vm_id: runner_vm.id, location_id: vm_host.location_id)
+      Strand.create_with_id(runner, prog: "Github::GithubRunnerNexus", label: "wait")
+      session = Net::SSH::Connection::Session.allocate
+      expect(nx).to receive(:available?).and_return(false)
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("hpet acpi_pm \n", 0))
+
+      expect { nx.unavailable }.to hop("prep_graceful_reboot")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(vm_host.graceful_reboot_set?).to be true
+      expect(nx.clock_source_reboot).to be true
+      expect(nx.accepting_before_clock_source_reboot).to be true
+      expect(runner.reload.spare_runner_provisioned_set?(cached: false)).to be true
+      expect(GithubRunner.count).to eq(2)
+    end
+
+    it "does not reboot a github runner host with a bad clock source while a patch is pending" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "accepting")
+      nx.incr_patch
+      expect(nx).to receive(:available?).and_return(false)
+      expect(sshable).not_to receive(:connect)
+
+      expect { nx.unavailable }.to nap(30)
+      expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(vm_host.graceful_reboot_set?).to be false
+      expect(nx.clock_source_reboot).to be_nil
+    end
+
+    it "keeps an operator-drained github runner host draining after a clock source reboot" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "draining")
+      session = Net::SSH::Connection::Session.allocate
+      expect(nx).to receive(:available?).and_return(false)
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("hpet acpi_pm \n", 0))
+
+      expect { nx.unavailable }.to hop("prep_graceful_reboot")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(nx.accepting_before_clock_source_reboot).to be_nil
+    end
+
+    it "does not reboot a github runner host with a healthy clock source" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID)
+      session = Net::SSH::Connection::Session.allocate
+      expect(nx).to receive(:available?).and_return(false)
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc hpet acpi_pm \n", 0))
+      expect { nx.unavailable }.to nap(30)
+      expect(vm_host.reload.allocation_state).not_to eq("draining")
+      expect(vm_host.graceful_reboot_set?).to be false
+    end
+
+    it "does not reboot again if the clock source is still unhealthy after a reboot" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID)
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true})
+      expect(nx).to receive(:available?).and_return(false)
+      expect { nx.unavailable }.to nap(30)
+      expect(vm_host.reload.allocation_state).not_to eq("draining")
+      expect(vm_host.graceful_reboot_set?).to be false
+    end
+
+    it "moves a draining host back to accepting once the clock source is healthy" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "draining", last_boot_id: "boot-id")
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true, "accepting_before_clock_source_reboot" => true})
+      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:get_boot_id).and_return("boot-id")
+      expect { nx.unavailable }.to hop("wait")
+      expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(nx.clock_source_reboot).to be_nil
+      expect(nx.accepting_before_clock_source_reboot).to be_nil
+    end
+
+    it "keeps an operator-drained host draining once the clock source is healthy" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "draining", last_boot_id: "boot-id")
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true})
+      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:get_boot_id).and_return("boot-id")
+      expect { nx.unavailable }.to hop("wait")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(nx.clock_source_reboot).to be_nil
+    end
+
+    it "does not move a non-draining host to accepting after a clock source reboot" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "accepting", last_boot_id: "boot-id")
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true})
+      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:get_boot_id).and_return("boot-id")
+      expect { nx.unavailable }.to hop("wait")
+      expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(nx.clock_source_reboot).to be_nil
+    end
+
+    it "does not move a draining host to accepting while a patch is pending after a clock source reboot" do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "draining", last_boot_id: "boot-id")
+      nx.incr_patch
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true})
+      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:get_boot_id).and_return("boot-id")
+      expect { nx.unavailable }.to hop("wait")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(nx.clock_source_reboot).to be true
     end
 
     it "checks the boot_id, repopulates its vms' nics that skipped a rekey and hops to wait if an available host did not reboot" do
@@ -1129,6 +1245,12 @@ RSpec.describe Prog::Vm::HostNexus do
     it "prep_graceful_reboot transitions to prep_reboot if there are no VMs" do
       vm_host.update(allocation_state: "draining")
       expect { nx.prep_graceful_reboot }.to hop("prep_reboot")
+    end
+
+    it "prep_graceful_reboot hops to wait if a patch is pending" do
+      vm_host.update(allocation_state: "draining")
+      nx.incr_patch
+      expect { nx.prep_graceful_reboot }.to hop("wait")
     end
 
     it "prep_graceful_reboot transitions to nap if there are VMs" do
@@ -1294,6 +1416,56 @@ RSpec.describe Prog::Vm::HostNexus do
       Strand.create(id: vm.id, prog: "Vm::Nexus", label: "wait")
       expect { nx.start_vms }.to hop("configure_metrics")
       expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(nx.clock_source_reboot).to be_nil
+    end
+
+    it "start_vms hops to unavailable without accepting if the clock source is still unhealthy after reboot" do
+      vm_host.update(allocation_state: "draining")
+      nx.incr_graceful_reboot
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true})
+      session = Net::SSH::Connection::Session.allocate
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("hpet acpi_pm \n", 0))
+      expect(Clog).to receive(:emit).with("unexpected clock source", {unexpected_clock_source: {vm_host_ubid: vm_host.ubid, clock_source: "hpet acpi_pm"}}).and_call_original.ordered
+      expect(Clog).to receive(:emit).with("GitHub runner host still has an unhealthy clock source after reboot", {github_runner_host_clock_source: {vm_host_ubid: vm_host.ubid}}).and_call_original.ordered
+      expect { nx.start_vms }.to hop("unavailable")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(vm_host.graceful_reboot_set?).to be false
+      expect(nx.clock_source_reboot).to be true
+    end
+
+    it "start_vms accepts and clears the clock source reboot flag when the clock source is healthy after reboot" do
+      vm_host.update(allocation_state: "draining")
+      nx.incr_graceful_reboot
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true, "accepting_before_clock_source_reboot" => true})
+      session = Net::SSH::Connection::Session.allocate
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc hpet acpi_pm \n", 0))
+      expect { nx.start_vms }.to hop("configure_metrics")
+      expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(nx.clock_source_reboot).to be_nil
+      expect(nx.accepting_before_clock_source_reboot).to be_nil
+    end
+
+    it "start_vms keeps an operator-drained host draining when the clock source is healthy after reboot" do
+      vm_host.update(allocation_state: "draining")
+      nx.incr_graceful_reboot
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true})
+      session = Net::SSH::Connection::Session.allocate
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc hpet acpi_pm \n", 0))
+      expect { nx.start_vms }.to hop("configure_metrics")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(nx.clock_source_reboot).to be_nil
+    end
+
+    it "start_vms raises if the clock source cannot be checked after reboot" do
+      vm_host.update(allocation_state: "draining")
+      nx.incr_graceful_reboot
+      refresh_frame(nx, new_values: {"clock_source_reboot" => true, "accepting_before_clock_source_reboot" => true})
+      expect(sshable).to receive(:connect).and_raise(Sshable::SshError.new("ssh failed", "", "", nil, nil))
+      expect { nx.start_vms }.to raise_error(Sshable::SshError)
+      expect(vm_host.reload.allocation_state).to eq("draining")
     end
 
     it "start_vms starts vms & hops to configure_metrics if was draining and in graceful reboot and not in patch" do
@@ -1538,6 +1710,33 @@ RSpec.describe Prog::Vm::HostNexus do
     it "returns an error trying to connect to VmHost" do
       expect(sshable).to receive(:connect).and_raise Sshable::SshError.new("ssh failed", "", "", nil, nil)
       expect(nx.available?).to be false
+    end
+  end
+
+  describe "#clock_source_unhealthy?" do
+    it "returns true when the clock source check fails" do
+      session = Net::SSH::Connection::Session.allocate
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("hpet acpi_pm \n", 0))
+      expect(Clog).to receive(:emit).with("unexpected clock source", Hash).and_call_original
+      expect(nx.clock_source_unhealthy?).to be true
+    end
+
+    it "returns false when the clock source check passes" do
+      session = Net::SSH::Connection::Session.allocate
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc hpet acpi_pm \n", 0))
+      expect(nx.clock_source_unhealthy?).to be false
+    end
+
+    it "returns false when it cannot connect to the host" do
+      expect(sshable).to receive(:connect).and_raise Sshable::SshError.new("ssh failed", "", "", nil, nil)
+      expect(nx.clock_source_unhealthy?).to be false
+    end
+
+    it "raises when it cannot connect to the host and raise_on_error is true" do
+      expect(sshable).to receive(:connect).and_raise Sshable::SshError.new("ssh failed", "", "", nil, nil)
+      expect { nx.clock_source_unhealthy?(raise_on_error: true) }.to raise_error(Sshable::SshError)
     end
   end
 
