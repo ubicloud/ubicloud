@@ -1353,12 +1353,12 @@ button[role="switch"] {
         justify-content: center;
         padding-top: 1.25rem;
         opacity: 0;
-      }
 
-      button {
-        margin: -0.625rem;
-        padding: 0.625rem;
-        color: var(--sidebar-icon);
+        button {
+          margin: -0.625rem;
+          padding: 0.625rem;
+          color: var(--sidebar-icon);
+        }
       }
     }
   }
@@ -2826,14 +2826,15 @@ button.button svg {
     appearance: none;
     width: 100%;
     height: 0.75rem;
-    background: none;
+    border-radius: 9999px;
+    background: var(--meter-bg);
 
     &::-webkit-meter-bar {
       overflow: visible;
       height: 0.75rem;
       border: 0;
       border-radius: 9999px;
-      background: var(--meter-bg);
+      background: none;
     }
 
     &::-webkit-meter-optimum-value,
@@ -3853,8 +3854,11 @@ p.help {
 
   input {
     border-radius: 0.25rem;
-    border-color: var(--border-strong);
     color: var(--accent);
+
+    &:not(:checked) {
+      border-color: var(--border-strong);
+    }
 
     &:focus {
       box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus-ring);
@@ -4200,8 +4204,11 @@ p.help {
 
     input {
       margin-block: 0.25rem;
-      border-color: var(--border-strong);
       color: var(--accent);
+
+      &:not(:checked) {
+        border-color: var(--border-strong);
+      }
 
       &:focus {
         box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus-ring);
@@ -8116,7 +8123,7 @@ dl.stats {
         background-color: var(--surface-subtle);
       }
 
-      svg {
+      th:first-child svg {
         transform: rotate(90deg);
       }
     }
@@ -8137,6 +8144,7 @@ dl.stats {
 
     td {
       padding: 0.75rem;
+      text-align: start;
       color: var(--text-muted);
     }
 
@@ -8147,8 +8155,11 @@ dl.stats {
 
       input {
         border-radius: 0.25rem;
-        border-color: var(--border-strong);
         color: var(--accent);
+
+        &:not(:checked) {
+          border-color: var(--border-strong);
+        }
 
         &:focus {
           box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus-ring);
