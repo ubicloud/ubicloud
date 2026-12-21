@@ -234,6 +234,8 @@ h3 { font-size: 1.1em; }
 
 td:has(> .cost) { text-align: right; }
 
+.unpaid-invoice-table td:last-child { width: 0; }
+
 .github-runner-revenue-table td { text-align: center; }
 
 label {
