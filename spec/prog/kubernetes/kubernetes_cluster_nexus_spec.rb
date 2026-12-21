@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "open3"
+require "tmpdir"
 require_relative "../../model/spec_helper"
 
 RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
@@ -63,6 +65,7 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
   let(:subnet) { kubernetes_cluster.private_subnet }
   let(:session) { Net::SSH::Connection::Session.allocate }
   let(:kubernetes_cluster) { nx.kubernetes_cluster }
+  let(:mesh_key_cmd) { "cd ~/.ssh && umask 077 && tee id_ecdsa.new > /dev/null && test -s id_ecdsa.new && sync id_ecdsa.new && mv id_ecdsa.new id_ecdsa && ln -sf id_ecdsa id_ed25519.new && mv id_ed25519.new id_ed25519" }
 
   before do
     allow(Config).to receive(:kubernetes_service_project_id).and_return(Project.create(name: "UbicloudKubernetesService").id)
@@ -745,11 +748,11 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
       first_sshable = worker_mesh_nodes.first.vm.sshable
       second_sshable = worker_mesh_nodes.last.vm.sshable
 
-      expect(first_sshable).to receive(:_cmd).with("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: first_ssh_key.private_key)
+      expect(first_sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: first_ssh_key.private_key)
       first_vm_authorized_keys = [first_sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key].join("\n") + "\n"
       expect(first_sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: first_vm_authorized_keys)
 
-      expect(second_sshable).to receive(:_cmd).with("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: second_ssh_key.private_key)
+      expect(second_sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: second_ssh_key.private_key)
       second_vm_authorized_keys = [second_sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key].join("\n") + "\n"
       expect(second_sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: second_vm_authorized_keys)
 
@@ -762,11 +765,11 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
       first_sshable = worker_mesh_nodes.first.vm.sshable
       second_sshable = worker_mesh_nodes.last.vm.sshable
 
-      expect(first_sshable).to receive(:_cmd).with("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: first_ssh_key.private_key)
+      expect(first_sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: first_ssh_key.private_key)
       first_vm_authorized_keys = [first_sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key, operator_key].join("\n") + "\n"
       expect(first_sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: first_vm_authorized_keys)
 
-      expect(second_sshable).to receive(:_cmd).with("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: second_ssh_key.private_key)
+      expect(second_sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: second_ssh_key.private_key)
       second_vm_authorized_keys = [second_sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key, operator_key].join("\n") + "\n"
       expect(second_sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: second_vm_authorized_keys)
 
@@ -782,15 +785,71 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
       expect(kubernetes_cluster.worker_functional_nodes.map(&:vm)).to eq [first_vm]
       expect(worker_mesh_nodes.map(&:vm)).to eq [first_vm, second_vm]
 
-      expect(first_vm.sshable).to receive(:_cmd).with("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: first_ssh_key.private_key)
+      expect(first_vm.sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: first_ssh_key.private_key)
       first_vm_authorized_keys = [first_vm.sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key].join("\n") + "\n"
       expect(first_vm.sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: first_vm_authorized_keys)
 
-      expect(second_vm.sshable).to receive(:_cmd).with("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: second_ssh_key.private_key)
+      expect(second_vm.sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: second_ssh_key.private_key)
       second_vm_authorized_keys = [second_vm.sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key].join("\n") + "\n"
       expect(second_vm.sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: second_vm_authorized_keys)
 
       expect { nx.sync_worker_mesh }.to hop("wait")
+    end
+  end
+
+  describe "worker mesh key command" do
+    let(:home) { Dir.mktmpdir }
+    let(:ssh_dir) { File.join(home, ".ssh") }
+    let(:ssh_key) { SshKey.generate }
+
+    before { Dir.mkdir(ssh_dir, 0o700) }
+    after { FileUtils.remove_entry(home) }
+
+    def write_mesh_key(private_key)
+      out, status = Open3.capture2e({"HOME" => home}, "sh", "-c", mesh_key_cmd, stdin_data: private_key)
+      expect(status).to be_success, out
+    end
+
+    def expect_mesh_key(private_key)
+      expect(Dir.children(ssh_dir)).to contain_exactly("id_ecdsa", "id_ed25519")
+      expect(File.readlink("#{ssh_dir}/id_ed25519")).to eq("id_ecdsa")
+      expect(File.read("#{ssh_dir}/id_ed25519")).to eq(private_key)
+      expect(File.stat("#{ssh_dir}/id_ecdsa").mode & 0o777).to eq(0o600)
+    end
+
+    it "writes the key to id_ecdsa and links id_ed25519 to it" do
+      write_mesh_key(ssh_key.private_key)
+      expect_mesh_key(ssh_key.private_key)
+      out, status = Open3.capture2e({"HOME" => home}, "ssh-keygen", "-y", "-f", "#{ssh_dir}/id_ed25519")
+      expect(status).to be_success, out
+      expect(out).to start_with(ssh_key.public_key)
+    end
+
+    it "replaces a regular id_ed25519 left by an earlier sync" do
+      File.write("#{ssh_dir}/id_ed25519", "old key\n", perm: 0o600)
+      write_mesh_key(ssh_key.private_key)
+      expect_mesh_key(ssh_key.private_key)
+    end
+
+    it "replaces the key on a node that already has the link" do
+      write_mesh_key("old key\n")
+      write_mesh_key(ssh_key.private_key)
+      expect_mesh_key(ssh_key.private_key)
+    end
+
+    it "overwrites what an interrupted run left behind" do
+      File.write("#{ssh_dir}/id_ecdsa.new", "x" * 4096, perm: 0o600)
+      File.symlink("id_ecdsa", "#{ssh_dir}/id_ed25519.new")
+      write_mesh_key(ssh_key.private_key)
+      expect_mesh_key(ssh_key.private_key)
+    end
+
+    it "keeps the previous key when no key arrives" do
+      write_mesh_key(ssh_key.private_key)
+      _, status = Open3.capture2e({"HOME" => home}, "sh", "-c", mesh_key_cmd, stdin_data: "")
+      expect(status).not_to be_success
+      expect(File.readlink("#{ssh_dir}/id_ed25519")).to eq("id_ecdsa")
+      expect(File.read("#{ssh_dir}/id_ed25519")).to eq(ssh_key.private_key)
     end
   end
 
