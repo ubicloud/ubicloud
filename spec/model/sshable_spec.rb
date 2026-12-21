@@ -20,6 +20,11 @@ RSpec.describe Sshable do
     instance_double(Net::SSH::Connection::Session, **)
   end
 
+  def p384_host_key
+    key = OpenSSL::PKey::EC.generate("secp384r1")
+    ["#{key.ssh_type} #{[key.to_blob].pack("m0")}", key]
+  end
+
   def ssh_connect_count(outcome)
     control_plane_metric(:ssh_connect_duration_seconds, outcome:).fetch("+Inf")
   end
@@ -290,6 +295,11 @@ LOCK
       end
     end
 
+    def session_negotiating(host_key)
+      algorithms = instance_double(Net::SSH::Transport::Algorithms, host_key:)
+      ssh_session(transport: instance_double(Net::SSH::Transport::Session, algorithms:))
+    end
+
     before { sa.save_changes }
 
     it "does not record host keys for runner sshables" do
@@ -341,6 +351,45 @@ LOCK
 
       expect(sa.start_fresh_session).to equal(session)
       expect(sa.reload.host_keys).to eq [other_pub, pub]
+    end
+
+    it "logs and accepts when a P-384 host key is recorded and the host uses a weaker host key" do
+      pub, server_key = host_key
+      p384_pub, = p384_host_key
+      sa.update(host_keys: [pub, p384_pub])
+      session = session_negotiating("ssh-ed25519")
+      expect_ssh_start(server_key, session, verifier_class: Net::SSH::Verifiers::Always)
+      expect(Clog).to receive(:emit).with("sshable weak host key", {sshable_weak_host_key: {ubid: sa.ubid, key_type: "ssh-ed25519"}}).and_call_original
+
+      expect(sa.start_fresh_session).to equal(session)
+      expect(sa.reload.host_keys).to eq [pub, p384_pub]
+    end
+
+    it "logs when called with a block" do
+      pub, server_key = host_key
+      p384_pub, = p384_host_key
+      sa.update(host_keys: [pub, p384_pub])
+      session = session_negotiating("ssh-ed25519")
+      expect_ssh_start(server_key, session, verifier_class: Net::SSH::Verifiers::Always)
+      expect(Clog).to receive(:emit).with("sshable weak host key", {sshable_weak_host_key: {ubid: sa.ubid, key_type: "ssh-ed25519"}}).and_call_original
+
+      result = sa.start_fresh_session do |sess|
+        expect(sess).to equal(session)
+        :block_result
+      end
+      expect(result).to eq :block_result
+    end
+
+    it "does not log when the host uses the recorded P-384 host key" do
+      pub, = host_key
+      p384_pub, p384_key = p384_host_key
+      sa.update(host_keys: [pub, p384_pub])
+      session = session_negotiating("ecdsa-sha2-nistp384")
+      expect_ssh_start(p384_key, session, verifier_class: Net::SSH::Verifiers::Always)
+      expect(Clog).not_to receive(:emit)
+
+      expect(sa.start_fresh_session).to equal(session)
+      expect(sa.reload.host_keys).to eq [pub, p384_pub]
     end
 
     it "raises HostKeyMismatch when the host offers an unknown host key" do
