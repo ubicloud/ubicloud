@@ -87,9 +87,9 @@ class Prog::Vm::Metal::Nexus < Prog::Base
           runner_family_filter = if runner&.not_upgrade_premium_set? || vm.family == "premium" || vm.arch == "arm64"
             [vm.family]
           elsif installation&.free_runner_upgrade?
-            prefs["family_filter"] || [vm.family, "premium"]
+            installation.family_filter | ["premium"]
           else
-            prefs["family_filter"] || [vm.family]
+            installation&.family_filter || [vm.family]
           end
           [
             ["accepting"],

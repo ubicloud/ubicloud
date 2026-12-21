@@ -1060,6 +1060,31 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.start }.to hop("create_unix_user")
     end
 
+    it "allows premium family allocation if free runner upgrade is enabled for an installation with the standard family filter" do
+      vm.location_id = Location::GITHUB_RUNNERS_ID
+      installation = GithubInstallation.create(name: "ubicloud", type: "Organization", installation_id: 123, project_id: project.id, allocator_preferences: {"family_filter" => ["standard"]})
+      Prog::Github::GithubRunnerNexus.assemble(installation, repository_name: "ubicloud/test", label: "ubicloud-standard-2").subject.update(vm_id: vm.id, location_id: vm.location_id)
+      project.set_ff_free_runner_upgrade_until(Time.now + 5 * 24 * 60 * 60)
+      expect(Scheduling::Allocator).to receive(:allocate).with(
+        vm, storage_volumes,
+        allocation_state_filter: ["accepting"],
+        distinct_storage_devices: false,
+        host_filter: [],
+        host_exclusion_filter: [],
+        data_center_exclusion_filter: [],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
+        location_preference: [Location::GITHUB_RUNNERS_ID],
+        server_model_preference: [],
+        gpu_count: 0,
+        gpu_device: nil,
+        os_filter: nil,
+        family_filter: ["standard", "premium"],
+        vnuma: false,
+        keep_ip4: false,
+      )
+      expect { nx.start }.to hop("create_unix_user")
+    end
+
     it "do not downgrade the premium runner if it's explicitly requested" do
       vm.location_id = Location::GITHUB_RUNNERS_ID
       vm.family = "premium"
