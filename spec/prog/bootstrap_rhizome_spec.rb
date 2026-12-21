@@ -17,11 +17,10 @@ RSpec.describe Prog::BootstrapRhizome do
   }
 
   describe "#start" do
-    it "generates a keypair" do
+    it "generates a P-384 keypair" do
       sshable.update(raw_private_key_1: nil)
       expect { br.start }.to hop("setup", "BootstrapRhizome")
-      expect(sshable.reload.raw_private_key_1).to be_instance_of(String)
-      expect(sshable.raw_private_key_1.length).to eq(64)
+      expect(sshable.reload.keys.first.public_key).to start_with("ecdsa-sha2-nistp384 ")
     end
 
     it "does not generate a keypair if there is already one" do

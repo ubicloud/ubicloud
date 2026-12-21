@@ -36,10 +36,11 @@ RSpec.describe Sshable do
     expect(sa.raw_private_key_1).to eq(key)
   end
 
-  it "loads a P-384 key stored through the encrypted column" do
+  it "loads an Ed25519 key and a P-384 key stored through the encrypted columns" do
+    ed25519 = SshKey.new(Ed25519::SigningKey.generate)
     p384 = SshKey.new(OpenSSL::PKey::EC.generate("secp384r1"))
-    sa.update(raw_private_key_1: p384.keypair)
-    expect(described_class[sa.id].keys.map(&:public_key)).to eq [p384.public_key]
+    sa.update(raw_private_key_1: ed25519.keypair, raw_private_key_2: p384.keypair)
+    expect(described_class[sa.id].keys.map(&:public_key)).to eq [ed25519.public_key, p384.public_key]
   end
 
   it "hides host keys in #inspect" do
@@ -464,7 +465,7 @@ LOCK
   describe "#check_for_new_host_keys" do
     rsa_key = OpenSSL::PKey::RSA.generate(2048)
     ecdsa_keys = Array.new(2) { OpenSSL::PKey::EC.generate("prime256v1") }
-    ed25519_keys = Array.new(3) { Net::SSH::KeyFactory.load_data_private_key(SshKey.generate.private_key) }
+    ed25519_keys = Array.new(3) { Net::SSH::KeyFactory.load_data_private_key(SshKey.new(Ed25519::SigningKey.generate).private_key) }
     prove_request = "hostkeys-prove-00@openssh.com"
 
     let(:rsa_key) { rsa_key }

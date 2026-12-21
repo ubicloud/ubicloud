@@ -5,8 +5,8 @@ require "tmpdir"
 
 RSpec.describe SshKey do
   {
-    "ssh-ed25519" => [-> { described_class.generate }, "ED25519"],
-    "ecdsa-sha2-nistp384" => [-> { described_class.new(OpenSSL::PKey::EC.generate("secp384r1")) }, "ECDSA"],
+    "ssh-ed25519" => [-> { described_class.new(Ed25519::SigningKey.generate) }, "ED25519"],
+    "ecdsa-sha2-nistp384" => [-> { described_class.generate }, "ECDSA"],
   }.each do |type, (make, openssh_name)|
     it "can make a #{type} key that loads successfully" do
       # Catenate a few simple tests together for speedup.

@@ -8,7 +8,7 @@ RSpec.describe Prog::RotateSshKey do
   let(:sshable) {
     Sshable.create(
       host: "test.localhost",
-      raw_private_key_1: SshKey.generate.keypair,
+      raw_private_key_1: SshKey.new(Ed25519::SigningKey.generate).keypair,
     )
   }
 
@@ -17,17 +17,17 @@ RSpec.describe Prog::RotateSshKey do
   }
 
   describe "#start" do
-    it "generates new key and hops to install" do
+    it "generates a new P-384 key and hops to install" do
       expect { rsk.start }.to hop("install")
-      sshable.reload
-      expect(sshable.raw_private_key_2).not_to be_nil
+      expect(sshable.reload.keys.map { it.public_key.split.first }).to eq %w[ssh-ed25519 ecdsa-sha2-nistp384]
     end
   end
 
   describe "#install" do
     it "installs the key and hops to retire" do
       sshable.update(raw_private_key_2: SshKey.generate.keypair)
-      expect(rsk.sshable).to receive(:_cmd).with(/set -ueo pipefail\necho .* > ~\/.ssh\/authorized_keys2\n/m)
+      public_keys = sshable.keys.map(&:public_key).join("\n")
+      expect(rsk.sshable).to receive(:_cmd).with("set -ueo pipefail\necho #{public_keys.shellescape} > ~/.ssh/authorized_keys2\n")
       expect { rsk.install }.to hop("retire_old_key_on_server")
     end
   end
@@ -36,7 +36,7 @@ RSpec.describe Prog::RotateSshKey do
     it "retires old keys on server" do
       sshable.update(raw_private_key_2: SshKey.generate.keypair)
       sess = Net::SSH::Connection::Session.allocate
-      expect(Net::SSH).to receive(:start).and_yield(sess)
+      expect(Net::SSH).to receive(:start).with("test.localhost", "rhizome", hash_including(key_data: [SshKey.from_binary(sshable.raw_private_key_2).private_key])).and_yield(sess)
       expect(sess).to receive(:_exec!).with(/.*mv ~\/.ssh\/authorized_keys2 ~\/.ssh\/authorized_keys.*/)
       expect { rsk.retire_old_key_on_server }.to hop("retire_old_key_in_database")
     end
