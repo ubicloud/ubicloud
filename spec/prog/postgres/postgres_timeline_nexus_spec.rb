@@ -452,6 +452,10 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
   end
 
   describe "#before_run" do
+    before do
+      postgres_timeline.update(latest_backup_size_in_gib: 0)
+    end
+
     it "skips check if timeline is within the grace period" do
       create_minio_cluster
       resource = create_postgres_resource(project:, location_id:)
@@ -518,6 +522,52 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
 
       nx.before_run
       expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+    end
+
+    it "does not page for a large initial backup that is still expected to be running" do
+      create_minio_cluster
+      resource = create_postgres_resource(project:, location_id:)
+      create_postgres_server(resource:, timeline: postgres_timeline).strand.update(label: "wait")
+      postgres_timeline.update(created_at: Time.now - 8 * 60 * 60, latest_backup_size_in_gib: 1000)
+      mock_minio_client(list_objects: [])
+
+      nx.before_run
+      expect(Page.count).to eq(0)
+    end
+
+    it "extends the missing backup threshold based on database size" do
+      create_minio_cluster
+      resource = create_postgres_resource(project:, location_id:)
+      create_postgres_server(resource:, timeline: postgres_timeline).strand.update(label: "wait")
+      postgres_timeline.update(created_at: Time.now - 4 * 24 * 60 * 60, latest_backup_size_in_gib: 2500)
+      mock_minio_client(list_objects: [backup_fixture(days_ago: 2.2)])
+
+      nx.before_run
+      expect(Page.count).to eq(0)
+    end
+
+    it "uses the size-extended threshold before escalating to error" do
+      create_minio_cluster
+      resource = create_postgres_resource(project:, location_id:)
+      create_postgres_server(resource:, timeline: postgres_timeline).strand.update(label: "wait")
+      postgres_timeline.update(created_at: Time.now - 5 * 24 * 60 * 60, latest_backup_size_in_gib: 2500)
+      mock_minio_client(list_objects: [backup_fixture(days_ago: 3)])
+
+      nx.before_run
+      expect(Page.count).to eq(1)
+      expect(Page.first.severity).to eq("warning")
+    end
+
+    it "uses the current data disk usage when the latest backup size is missing" do
+      create_minio_cluster
+      resource = create_postgres_resource(project:, location_id:)
+      create_postgres_server(resource:, timeline: postgres_timeline).strand.update(label: "wait")
+      postgres_timeline.update(created_at: Time.now - 4 * 24 * 60 * 60, latest_backup_size_in_gib: nil)
+      mock_minio_client(list_objects: [backup_fixture(days_ago: 2.2)])
+      expect(nx.postgres_timeline.leader.vm.sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return((2500 * 1024 * 1024).to_s)
+
+      nx.before_run
+      expect(Page.count).to eq(0)
     end
 
     it "does not create a page if there is no leader" do
@@ -895,7 +945,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       resource = create_postgres_resource(project:, location_id:)
       create_postgres_server(resource:, timeline: postgres_timeline).strand.update(label: "wait")
       # Older than 6 hours, so before_run lists the bucket and memoizes it.
-      postgres_timeline.update(created_at: Time.now - 7 * 60 * 60)
+      postgres_timeline.update(created_at: Time.now - 7 * 60 * 60, latest_backup_size_in_gib: 392)
     end
 
     it "re-lists the bucket so a sentinel that landed after before_run is not missed" do
