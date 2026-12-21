@@ -1772,10 +1772,77 @@ RSpec.describe PostgresResource do
     end
   end
 
+  describe "#upgrade_failed_at" do
+    it "returns nil if there's no upgrade" do
+      expect(postgres_resource.upgrade_failed_at).to be_nil
+    end
+
+    it "returns nil if the upgrade has not failed" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_standby", parent_id: postgres_resource.strand.id, stack: [{"upgrade_failed_at" => "2026-11-19 10:00:00.000000 +0000"}])
+      expect(postgres_resource.upgrade_failed_at).to be_nil
+    end
+
+    it "returns nil if the failure time was not recorded" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
+      expect(postgres_resource.upgrade_failed_at).to be_nil
+    end
+
+    it "returns the failure time of a failed upgrade" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id, stack: [{"upgrade_failed_at" => "2026-11-19 10:00:00.000000 +0000"}])
+      expect(postgres_resource.upgrade_failed_at).to eq(Time.utc(2026, 11, 19, 10))
+    end
+  end
+
+  describe "#upgrade_failure_logs_params" do
+    def fail_upgrade_at(time)
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id, stack: [{"upgrade_failed_at" => time.strftime("%F %T.%6N %z")}])
+    end
+
+    it "covers the hour before the failure" do
+      failed_at = Time.now.utc.floor - 2 * 60 * 60
+      fail_upgrade_at(failed_at)
+      expect(postgres_resource.upgrade_failure_logs_params).to eq(
+        stream_name: "upgrade", server_role: "", max_log_lines: 500,
+        start: (failed_at - 60 * 60).iso8601, end: (failed_at + 60).iso8601,
+      )
+    end
+
+    it "starts no earlier than the oldest time the logs endpoint can query" do
+      failed_at = Time.now.utc.floor - Option::POSTGRES_LOG_MAX_AGE + 10 * 60
+      fail_upgrade_at(failed_at)
+      params = postgres_resource.upgrade_failure_logs_params
+      expect(Time.iso8601(params[:start])).to be_within(5).of(Time.now - Option::POSTGRES_LOG_MAX_AGE + 60)
+      expect(params[:end]).to eq((failed_at + 60).iso8601)
+    end
+
+    it "returns nil once the logs of the failure are too old to query" do
+      fail_upgrade_at(Time.now - Option::POSTGRES_LOG_MAX_AGE - 60 * 60)
+      expect(postgres_resource.upgrade_failure_logs_params).to be_nil
+    end
+
+    it "leaves out the time range if the failure time is unknown" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
+      expect(postgres_resource.upgrade_failure_logs_params).to eq(stream_name: "upgrade", server_role: "", max_log_lines: 500)
+    end
+  end
+
   describe "#upgrade_status" do
     it "returns failed if the postgres resource upgrade failed" do
       Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
       expect(postgres_resource.upgrade_status).to eq("failed")
+    end
+
+    it "returns canceling as soon as a cancel of the failed upgrade is requested" do
+      st = Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)
+      Semaphore.incr(st.id, :cancel_upgrade)
+      expect(postgres_resource.upgrade_stage).to eq("cancel_upgrade")
+      expect(postgres_resource.upgrade_status).to eq("canceling")
+    end
+
+    it "returns canceling while the cancel waits for the primary" do
+      Strand.create(prog: "Postgres::ConvergePostgresResource", label: "wait_cancel_upgrade", parent_id: postgres_resource.strand.id)
+      expect(postgres_resource.upgrade_stage).to eq("cancel_upgrade")
+      expect(postgres_resource.upgrade_status).to eq("canceling")
     end
 
     it "returns not_running if the postgres resource does not need upgrade" do
@@ -1870,6 +1937,19 @@ RSpec.describe PostgresResource do
     it "rejects a retry during failover" do
       primary.incr_planned_take_over
       expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+    end
+
+    it "rejects a retry while a cancel is pending" do
+      Semaphore.incr(failed_workflow.id, :cancel_upgrade)
+      expect(postgres_resource.upgrade_failure).to eq({})
+      expect { postgres_resource.retry_upgrade }.to raise_error(Validation::ValidationFailed)
+      expect(failed_workflow.semaphores_dataset.where(name: "retry_upgrade")).to be_empty
+    end
+
+    it "does not request a cancel while a retry is pending" do
+      postgres_resource.retry_upgrade
+      postgres_resource.request_upgrade_cancel
+      expect(failed_workflow.semaphores_dataset.where(name: "cancel_upgrade")).to be_empty
     end
 
     it "does not queue duplicate retries" do

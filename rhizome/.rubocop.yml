@@ -9,4 +9,6 @@ RSpec/DescribeClass:
     - common/spec/arch_spec.rb
     - host/spec/reboot_host_spec.rb
     - postgres/spec/disk_full_check_spec.rb
+    - postgres/spec/promote_spec.rb
     - postgres/spec/take_backup_spec.rb
+    - postgres/spec/upgrade_spec.rb

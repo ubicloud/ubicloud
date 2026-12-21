@@ -919,62 +919,42 @@ RSpec.describe Validation do
   end
 
   describe "#validate_postgres_upgrade" do
-    it "validates postgres upgrade" do
-      expect {
-        described_class.validate_postgres_upgrade(
-          instance_double(
-            PostgresResource,
-            can_upgrade?: true,
-            needs_convergence?: false,
-            ongoing_failover?: false,
-            read_replica?: false,
-          ),
-        )
-      }.not_to raise_error
+    let(:project) { Project.create(name: "validation-test") }
+    let(:pg) do
+      create_postgres_resource(project:, location_id: Location::HETZNER_FSN1_ID).tap do |pg|
+        pg.update(target_version: "16")
+        create_postgres_server(resource: pg).update(version: "16")
+      end
     end
 
-    it "invalidates postgres upgrade when needs_convergence is true" do
+    def expect_failure(pg, target_version, details)
       expect {
-        described_class.validate_postgres_upgrade(
-          instance_double(
-            PostgresResource,
-            version: "16",
-            target_version: "16",
-            needs_convergence?: true,
-            ongoing_failover?: false,
-            read_replica?: false,
-          ),
-        )
-      }.to raise_error described_class::ValidationFailed
+        described_class.validate_postgres_upgrade(pg.reload, target_version)
+      }.to raise_error(described_class::ValidationFailed) { |e| expect(e.details).to eq(details) }
     end
 
-    it "invalidates postgres upgrade when read_replica is true" do
-      expect {
-        described_class.validate_postgres_upgrade(
-          instance_double(
-            PostgresResource,
-            version: "16",
-            target_version: "16",
-            needs_convergence?: false,
-            ongoing_failover?: false,
-            read_replica?: true,
-          ),
-        )
-      }.to raise_error described_class::ValidationFailed
+    it "accepts a later supported version" do
+      expect { described_class.validate_postgres_upgrade(pg, "18") }.not_to raise_error
     end
 
-    it "invalidates postgres upgrade when it cannot be upgraded" do
-      expect {
-        described_class.validate_postgres_upgrade(
-          instance_double(
-            PostgresResource,
-            can_upgrade?: false,
-            needs_convergence?: false,
-            ongoing_failover?: false,
-            read_replica?: false,
-          ),
-        )
-      }.to raise_error described_class::ValidationFailed
+    it "rejects an upgrade while the database needs convergence" do
+      pg.update(target_version: "17")
+      expect_failure(pg, "18", {needs_convergence: "Database cluster is waiting for convergence, please wait for it to complete"})
+    end
+
+    it "rejects an upgrade of a read replica" do
+      pg.update(parent_id: create_postgres_resource(project:, location_id: Location::HETZNER_FSN1_ID).id)
+      expect_failure(pg, "17", {read_replica: "Read replicas cannot be upgraded"})
+    end
+
+    it "rejects an upgrade of a database at the latest version" do
+      pg.update(target_version: "19")
+      pg.representative_server.update(version: "19")
+      expect_failure(pg, "19", {version: "Database is already at the latest version"})
+    end
+
+    it "rejects a target version that is not later than the current version" do
+      expect_failure(pg, "16", {target_version: "Cannot upgrade to version 16. Available versions: 17, 18, 19"})
     end
   end
 

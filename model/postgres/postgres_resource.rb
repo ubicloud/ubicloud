@@ -521,28 +521,71 @@ class PostgresResource < Sequel::Model
     end
   end
 
+  def upgrade_strand
+    strand.children_dataset.first(prog: "Postgres::ConvergePostgresResource")
+  end
+
   def upgrade_stage
-    workflow = strand.children_dataset.first(prog: "Postgres::ConvergePostgresResource")
+    workflow = upgrade_strand
     return unless workflow
-    return "start" if workflow.label == "upgrade_failed" && !workflow.semaphores_dataset.where(name: "retry_upgrade").empty?
+    if workflow.label == "upgrade_failed"
+      pending = workflow.semaphores_dataset.where(name: %w[retry_upgrade cancel_upgrade]).select_map(:name)
+      return "start" if pending.include?("retry_upgrade")
+      return "cancel_upgrade" if pending.include?("cancel_upgrade")
+    end
+    return "cancel_upgrade" if workflow.label == "wait_cancel_upgrade"
 
     workflow.label
   end
 
+  # Takes the same lock as retry_upgrade, so a retry and a cancel requested
+  # at the same time do not both get set.
+  def request_upgrade_cancel
+    lock!
+    Semaphore.incr(failed_upgrade_strands_dataset.select(:id), :cancel_upgrade)
+  end
+
+  def upgrade_failed_at(failure: upgrade_failure)
+    if (failed_at = failure["upgrade_failed_at"])
+      Time.strptime(failed_at, "%F %T.%N %z")
+    end
+  end
+
+  # Parameters for the logs endpoint covering the upgrade run that failed, or
+  # nil once those logs are too old to query. Logs come from the upgrade
+  # candidate, which is not the primary.
+  def upgrade_failure_logs_params(failure: upgrade_failure)
+    params = {stream_name: "upgrade", server_role: "", max_log_lines: 500}
+    if (failed_at = upgrade_failed_at(failure:))
+      earliest = Time.now - Option::POSTGRES_LOG_MAX_AGE + 60
+      return if failed_at + 60 < earliest
+
+      params[:start] = [failed_at - 60 * 60, earliest].max.utc.iso8601
+      params[:end] = (failed_at + 60).utc.iso8601
+    end
+    params
+  end
+
   def upgrade_status
-    if upgrade_stage == "upgrade_failed"
+    case upgrade_stage
+    when "upgrade_failed"
       "failed"
-    elsif target_version != version
-      "running"
+    when "cancel_upgrade"
+      "canceling"
     else
-      "not_running"
+      (target_version != version) ? "running" : "not_running"
     end
   end
 
   def upgrade_failure
+    failed_upgrade_strands_dataset.get(:stack)&.first || {}
+  end
+
+  # Failed upgrade workflows with no retry or cancel pending, so a retry and a
+  # cancel cannot both be requested for one failure.
+  def failed_upgrade_strands_dataset
     strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
-      .exclude(id: Semaphore.where(name: "retry_upgrade").select(:strand_id))
-      .get(:stack)&.first || {}
+      .exclude(id: Semaphore.where(name: %w[retry_upgrade cancel_upgrade]).select(:strand_id))
   end
 
   def upgrade_retryable?(failure: upgrade_failure)
@@ -565,6 +608,10 @@ class PostgresResource < Sequel::Model
 
   def can_upgrade?
     target_version.to_i < Option::POSTGRES_VERSION_OPTIONS.map(&:to_i).max
+  end
+
+  def upgrade_target_versions
+    Option::POSTGRES_VERSION_OPTIONS.select { it.to_i > version.to_i }.reverse
   end
 
   def ready_for_read_replica?
