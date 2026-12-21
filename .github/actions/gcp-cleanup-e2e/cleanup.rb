@@ -255,7 +255,8 @@ drain(jobs)
 STALE_AFTER = Integer(ENV["STALE_AFTER"] || 6 * 60 * 60)
 SWEEP_CAP = Integer(ENV["SWEEP_CAP"] || 150)
 TAG_CAP_WARN = 800
-UBID_NAME = /\A(?:vm|pv|nc)[0-9a-z]{20,}\z/
+# A GitHub runner VM is named for its runner (gr), not for the VM.
+UBID_NAME = /\A(?:vm|pv|nc|gr)[0-9a-z]{20,}\z/
 # A postgres timeline's GCS bucket is named for the timeline ubid, and so is
 # its service account once the pg-tl- names are retired.
 TIMELINE_UBID = /\Apt[0-9a-z]{20,}\z/
