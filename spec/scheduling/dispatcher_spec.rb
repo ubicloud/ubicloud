@@ -23,26 +23,11 @@ RSpec.describe Scheduling::Dispatcher do
     described_class.new(partition_number: 1, listen_timeout: 0.01, pool_size: 1, recheck_seconds: 10, stale_seconds: 20, telemetry_db:, **)
   end
 
-  describe "#initialize" do
-    it "reserves a database connection for the metrics reporter" do
-      expect(Config).to receive(:db_pool_respirate).and_return(4)
-      @di = described_class.new(pool_size: 8, telemetry_db:)
-      expect(@di.instance_variable_get(:@thread_data).size).to eq 1
-    end
-
-    it "does not reserve a database connection for the metrics reporter when reporting is disabled" do
-      expect(Config).to receive(:control_plane_metrics_report_enabled).and_return(false)
-      expect(Config).to receive(:db_pool_respirate).and_return(4)
-      @di = described_class.new(pool_size: 8, telemetry_db:)
-      expect(@di.instance_variable_get(:@thread_data).size).to eq 2
-    end
-  end
-
   describe "#handle_disconnects" do
     it "automatically retries block on disconnect error" do
       i = 0
       expect(di).to receive(:sleep).twice
-      v = di.handle_disconnects("", db: DB) do
+      v = di.handle_disconnects("") do
         i += 1
         case i
         when 1
@@ -58,13 +43,7 @@ RSpec.describe Scheduling::Dispatcher do
 
     it "raises and emits for other exceptions" do
       expect(Clog).to receive(:emit)
-      expect { di.handle_disconnects("foo", db: DB) { raise "bar" } }.to raise_error(RuntimeError)
-    end
-
-    it "synchronizes on the given database" do
-      db = Sequel.mock
-      expect(db).to receive(:synchronize).and_call_original
-      expect(di.handle_disconnects("", db:) { 1 }).to eq 1
+      expect { di.handle_disconnects("foo") { raise "bar" } }.to raise_error(RuntimeError)
     end
   end
 
@@ -86,7 +65,7 @@ RSpec.describe Scheduling::Dispatcher do
   end
 
   describe "#repartition_thread" do
-    %w[foo 257].freeze.each do |notification|
+    %w[foo 1025].freeze.each do |notification|
       it "emits for respirate NOTIFY #{notification}" do
         t = Thread.new do
           payload = nil
