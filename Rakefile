@@ -213,6 +213,11 @@ task "route_spec" do
   sh({"RUBYOPT" => "-w", "RACK_ENV" => "test", "FORCE_AUTOLOAD" => "1", "PROCESS_TYPE" => "web", "CHECK_HTTP_REQUEST_INSIDE_TRANSACTION" => "1"}, "bundle", "exec", "turbo_tests", "-n", nproc.call, "spec/routes")
 end
 
+desc "Run admin site OIDC login tests, with the feature enabled"
+task "admin_oidc_spec" do
+  sh({"RUBYOPT" => "-w", "RACK_ENV" => "test", "FORCE_AUTOLOAD" => "1", "ADMIN_URL" => "http://admin.ubicloud.com", "CLOVER_ADMIN_OIDC_PROVIDER_ID" => "54b7c03d-b5c8-8016-83ef-13573fa9c51f", "CLOVER_ADMIN_OIDC_GROUPS" => "admins"}, "bundle", "exec", "rspec", "spec/routes/web/admin/oidc_auth_test.rb")
+end
+
 desc "Run rhizome (data plane) tests"
 task "rhizome_spec" do
   sh "COVERAGE=rhizome RUBYOPT=-r./spec/coverage_helper.rb bundle exec rspec -O /dev/null rhizome"

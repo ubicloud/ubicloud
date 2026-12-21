@@ -117,10 +117,11 @@ RSpec/SpecFilePathFormat:
     - 'spec/routes/**/*.rb'
     - 'kubernetes/csi/spec/**/*.rb'
 
-# Run directly via rake javascript_test, not as part of the main spec suite
+# Run directly via rake javascript_test and rake admin_oidc_spec, not as part of the main spec suite
 RSpec/SpecFilePathSuffix:
   Exclude:
     - 'spec/javascript_test.rb'
+    - 'spec/routes/web/admin/oidc_auth_test.rb'
 
 RSpec/MultipleMemoizedHelpers:
   Enabled: false

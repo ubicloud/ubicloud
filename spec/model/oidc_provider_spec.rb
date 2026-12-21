@@ -28,6 +28,21 @@ RSpec.describe OidcProvider do
     expect(described_class.name_for_ubid(provider.ubid)).to eq "TestOIDC"
   end
 
+  it "#callback_url uses the admin site for the admin site provider" do
+    provider = described_class.create(
+      display_name: "TestOIDC",
+      client_id: "123",
+      client_secret: "456",
+      url: "http://example.com",
+      authorization_endpoint: "/auth",
+      token_endpoint: "/tok",
+      userinfo_endpoint: "/ui",
+      jwks_uri: "https://host/jw",
+    )
+    expect(Config).to receive(:clover_admin_oidc_provider_id).and_return(provider.id)
+    expect(provider.callback_url).to eq "#{Config.admin_url}/auth/#{provider.ubid}/callback"
+  end
+
   it ".register registers a new provider with given client_id and client_secret" do
     stub_request(:get, "https://example.com/.well-known/openid-configuration").to_return(status: 200, body: registration_body)
     %w[https://example.com/.well-known/openid-configuration https://example.com].each do |url|
