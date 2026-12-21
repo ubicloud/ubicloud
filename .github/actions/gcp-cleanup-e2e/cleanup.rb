@@ -20,8 +20,9 @@
 # The log-grep phase only sees this run's resources; a run whose
 # cleanup died leaks its names forever, since later runs grep only
 # their own logs. A second phase therefore sweeps the project for
-# ubicloud-flavored resources older than STALE_AFTER, oldest first,
-# capped per category so a backlog drains across runs.
+# ubicloud-flavored resources older than STALE_AFTER, or
+# STALE_INSTANCE_AFTER for instances, oldest first, capped per
+# category so a backlog drains across runs.
 #
 # Expects:
 #   ENV["GCP_PROJECT_ID"]      -- project to operate against
@@ -253,6 +254,9 @@ drain(jobs)
 # ---------------------------------------------------------------------
 # Stale sweep.
 STALE_AFTER = Integer(ENV["STALE_AFTER"] || 6 * 60 * 60)
+# Just above the GCP job's 110 min timeout-minutes in e2e.yml, so an
+# instance this old outlived its job.
+STALE_INSTANCE_AFTER = 2 * 60 * 60
 SWEEP_CAP = Integer(ENV["SWEEP_CAP"] || 150)
 TAG_CAP_WARN = 800
 # A GitHub runner VM is named for its runner (gr), not for the VM.
@@ -273,14 +277,14 @@ rescue JSON::ParserError
   []
 end
 
-def stale?(ts)
-  ts && Time.new(ts) < Time.now - STALE_AFTER
+def stale?(ts, after: STALE_AFTER)
+  ts && Time.new(ts) < Time.now - after
 rescue ArgumentError, TypeError
   false
 end
 
-def pick_stale(items, time_key)
-  items.select { |i| stale?(i[time_key]) }.sort_by { |i| i[time_key] }.first(SWEEP_CAP)
+def pick_stale(items, time_key, after: STALE_AFTER)
+  items.select { |i| stale?(i[time_key], after:) }.sort_by { |i| i[time_key] }.first(SWEEP_CAP)
 end
 
 # A service account carries no creation time, so age it by its oldest
@@ -297,6 +301,7 @@ sweep = []
 pick_stale(
   gcloud_json("compute", "instances", "list", "--project=#{PROJECT}")
     .select { |i| i["name"].match?(UBID_NAME) || i["name"].start_with?(PEERING_E2E_PREFIX) }, "creationTimestamp",
+  after: STALE_INSTANCE_AFTER,
 ).each do |i|
   zone = i["zone"].split("/").last
   sweep << {desc: "Sweeping stale instance #{i["name"]} in #{zone}",
@@ -389,6 +394,8 @@ gcloud_json("iam", "service-accounts", "list", "--project=#{PROJECT}")
 if sweep.empty?
   puts "No stale resources to sweep"
 else
-  puts "Sweeping #{sweep.size} stale resources (older than #{STALE_AFTER / 60} min)"
+  puts "Sweeping #{sweep.size} stale resources " \
+    "(instances older than #{STALE_INSTANCE_AFTER / 60} min, " \
+    "others older than #{STALE_AFTER / 60} min)"
   drain(sweep, passes: 1, deadline: CLEANUP_DEADLINE)
 end

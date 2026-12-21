@@ -111,6 +111,7 @@ jobs:
     name: E2E - ${{ matrix.provider }}
     runs-on: ubicloud-standard-4-ubuntu-2604
     environment: E2E-${{ matrix.provider }}
+    # gcp-cleanup-e2e sweeps instances older than STALE_INSTANCE_AFTER (2 h); keep the gcp limit below it.
     timeout-minutes: ${{ matrix.provider == 'gcp' && 110 || 85 }}
     concurrency: ${{ (matrix.provider == 'metal' && 'E2E-metal') || (needs.setup.outputs.has_github_runner == 'true' && format('E2E-{0}', matrix.provider)) || format('E2E-{0}-{1}', matrix.provider, github.run_id) }}
     env:
