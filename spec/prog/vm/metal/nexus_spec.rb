@@ -1010,6 +1010,31 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.start }.to hop("create_unix_user")
     end
 
+    it "allocates arm64 runners on standard hosts although the installation prefers premium runners" do
+      vm.location_id = Location::GITHUB_RUNNERS_ID
+      vm.arch = "arm64"
+      installation = GithubInstallation.create(name: "ubicloud", type: "Organization", installation_id: 123, project_id: project.id, allocator_preferences: {"family_filter" => ["premium", "standard"]})
+      Prog::Github::GithubRunnerNexus.assemble(installation, repository_name: "ubicloud/test", label: "ubicloud-standard-2-arm").subject.update(vm_id: vm.id, location_id: vm.location_id)
+      expect(Scheduling::Allocator).to receive(:allocate).with(
+        vm, storage_volumes,
+        allocation_state_filter: ["accepting"],
+        distinct_storage_devices: false,
+        host_filter: [],
+        host_exclusion_filter: [],
+        data_center_exclusion_filter: [],
+        location_filter: [Location::GITHUB_RUNNERS_ID],
+        location_preference: [Location::GITHUB_RUNNERS_ID],
+        server_model_preference: [],
+        gpu_count: 0,
+        gpu_device: nil,
+        os_filter: nil,
+        family_filter: ["standard"],
+        vnuma: false,
+        keep_ip4: false,
+      )
+      expect { nx.start }.to hop("create_unix_user")
+    end
+
     it "allows premium family allocation if free runner upgrade runner is enabled" do
       vm.location_id = Location::GITHUB_RUNNERS_ID
       installation = GithubInstallation.create(name: "ubicloud", type: "Organization", installation_id: 123, project_id: project.id)

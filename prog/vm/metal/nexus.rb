@@ -84,7 +84,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
           runner_location_filter = Config.is_e2e ? [Location::GITHUB_RUNNERS_ID, Location::HETZNER_FSN1_ID] : [Location::GITHUB_RUNNERS_ID]
           host_exclusion_filter |= prefs["host_exclusion_filter"] || []
 
-          runner_family_filter = if runner&.not_upgrade_premium_set? || vm.family == "premium"
+          runner_family_filter = if runner&.not_upgrade_premium_set? || vm.family == "premium" || vm.arch == "arm64"
             [vm.family]
           elsif installation&.free_runner_upgrade?
             prefs["family_filter"] || [vm.family, "premium"]
