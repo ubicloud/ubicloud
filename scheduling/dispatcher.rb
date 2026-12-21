@@ -388,7 +388,7 @@ class Scheduling::Dispatcher
     # Finally, set asbolute minimum sleep time to 0.2 seconds, to not overload the
     # database, and set absolute maximum sleep time to 1 second, to not wait too long
     # to pick up strands.
-    sleep_duration.clamp(0.2, 1)
+    sleep_duration.clamp(0.1, 1)
   end
 
   # Start a strand/apoptosis thread pair, where the strand thread will
