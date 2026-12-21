@@ -25,12 +25,12 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     "Failed to start cloud-init-main\\.service",
   ].freeze
 
-  def self.assemble(installation, repository_name:, label:, actual_label: nil, default_branch: nil, schedule: nil)
+  def self.assemble(installation, repository_name:, label:, actual_label: nil, default_branch: nil, schedule: nil, repository_id: nil)
     unless Github.runner_labels[label]
       fail "Invalid GitHub runner label: #{label}"
     end
 
-    repository_id = Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch)
+    repository_id ||= Prog::Github::GithubRepositoryNexus.repository_id(installation, repository_name, default_branch)
     DB.transaction do
       github_runner = GithubRunner.create(
         installation_id: installation.id,

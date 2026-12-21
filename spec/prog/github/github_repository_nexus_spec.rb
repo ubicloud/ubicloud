@@ -209,6 +209,32 @@ RSpec.describe Prog::Github::GithubRepositoryNexus do
       expect(schedules.last).to eq(now + 59.5)
     end
 
+    it "uses the repository id for created runners and updates last_job_at without looking up the repository" do
+      repository.update(last_job_at: now - 2 * 60 * 60)
+      expect(client).to receive(:repository_workflow_runs).and_return({workflow_runs: [{id: 1, run_attempt: 1, status: "queued", created_at: now}]})
+      expect(client).to receive(:rate_limit).and_return(instance_double(Octokit::RateLimit, remaining: 100, limit: 100)).at_least(:once)
+      expect(client).to receive(:workflow_run_attempt_jobs).with("ubicloud/ubicloud", 1, 1).and_return({jobs: Array.new(2) { {status: "queued", labels: ["ubicloud"]} }})
+      expect(described_class).not_to receive(:repository_id)
+
+      expect { nx.check_queued_jobs(nap_seconds: nil) }.to nap(5 * 60)
+        .and change(GithubRunner, :count).from(0).to(2)
+      expect(GithubRunner.select_map(:repository_id)).to eq([repository.id, repository.id])
+      expect(repository.reload.last_job_at).to be_within(60).of(now)
+    end
+
+    it "does not update last_job_at if no runners are needed" do
+      last_job_at = now - 2 * 60 * 60
+      repository.update(last_job_at:)
+      GithubRunner.create(installation_id: installation.id, repository_id: repository.id, repository_name: "ubicloud/ubicloud", label: "ubicloud", actual_label: "ubicloud")
+      expect(client).to receive(:repository_workflow_runs).and_return({workflow_runs: [{id: 1, run_attempt: 1, status: "queued", created_at: now}]})
+      expect(client).to receive(:rate_limit).and_return(instance_double(Octokit::RateLimit, remaining: 100, limit: 100)).at_least(:once)
+      expect(client).to receive(:workflow_run_attempt_jobs).with("ubicloud/ubicloud", 1, 1).and_return({jobs: [{status: "queued", labels: ["ubicloud"]}]})
+
+      expect { nx.check_queued_jobs(nap_seconds: nil) }.to nap(5 * 60)
+        .and not_change(GithubRunner, :count)
+      expect(repository.reload.last_job_at).to eq(last_job_at)
+    end
+
     it "stops checking runs if runtime is too long, creating runners for runs already checked" do
       expect(nx).to receive(:clock_time).and_return(0, 0, 61)
       expect(client).to receive(:repository_workflow_runs).and_return({workflow_runs: [
