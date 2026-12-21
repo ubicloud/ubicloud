@@ -12,6 +12,12 @@ RSpec.describe Prog::SetupSshdConfig do
 
   let(:sshable) { Sshable.create(host: "192.168.1.100", raw_private_key_1: SshKey.generate.keypair) }
 
+  describe "#transaction_around_run?" do
+    it "is false" do
+      expect(nx.transaction_around_run?).to be false
+    end
+  end
+
   describe "#install_rhizome" do
     subject(:nx) {
       described_class.new(Strand.create(prog: "SetupSshdConfig", label: "install_rhizome", stack: [{"subject_id" => sshable.id, "target_folder" => "postgres"}]))
