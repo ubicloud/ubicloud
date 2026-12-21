@@ -13,6 +13,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   frame_accessor :boot_bug_checked, :vm_family, :concurrency_limited
 
+  VM_HEALTHY_TIMEOUT = 7 * 60
+
   SHOW_RUNNER_SCRIPT_SUBSTATE = "systemctl show -p SubState --value runner-script"
   RUNNER_SCRIPT_SUBSTATE_COMMAND = "sudo #{SHOW_RUNNER_SCRIPT_SUBSTATE} 2>/dev/null || #{SHOW_RUNNER_SCRIPT_SUBSTATE}".freeze
 
@@ -676,6 +678,9 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         self.boot_bug_checked = true
         replace_runner_on_known_kernel_boot_bug
       end
+      if vm.allocated_at && Time.now > vm.allocated_at + VM_HEALTHY_TIMEOUT
+        replace_runner_on_unhealthy_vm
+      end
       nap 10
     end
 
@@ -764,13 +769,30 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     host.sshable.cmd("sudo grep -qszE :re /vm/:name/serial.log && echo match || true", re: KNOWN_KERNEL_BOOT_BUG_SIGNATURES.join("|"), name: vm.inhost_name).include?("match")
   end
 
+  def already_replaced?
+    github_runner.spare_runner_set?(cached: false) ||
+      github_runner.spare_runner_provisioned_set?(cached: false) ||
+      github_runner.destroy_set?(cached: false)
+  end
+
   def replace_runner_on_known_kernel_boot_bug
+    return if already_replaced?
     return unless known_kernel_boot_bug?
 
     Clog.emit("replacing runner vm on known kernel boot bug", {known_kernel_boot_bug: {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}})
     github_runner.provision_spare_runner
     github_runner.incr_destroy
     nap 0
+  end
+
+  def replace_runner_on_unhealthy_vm
+    return if already_replaced?
+
+    Clog.emit("replacing runner vm that did not become healthy in time", {unhealthy_vm_timeout: {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}})
+    if github_runner.provision_spare_runner
+      github_runner.incr_destroy
+      nap 0
+    end
   end
 
   # The old route, taken when the jit config was not generated at wait_vm
@@ -921,7 +943,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     when "failed"
       Clog.emit("The runner script failed", github_runner)
       start_transaction do
-        github_runner.provision_spare_runner
+        github_runner.provision_spare_runner unless already_replaced?
         github_runner.incr_destroy
         nap 0
       end

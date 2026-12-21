@@ -12,7 +12,7 @@ class GithubRunner < Sequel::Model
   many_to_one :completed_workflow_run, class: :GithubCompletedWorkflowRun, key: [:repository_id, :run_id, :run_attempt], primary_key: [:repository_id, :run_id, :run_attempt], read_only: true
 
   plugin ResourceMethods, encrypted_columns: :encoded_jit_config, redacted_columns: :workflow_job
-  plugin SemaphoreMethods, :destroy, :skip_deregistration, :not_upgrade_premium, :spill_over, :spare_runner_provisioned, :stop_metrics
+  plugin SemaphoreMethods, :destroy, :skip_deregistration, :not_upgrade_premium, :spill_over, :spare_runner, :spare_runner_provisioned, :stop_metrics
 
   NOT_VM_ALLOCATED_RUNNER_LABELS = %w[start wait_concurrency_limit apply_custom_label_quota].freeze
 
@@ -116,7 +116,9 @@ class GithubRunner < Sequel::Model
       return if spare_runner_provisioned_set? || project.cutoff?
     end
     incr_spare_runner_provisioned
-    Prog::Github::GithubRunnerNexus.assemble(installation, repository_name:, label:).subject
+    spare = Prog::Github::GithubRunnerNexus.assemble(installation, repository_name:, label:, actual_label:).subject
+    spare.incr_spare_runner
+    spare
   end
 
   def completed?

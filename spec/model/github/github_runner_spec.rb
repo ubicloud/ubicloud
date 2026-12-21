@@ -158,7 +158,18 @@ RSpec.describe GithubRunner do
     expect(spare_runner.installation_id).to eq(github_runner.installation_id)
     expect(spare_runner.repository_name).to eq(github_runner.repository_name)
     expect(spare_runner.label).to eq(github_runner.label)
+    expect(spare_runner.spare_runner_set?(cached: false)).to be(true)
     expect(github_runner.spare_runner_provisioned_set?(cached: false)).to be(true)
+  end
+
+  it "preserves the actual label when provisioning a spare runner" do
+    github_runner.update(label: "ubicloud-standard-4", actual_label: "custom-label")
+    Strand.create_with_id(github_runner, prog: "Github::GithubRunnerNexus", label: "start")
+
+    spare_runner = github_runner.provision_spare_runner
+
+    expect(spare_runner.label).to eq("ubicloud-standard-4")
+    expect(spare_runner.actual_label).to eq("custom-label")
   end
 
   it "does not provision another spare runner once one has been provisioned" do
