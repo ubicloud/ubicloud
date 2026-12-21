@@ -48,7 +48,7 @@ class Clover < Roda
   end
 
   plugin :all_verbs
-  plugin :assets, js: "app.js", css: "app.css", css_opts: {style: :compressed, cache: false}, timestamp_paths: true
+  plugin :assets, js: "app.js", css: "app.css", css_opts: {style: :compressed, cache: false}, timestamp_paths: true, compiled_digest_segment: true, gzip: true, precompiled: "compiled_assets.json"
   plugin :disallow_multipart_parsing
   plugin :flash
   plugin :forme_route_csrf
