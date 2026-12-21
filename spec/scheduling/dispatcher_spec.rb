@@ -446,8 +446,8 @@ RSpec.describe Scheduling::Dispatcher do
       expect(di.sleep_duration).to eq 0.75
       di.instance_variable_set(:@strands_per_second, 3)
       expect(di.sleep_duration).to eq 0.25
-      di.instance_variable_set(:@strands_per_second, 5)
-      expect(di.sleep_duration).to eq 0.2
+      di.instance_variable_set(:@strands_per_second, 10)
+      expect(di.sleep_duration).to eq 0.1
       di.instance_variable_set(:@strands_per_second, 0.5)
       expect(di.sleep_duration).to eq 1
       q2.push true
