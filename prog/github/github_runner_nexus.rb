@@ -799,8 +799,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # process terminated prematurely before hop wait. We can't be sure if the
     # script was started or not without checking the runner status. We need to
     # locate the runner using the name and decide delete or continue to wait.
-    runners = client.paginate(runners_path) do |data, last_response|
-      data[:runners].concat last_response.data[:runners]
+    runners = rescue_common_github_api_errors do
+      client.paginate(runners_path) do |data, last_response|
+        data[:runners].concat last_response.data[:runners]
+      end
     end
     unless (runner = runners[:runners].find { it[:name] == github_runner.ubid.to_s })
       fail "BUG: Failed with runner already exists error but couldn't find it"
@@ -811,7 +813,9 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # register it again.
     if vm.sshable.cmd(RUNNER_SCRIPT_SUBSTATE_COMMAND).chomp == "dead"
       Clog.emit("Deregistering runner because it already exists", [github_runner, {existing_runner: {runner_id:}}])
-      client.delete(runners_path(runner_id))
+      rescue_common_github_api_errors do
+        client.delete(runners_path(runner_id))
+      end
       nap 5
     end
 
@@ -854,14 +858,18 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # before persisting the config. The config is unrecoverable, and the
     # runner script cannot have been started without it, so deregister the
     # runner and generate a new config on the next run.
-    runners = client.paginate(runners_path) do |data, last_response|
-      data[:runners].concat last_response.data[:runners]
+    runners = rescue_common_github_api_errors do
+      client.paginate(runners_path) do |data, last_response|
+        data[:runners].concat last_response.data[:runners]
+      end
     end
     unless (runner = runners[:runners].find { it[:name] == github_runner.ubid.to_s })
       fail "BUG: Failed with runner already exists error but couldn't find it"
     end
     Clog.emit("Deregistering runner because it already exists", [github_runner, {existing_runner: {runner_id: runner.fetch(:id)}}])
-    client.delete(runners_path(runner.fetch(:id)))
+    rescue_common_github_api_errors do
+      client.delete(runners_path(runner.fetch(:id)))
+    end
     nap 5
   end
 
