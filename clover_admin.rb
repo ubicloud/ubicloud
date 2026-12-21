@@ -684,6 +684,12 @@ class CloverAdmin < Roda
         type :form
         run(&:provision_spare_runner)
       end
+
+      action "destroy", "Destroy Runner" do
+        flash "Destroy scheduled for GithubRunner"
+        allow_if(&:spare_runner_provisioned_set?)
+        run(&:incr_destroy)
+      end
     end
 
     model Invoice do

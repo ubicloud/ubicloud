@@ -2240,6 +2240,24 @@ RSpec.describe CloverAdmin do
     expect(GithubRunner.select_map([:repository_name, :label, :installation_id])).to eq([["test-repo", "ubicloud", ins.id]] * 2)
   end
 
+  it "supports destroying GitHubRunner only after a spare runner is provisioned" do
+    ins = GithubInstallation.create(installation_id: 123, name: "test-installation", type: "User", project_id: Project.create(name: "test").id)
+    ghr = GithubRunner.create(repository_name: "test-repo", label: "ubicloud", installation_id: ins.id)
+    Strand.create_with_id(ghr, prog: "Github::GithubRunnerNexus", label: "wait")
+
+    visit "/model/GithubRunner/#{ghr.ubid}"
+    expect(page).to have_no_link "Destroy Runner"
+    expect { visit "/model/GithubRunner/#{ghr.ubid}/destroy" }.to raise_error(RuntimeError, "admin route not handled: /model/GithubRunner/#{ghr.ubid}/destroy")
+
+    ghr.incr_spare_runner_provisioned
+    visit "/model/GithubRunner/#{ghr.ubid}"
+    click_link "Destroy Runner"
+    click_button "Destroy Runner"
+    expect(page).to have_flash_notice("Destroy scheduled for GithubRunner")
+    expect(page.title).to eq "Ubicloud Admin - GithubRunner #{ghr.ubid}"
+    expect(ghr.reload.destroy_set?(cached: false)).to be true
+  end
+
   it "shows workflow job for github runner as extra" do
     workflow_job = {id: 60587328050, name: "ubicloud-standard-2", status: "in_progress"}
     installation_id = GithubInstallation.create(installation_id: 123, name: "ubicloud", type: "User").id
