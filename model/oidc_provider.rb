@@ -70,7 +70,8 @@ class OidcProvider < Sequel::Model
   end
 
   def callback_url
-    "#{Config.base_url}/auth/#{ubid}/callback"
+    base_url = (id == Config.clover_admin_oidc_provider_id) ? Config.admin_url : Config.base_url
+    "#{base_url}/auth/#{ubid}/callback"
   end
 
   private
