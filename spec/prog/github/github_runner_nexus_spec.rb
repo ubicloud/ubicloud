@@ -1910,6 +1910,55 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         .and change { Page.active.count }.by(1)
       expect(runner.destroy_set?).to be(true)
     end
+
+    it "handles rate limits during the already-exists runners lookup" do
+      expect(client).to receive(:post)
+        .with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s, labels: [runner.actual_label]))
+        .and_raise(Octokit::Conflict.new({body: "409 - Already exists - A runner with the name *** already exists."}))
+      expect(client).to receive(:paginate).and_raise(Octokit::TooManyRequests.new({body: "API rate limit exceeded"}))
+      expect(client).to receive(:rate_limit).and_return(instance_double(Octokit::RateLimit, remaining: 0, limit: 5000, resets_at: now + 300))
+      expect { nx.register_runner }.to nap(300)
+      expect(Page.from_tag_parts("GithubRateLimitExceeded", installation.ubid)).not_to be_nil
+    end
+
+    it "handles rate limits when deleting an already existing runner" do
+      expect(client).to receive(:post)
+        .with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s, labels: [runner.actual_label]))
+        .and_raise(Octokit::Conflict.new({body: "409 - Already exists - A runner with the name *** already exists."}))
+      expect(client).to receive(:paginate)
+        .and_yield({runners: [{name: runner.ubid.to_s, id: 123}]}, instance_double(Sawyer::Response, data: {runners: []}))
+        .and_return({runners: [{name: runner.ubid.to_s, id: 123}]})
+      expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("dead")
+      expect(client).to receive(:delete).with("/repos/#{runner.repository_name}/actions/runners/123").and_raise(Octokit::TooManyRequests.new({body: "API rate limit exceeded"}))
+      expect(client).to receive(:rate_limit).and_return(instance_double(Octokit::RateLimit, remaining: 0, limit: 5000, resets_at: now + 300))
+      expect { nx.register_runner }.to nap(300)
+      expect(Page.from_tag_parts("GithubRateLimitExceeded", installation.ubid)).not_to be_nil
+    end
+  end
+
+  describe "#generate_jit_config" do
+    it "handles rate limits during the already-exists runners lookup" do
+      expect(client).to receive(:post)
+        .with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s, labels: [runner.actual_label]))
+        .and_raise(Octokit::Conflict.new({body: "409 - Already exists - A runner with the name *** already exists."}))
+      expect(client).to receive(:paginate).and_raise(Octokit::TooManyRequests.new({body: "API rate limit exceeded"}))
+      expect(client).to receive(:rate_limit).and_return(instance_double(Octokit::RateLimit, remaining: 0, limit: 5000, resets_at: now + 300))
+      expect { nx.generate_jit_config }.to nap(300)
+      expect(Page.from_tag_parts("GithubRateLimitExceeded", installation.ubid)).not_to be_nil
+    end
+
+    it "handles rate limits when deleting an already existing runner" do
+      expect(client).to receive(:post)
+        .with(/.*generate-jitconfig/, hash_including(name: runner.ubid.to_s, labels: [runner.actual_label]))
+        .and_raise(Octokit::Conflict.new({body: "409 - Already exists - A runner with the name *** already exists."}))
+      expect(client).to receive(:paginate)
+        .and_yield({runners: [{name: runner.ubid.to_s, id: 123}]}, instance_double(Sawyer::Response, data: {runners: []}))
+        .and_return({runners: [{name: runner.ubid.to_s, id: 123}]})
+      expect(client).to receive(:delete).with("/repos/#{runner.repository_name}/actions/runners/123").and_raise(Octokit::TooManyRequests.new({body: "API rate limit exceeded"}))
+      expect(client).to receive(:rate_limit).and_return(instance_double(Octokit::RateLimit, remaining: 0, limit: 5000, resets_at: now + 300))
+      expect { nx.generate_jit_config }.to nap(300)
+      expect(Page.from_tag_parts("GithubRateLimitExceeded", installation.ubid)).not_to be_nil
+    end
   end
 
   describe "#start_runner" do
