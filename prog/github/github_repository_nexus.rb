@@ -155,9 +155,13 @@ class Prog::Github::GithubRepositoryNexus < Prog::Base
             label:,
             actual_label:,
             schedule:,
+            repository_id: github_repository.id,
           )
           schedule += start_interval
         end
+      end
+      unless required_runners.empty?
+        github_repository.this.update(last_job_at: Sequel::CURRENT_TIMESTAMP)
       end
 
       nap(nap_seconds || ((remaining_quota < 0.5) ? 15 * 60 : 5 * 60))
