@@ -1,5 +1,5 @@
 [tools]
-node = "24.12.0"
+node = "26.15.1"
 ruby = "4.0.10"
 go = "1.24.0"
 victoria-metrics = "v1.148.0"
