@@ -4,6 +4,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
   subject_is :vm, :aws_instance
   frame_reader :alternative_families, :nested_virtualization, :private_subnet_id, :required_availability_zone, :use_eip, :create_network_interface, :swap_size_bytes
   frame_accessor :unsupported_azs, :exclude_availability_zones, :use_separate_management_nic, :ssh_port_open
+  semaphore :instance_terminated
 
   NETWORKD_DROPINS = <<~SCRIPT
     mkdir -p /etc/systemd/network/10-netplan-mgmt-nic.network.d
@@ -393,6 +394,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     end
 
     vm.update(display_state: "deleting")
+    hop_wait_instance_terminated if is_runner? && aws_instance
     client = vm.location.location_credential_aws.client(retry_limit: 0)
 
     if aws_instance
@@ -419,6 +421,17 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     Clog.emit("AWS throttled instance termination", {aws_throttled_instance_termination: {vm: vm.ubid, location: vm.location.name, error_message: e.message}})
     register_deadline(nil, 10 * 60, allow_extension: 60 * 60, message: "finish destroying")
     nap rand(30..90)
+  end
+
+  label def wait_instance_terminated
+    when_instance_terminated_set? do
+      aws_instance.destroy
+      final_clean_up
+      pop "vm destroyed"
+    end
+
+    register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying")
+    nap 5 * 60
   end
 
   label def cleanup_roles
