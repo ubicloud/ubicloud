@@ -370,6 +370,22 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
       PostgresServer.incr_refresh_certificates(server_ids_dataset)
     end
 
+    when_upgrade_client_roots_set? do
+      decr_upgrade_client_roots
+      root_1 = OpenSSL::X509::Certificate.new(postgres_resource.client_root_cert_1)
+      curve = root_1.public_key.group.curve_name
+      not_after = Time.now + PostgresResource::CLIENT_SIGNING_LEAD + 60 * 60 * 24
+      if curve != "secp384r1" && root_1.not_after > not_after
+        # Root 1, reissued to expire early, hands signing to root 2 in a day
+        # and leaves ca.crt once what it signed has expired.
+        postgres_resource.client_root_cert_1 = Util.reissue_certificate(postgres_resource.client_root_cert_1, postgres_resource.client_root_cert_key_1, not_after:)
+        postgres_resource.client_root_cert_2, postgres_resource.client_root_cert_key_2 = Util.create_root_certificate(common_name: "#{postgres_resource.ubid} Client Certificate Authority", duration: 60 * 60 * 24 * 365 * 5)
+        PostgresServer.incr_refresh_certificates(server_ids_dataset)
+      else
+        Clog.emit("Postgres client roots left alone", {postgres_client_roots_left_alone: {resource: postgres_resource.ubid, root_1_curve: curve, root_1_not_after: root_1.not_after}})
+      end
+    end
+
     refresh = false
     if OpenSSL::X509::Certificate.new(postgres_resource.send(use_publicly_signed_certificates? ? :client_cert : :server_cert)).not_after < Time.now + 60 * 60 * 24 * 30
       refresh = true
@@ -487,6 +503,9 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
       refresh = true
     end
     when_refresh_certificates_set? do
+      refresh = true
+    end
+    when_upgrade_client_roots_set? do
       refresh = true
     end
     if refresh

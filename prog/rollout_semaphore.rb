@@ -10,7 +10,7 @@ class Prog::RolloutSemaphore < Prog::Base
     KubernetesCluster => [:install_csi],
     LoadBalancer => [:rewrite_dns_records, :refresh_cert, :update_load_balancer],
     Page => [:resolve, :retrigger],
-    PostgresResource => [:refresh_dns_record, :refresh_certificates],
+    PostgresResource => [:refresh_dns_record, :refresh_certificates, :upgrade_client_roots],
     PostgresServer => [:install_rhizome, :configure, :configure_logs, :configure_metrics, :refresh_walg_credentials],
     Vm => [:update_firewall_rules, :restart],
     VmHost => [:patch, :enable_csum_guard, :disable_csum_guard, :enable_ktls_guard, :disable_ktls_guard, :enable_veth_gro, :disable_veth_gro, :upgrade_ubiblk, :configure_metrics, :configure_storage_trim, :configure_log_limits, :enable_packet_loss_probe, :disable_packet_loss_probe],
