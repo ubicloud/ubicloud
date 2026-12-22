@@ -700,6 +700,18 @@ RSpec.describe Vm do
       expect(json["ib_devices"]).to eq([["19:00.0", 101, 104]])
     end
 
+    it "lists the devices by slot, whatever order they are stored in" do
+      project.set_ff_infiniband(true)
+      [["f2:00.0", 147, "ef:00.0", 144], ["1c:00.0", 104, "19:00.0", 101], ["9d:00.0", 217, "9a:00.0", 214]].each do |gpu_slot, gpu_group, nic_slot, nic_group|
+        gpu = PciDevice.create(vm_host_id: vmh.id, vm_id: vm.id, slot: gpu_slot, device_class: "0302", vendor: "10de", device: "3182", numa_node: 0, iommu_group: gpu_group)
+        PciDevice.create(vm_host_id: vmh.id, vm_id: vm.id, slot: nic_slot, device_class: "0207", vendor: "15b3", device: "1023", numa_node: 0, iommu_group: nic_group, gpu_id: gpu.id)
+      end
+
+      json = JSON.parse(vm.params_json)
+      expect(json["pci_devices"]).to eq([["1c:00.0", 104], ["9d:00.0", 217], ["f2:00.0", 147]])
+      expect(json["ib_devices"]).to eq([["19:00.0", 101, 104], ["9a:00.0", 214, 217], ["ef:00.0", 144, 147]])
+    end
+
     it "does not append the serial console for non-runner vms" do
       expect(JSON.parse(vm.params_json)["append_serial_console"]).to be false
     end
