@@ -106,31 +106,43 @@ RSpec.describe Prog::Vm::Aws::TerminateInstances do
       expect(vm2.strand.reload.schedule).to be <= Time.now
     end
 
-    it "terminates waiting instances in batches of 100" do
-      vms = waiting_vms(101, location:)
+    it "terminates waiting instances in batches of the configured size" do
+      expect(Config).to receive(:aws_terminate_instances_batch_size).and_return(2)
+      vms = waiting_vms(3, location:)
       instance_ids = vms.map { it.aws_instance.instance_id }
 
       expect { nx.terminate }.to hop("wait", nap: 10)
 
-      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([100, 1])
+      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([2, 1])
       expect(client.api_requests.flat_map { it[:params][:instance_ids] }).to match_array(instance_ids)
-      expect(Semaphore.where(name: "instance_terminated").count).to eq(101)
+      expect(Semaphore.where(name: "instance_terminated").count).to eq(3)
+    end
+
+    it "clamps the configured batch size to at least one" do
+      expect(Config).to receive(:aws_terminate_instances_batch_size).and_return(0)
+      waiting_vms(2, location:)
+
+      expect { nx.terminate }.to hop("wait", nap: 10)
+
+      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([1, 1])
+      expect(Semaphore.where(name: "instance_terminated").count).to eq(2)
     end
 
     it "stays in terminate while instances are left after a throttle" do
-      vms = waiting_vms(101, location:)
+      expect(Config).to receive(:aws_terminate_instances_batch_size).and_return(2)
+      vms = waiting_vms(3, location:)
       client.stub_responses(:terminate_instances, [{}, "RequestLimitExceeded"])
       expect(Clog).to receive(:emit)
-        .with("AWS instance termination failed", hash_including(aws_instance_termination_failed: hash_including(location: "us-west-2", waiting: 101)))
+        .with("AWS instance termination failed", hash_including(aws_instance_termination_failed: hash_including(location: "us-west-2", waiting: 3)))
         .and_call_original
       expect(Clog).to receive(:emit)
-        .with("AWS instances terminated", {aws_instances_terminated: {count: 100}})
+        .with("AWS instances terminated", {aws_instances_terminated: {count: 2}})
         .and_call_original
 
       expect { nx.terminate }.to hop("terminate", nap: 10)
 
-      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([100, 1])
-      expect(Semaphore.where(name: "instance_terminated").count).to eq(100)
+      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([2, 1])
+      expect(Semaphore.where(name: "instance_terminated").count).to eq(2)
       expect(vms.last.strand.semaphores_dataset.where(name: "instance_terminated").count).to eq(0)
     end
 
@@ -203,7 +215,8 @@ RSpec.describe Prog::Vm::Aws::TerminateInstances do
     end
 
     it "stops starting new batches once the pass budget is spent" do
-      vms = waiting_vms(101, location:)
+      expect(Config).to receive(:aws_terminate_instances_batch_size).and_return(2)
+      vms = waiting_vms(3, location:)
       now = Time.now
       expect(Time).to receive(:now).at_least(:once) { now }
       advance_clock = ->(_) do
@@ -214,8 +227,8 @@ RSpec.describe Prog::Vm::Aws::TerminateInstances do
 
       expect { nx.terminate }.to hop("terminate", nap: 10)
 
-      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([100])
-      expect(Semaphore.where(name: "instance_terminated").count).to eq(100)
+      expect(client.api_requests.map { it[:params][:instance_ids].size }).to eq([2])
+      expect(Semaphore.where(name: "instance_terminated").count).to eq(2)
       expect(vms.last.strand.semaphores_dataset.where(name: "instance_terminated").count).to eq(0)
     end
 
