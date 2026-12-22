@@ -424,7 +424,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   def support_alien?
-    label_data["vcpus"] <= 30 && (label_data["vcpus"] > 2 || !x64?)
+    label_data["vcpus"] <= 30
   end
 
   def alien_allowed?
