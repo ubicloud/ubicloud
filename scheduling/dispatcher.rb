@@ -43,21 +43,11 @@ class Scheduling::Dispatcher
     # Hash of currently executing strands.  This can be accessed by
     # multiple threads concurrently, so access is protected via a mutex.
     @current_strands = {}
-    # Mutex for current strands
+    # Mutex for current_strands
     @mutex = Mutex.new
 
-    # Set configured limits on pool size. This will raise if the maximum number
-    # of threads is lower than the minimum.
+    # Set configured limits on pool size.
     pool_size = pool_size.clamp(Config.dispatcher_min_threads, Config.dispatcher_max_threads)
-
-    needed_db_connections = 1
-    needed_db_connections += 1 if partition_number
-    needed_db_connections += 1 if Config.control_plane_metrics_report_enabled
-    # Ensure thread pool size is sane.  It needs to be at least 1, we cannot
-    # use more threads than database connections (db_pool_respirate - 1),
-    # and we need separate database connections for the scan thread, the
-    # repartition thread, and the metrics reporter thread.
-    pool_size = pool_size.clamp(1, Config.db_pool_respirate - 1 - needed_db_connections)
 
     # The queue size is 4 times the size of the thread pool by default, as that should
     # ensure that for a busy thread pool, there are always strands to run.
@@ -114,12 +104,12 @@ class Scheduling::Dispatcher
       # Handles repartitioning when new partitions show up or old partitions
       # go stale.
       @repartitioner = Repartitioner.new(partition_number:, channel: :respirate,
-        max_partition: 256, dispatcher: self, listen_timeout:,
+        max_partition: 1024, dispatcher: self, listen_timeout:,
         recheck_seconds:, stale_seconds:)
 
       # The thread that listens for changes in the number of respirate processes
       # and adjusts the partition range accordingly.
-      @repartition_thread = Thread.new { handle_disconnects("unexpected respirate repartition thread failure", db: @repartitioner.db) { @repartitioner.listen } }
+      @repartition_thread = Thread.new { handle_disconnects("unexpected respirate repartition thread failure") { @repartitioner.listen } }
     else
       # Setup an unpartitioned prepared statement.
       # This method is called implicitly with the appropriate partition when
@@ -165,36 +155,16 @@ class Scheduling::Dispatcher
 
   # Handle database disconnects by retrying the block. If a disconnect
   # or connect after disconnect error is raised, sleep for 1-2 seconds
-  # (randomized to prevent the thundering herd) and retry. Disconnects
-  # are very rare and likely only due to a restart of the database.
+  # (randomized to prevent the thundering herd) and retry.
   #
   # This does not use exponential backoff, but a 1-2 second sleep per thread
   # results in about 15 connection attempts per second per production respirate
   # process (with 20 strand threads) while the database is down, which is reasonable.
   #
-  # Normally, Sequel handles removing disconnected connections from the connection
-  # pool automatically.  The reason for this code is that respirate uses coarse
-  # connection checkoutsm as there isn't a reason for fine grained connection
-  # checkouts. The reasons for this are:
-  #
-  # * Most respirate threads that use a database connection are strand threads
-  #   * Strand threads run inside a transaction
-  #   * The connection needs to be checked out for the entire transaction
-  # * The repartition thread uses LISTEN on a connection
-  #   * The requires a connection checked out for the entire thread.
-  # * The main (scan) thread could use fine grained checkouts, but since it
-  #   is the only thread that could use them, there is no benefit compared to
-  #   checking out a connection for the entire runtime of the thread.
-  #
-  # When using coarse grained checkouts, you need to handle and retry on
-  # disconnect outside of the DB.synchronize block. If you attempt to do it
-  # inside the DB.synchronize block (such as by the rescue in #run_strand), the
-  # disconnected connections are not removed from the connection pool, and all
-  # further database access inside the DB.synchronize block will fail.
-  def handle_disconnects(msg, db:)
-    db.synchronize do
-      yield
-    end
+  # Note that Sequel handles removing disconnected connections from the connection
+  # pool automatically. This handles repeats the passed block for every disconnect.
+  def handle_disconnects(msg)
+    yield
   rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError
     sleep(1 + rand)
     retry
@@ -237,7 +207,6 @@ class Scheduling::Dispatcher
       end
 
       ds = ds.where(id: strand_id_range)
-      Clog.emit("respirate repartitioning", {partition: strand_id_range})
     else
       @old_strand_pl = nil
     end
@@ -418,7 +387,7 @@ class Scheduling::Dispatcher
       start_queue:,
       finish_queue:,
       apoptosis_thread: Thread.new { apoptosis_thread(start_queue, finish_queue) },
-      strand_thread: Thread.new { handle_disconnects("unexpected respirate strand thread error", db: DB) { strand_thread(strand_queue, start_queue, finish_queue) } },
+      strand_thread: Thread.new { handle_disconnects("unexpected respirate strand thread error") { strand_thread(strand_queue, start_queue, finish_queue) } },
     }
   end
 

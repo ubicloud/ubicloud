@@ -265,18 +265,22 @@ end
 
 desc "Run respirate smoke tests"
 task :respirate_smoke_test do
-  # not partitioned, 1 process
-  sh(RbConfig.ruby, "spec/respirate_smoke_test.rb")
+  %w[1 2].each do |num_workers|
+    env = {"RESPIRATE_NUM_WORKERS" => num_workers}
 
-  # not partitioned, 8 processes
-  sh(RbConfig.ruby, "spec/respirate_smoke_test.rb", "1", "8")
+    # not partitioned, 1 process
+    sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb")
 
-  # 8-way partition, 8 processes
-  sh(RbConfig.ruby, "spec/respirate_smoke_test.rb", "8")
+    # not partitioned, 8 processes
+    sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb", "1", "8")
 
-  # 8-way partition, but only 7 processes. This simulates a crash/apoptosis
-  # in a respirate process, checking that other processes pick up the slack.
-  sh(RbConfig.ruby, "spec/respirate_smoke_test.rb", "8", "7")
+    # 8-way partition, 8 processes
+    sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb", "8")
+
+    # 8-way partition, but only 7 processes. This simulates a crash/apoptosis
+    # in a respirate process, checking that other processes pick up the slack.
+    sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb", "8", "7")
+  end
 end
 
 desc "Report associations that can be removed and association options that should be added"
