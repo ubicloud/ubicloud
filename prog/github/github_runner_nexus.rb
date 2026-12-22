@@ -541,13 +541,13 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     if project.reputation == "limited"
       ControlPlaneMetrics.count_runner_admission(decision: "limited_reputation")
       Clog.emit("not allowed because of limited reputation", {limited_reputation: {label: github_runner.label, repository_name: github_runner.repository_name}})
-      nap rand(5..15)
+      nap rand(30..90)
     end
 
     if project.get_ff_hard_runner_concurrency_limit
       ControlPlaneMetrics.count_runner_admission(decision: "hard_concurrency_limit")
       Clog.emit("not allowed because of hard concurrency limit", {hard_concurrency_limit: {label: github_runner.label, repository_name: github_runner.repository_name}})
-      nap rand(5..15)
+      nap rand(30..90)
     end
 
     # check utilization, if it's high, wait for it to go down. Some hosts run
@@ -584,7 +584,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         unless aws_spill_capacity_available?
           ControlPlaneMetrics.count_runner_admission(decision: "spill_capacity_exceeded")
           Clog.emit("not allowed because of high utilization and spill capacity exceeded", {exceeded_spill_capacity: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-          nap rand(5..15)
+          nap rand(30..90)
         end
 
         ControlPlaneMetrics.count_runner_admission(decision: "spilled_over")
@@ -595,7 +595,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
       ControlPlaneMetrics.count_runner_admission(decision: "high_utilization")
       Clog.emit("not allowed because of high utilization", {reached_concurrency_limit: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-      nap rand(5..15)
+      nap rand(30..90)
     end
 
     if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
@@ -633,7 +633,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     usable_slots = slots * (0.5 + 0.5 * [waited / 3600, 1].min)
     hop_allocate_vm if Vm.where(location_id: Location::GITHUB_RUNNERS_ID, arch:, vm_host_id: nil).count < usable_slots
 
-    nap rand(10..20)
+    nap rand(20..40)
   end
 
   label def allocate_vm

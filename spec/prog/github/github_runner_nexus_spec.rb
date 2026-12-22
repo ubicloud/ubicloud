@@ -1009,7 +1009,8 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     context "when standard runner" do
       it "waits if standard utilization is high" do
         expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
-        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("high_utilization") }.by(1)
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(60).and change { admissions("high_utilization") }.by(1)
       end
 
       it "allocates without spilling over if standard utilization is below 90" do
@@ -1025,14 +1026,16 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
         project.update(reputation: "limited")
-        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("limited_reputation") }.by(1)
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(60).and change { admissions("limited_reputation") }.by(1)
       end
 
       it "waits if the project has a hard concurrency limit" do
         project.add_quota(quota_id: ProjectQuota.default_quotas["GithubRunnerVCpu"]["id"], value: 2)
         VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
         project.set_ff_hard_runner_concurrency_limit(true)
-        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("hard_concurrency_limit") }.by(1)
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(60).and change { admissions("hard_concurrency_limit") }.by(1)
       end
 
       it "waits if utilization is high and spill over enabled but not waited enough" do
@@ -1051,7 +1054,8 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(Config).to receive(:github_runner_aws_spill_vcpu_capacity).and_return(10)
         create_aws_vm(vcpus: 16)
 
-        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("spill_capacity_exceeded") }.by(1)
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(60).and change { admissions("spill_capacity_exceeded") }.by(1)
         expect(runner.spill_over_set?).to be(false)
       end
 
@@ -1335,8 +1339,8 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
     it "naps for a fixed interval regardless of waiting time" do
       runner.update(created_at: now - 3600)
       4.times { create_vm(location_id: Location::GITHUB_RUNNERS_ID, name: "queued-vm-#{it}") }
-      expect(nx).to receive(:rand).with(10..20).and_return(15)
-      expect { nx.wait_allocation_slot }.to nap(15)
+      expect(nx).to receive(:rand).with(20..40).and_return(30)
+      expect { nx.wait_allocation_slot }.to nap(30)
     end
   end
 
