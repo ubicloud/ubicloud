@@ -27,6 +27,8 @@ class VmSetup
   RUNNER_METRICS_AGENT_ROOT = "/opt/runner-metrics"
   NUMA_NODE_PREALLOC_THREADS = 16
   IB_MIN_QEMU_VERSION = "11.2"
+  IOMMUFD_MIN_QEMU_VERSION = "11.1"
+  IOMMUFD_MIN_KERNEL_VERSION = "6.19"
 
   def initialize(vm_name, hugepages: true, hypervisor: "ch", ch_version: nil, firmware_version: nil, append_serial_console: false, ib_devices: [], runner_metrics: false, numa_nodes: [])
     @vm_name = vm_name
@@ -81,6 +83,7 @@ class VmSetup
     hugepages(mem_gib)
     storage(storage_params, storage_secrets, false)
     prepare_gpus(pci_devices, gpu_partition_id)
+    allow_iommufd(pci_devices)
     start_systemd_unit
     update_via_routes(nics)
 
@@ -734,12 +737,20 @@ DNSMASQ_CONF
       gpus.each { |bdf, _| bind_driver(bdf, "vfio-pci") }
     end
 
-    if @ib_devices.empty?
-      gpus.map { |_, iommu_group| iommu_group }.uniq.each { |iommu_group| chown_vfio(iommu_group) }
-    else
-      File.chown(nil, Etc.getgrnam("kvm").gid, "/dev/iommu")
-      (pci_devices + @ib_devices).each { |bdf, _| chown_vfio_device(bdf) }
-    end
+    (gpus + @ib_devices).map { |_, iommu_group| iommu_group }.uniq.each { |iommu_group| chown_vfio(iommu_group) }
+  end
+
+  def allow_iommufd(pci_devices)
+    return unless iommufd?(pci_devices)
+
+    File.chown(nil, Etc.getgrnam("kvm").gid, "/dev/iommu")
+    (pci_devices + @ib_devices).each { |bdf, _| chown_vfio_device(bdf) }
+  end
+
+  def iommufd?(pci_devices)
+    @hypervisor == "qemu" && !pci_devices.empty? &&
+      qemu_version >= Gem::Version.new(IOMMUFD_MIN_QEMU_VERSION) &&
+      kernel_version >= Gem::Version.new(IOMMUFD_MIN_KERNEL_VERSION)
   end
 
   def install_systemd_unit(max_vcpus, cpu_topology, mem_gib, storage_params, nics, pci_devices, slice_name, cpu_percent_limit, boot_image)
@@ -836,6 +847,7 @@ DNSMASQ_SERVICE
       boot_image: boot_image,
     )
 
+    allow_iommufd(pci_devices)
     vp.write_systemd_service(vm_service)
 
     r "systemctl daemon-reload"
@@ -1053,12 +1065,10 @@ VCPU_PIN_SERVICE
     unpaired = @ib_devices.reject { |_, _, gpu_group| pci_devices.any? { |_, g| g == gpu_group } }
     fail "BUG: no GPU for #{unpaired.map(&:first).join(", ")}" unless unpaired.empty?
 
-    iommufd_parts = []
-    unless @ib_devices.empty?
-      check_qemu_version_for_ib
-      iommufd_parts << "-object iommufd,id=iommufd0"
-      vfio_options = ",rombar=0,iommufd=iommufd0"
-    end
+    check_qemu_version_for_ib unless @ib_devices.empty?
+    use_iommufd = iommufd?(pci_devices)
+    iommufd_parts = use_iommufd ? ["-object iommufd,id=iommufd0"] : []
+    vfio_options = "#{",rombar=0" unless @ib_devices.empty?}#{",iommufd=iommufd0" if use_iommufd}"
 
     guest_node_by_slot = @numa_nodes.each_with_index.flat_map { |node, guest_node| node.fetch("pci_devices").map { |slot| [slot, guest_node] } }.to_h
     expander_parts = @numa_nodes.each_index.map { |guest_node| "-device pxb-pcie,id=pxb#{guest_node},bus_nr=#{64 * (guest_node + 1)},numa_node=#{guest_node},bus=pcie.0" }
@@ -1115,8 +1125,15 @@ VCPU_PIN_SERVICE
   end
 
   def check_qemu_version_for_ib
-    version = r(qemu_binary, "--version")[/version (\d+(\.\d+)+)/, 1]
-    fail "VMs with InfiniBand need QEMU #{IB_MIN_QEMU_VERSION} or later, but the host has #{version}" if Gem::Version.new(version) < Gem::Version.new(IB_MIN_QEMU_VERSION)
+    fail "VMs with InfiniBand need QEMU #{IB_MIN_QEMU_VERSION} or later, but the host has #{qemu_version}" if qemu_version < Gem::Version.new(IB_MIN_QEMU_VERSION)
+  end
+
+  def qemu_version
+    @qemu_version ||= Gem::Version.new(r(qemu_binary, "--version")[/version (\d+(\.\d+)+)/, 1])
+  end
+
+  def kernel_version
+    @kernel_version ||= Gem::Version.new(r("uname -r")[/\A\d+\.\d+/])
   end
 
   def qemu_numa_parts(mem_gib)
