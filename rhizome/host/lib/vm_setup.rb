@@ -26,6 +26,7 @@ class VmSetup
   RUNNER_METRICS_DISK_PCI_SLOT = 30
   RUNNER_METRICS_AGENT_ROOT = "/opt/runner-metrics"
   NUMA_NODE_PREALLOC_THREADS = 16
+  IB_MIN_QEMU_VERSION = "11.2"
 
   def initialize(vm_name, hugepages: true, hypervisor: "ch", ch_version: nil, firmware_version: nil, append_serial_console: false, ib_devices: [], runner_metrics: false, numa_nodes: [])
     @vm_name = vm_name
@@ -733,7 +734,12 @@ DNSMASQ_CONF
       gpus.each { |bdf, _| bind_driver(bdf, "vfio-pci") }
     end
 
-    (gpus + @ib_devices).map { |_, iommu_group| iommu_group }.uniq.each { |iommu_group| chown_vfio(iommu_group) }
+    if @ib_devices.empty?
+      gpus.map { |_, iommu_group| iommu_group }.uniq.each { |iommu_group| chown_vfio(iommu_group) }
+    else
+      File.chown(nil, Etc.getgrnam("kvm").gid, "/dev/iommu")
+      (pci_devices + @ib_devices).each { |bdf, _| chown_vfio_device(bdf) }
+    end
   end
 
   def install_systemd_unit(max_vcpus, cpu_topology, mem_gib, storage_params, nics, pci_devices, slice_name, cpu_percent_limit, boot_image)
@@ -1047,6 +1053,13 @@ VCPU_PIN_SERVICE
     unpaired = @ib_devices.reject { |_, _, gpu_group| pci_devices.any? { |_, g| g == gpu_group } }
     fail "BUG: no GPU for #{unpaired.map(&:first).join(", ")}" unless unpaired.empty?
 
+    iommufd_parts = []
+    unless @ib_devices.empty?
+      check_qemu_version_for_ib
+      iommufd_parts << "-object iommufd,id=iommufd0"
+      vfio_options = ",rombar=0,iommufd=iommufd0"
+    end
+
     guest_node_by_slot = @numa_nodes.each_with_index.flat_map { |node, guest_node| node.fetch("pci_devices").map { |slot| [slot, guest_node] } }.to_h
     expander_parts = @numa_nodes.each_index.map { |guest_node| "-device pxb-pcie,id=pxb#{guest_node},bus_nr=#{64 * (guest_node + 1)},numa_node=#{guest_node},bus=pcie.0" }
 
@@ -1055,10 +1068,15 @@ VCPU_PIN_SERVICE
       root_port = "-device pcie-root-port,id=rp#{i},slot=#{i},chassis=#{i},bus=#{bus},hotplug=off"
       nics = @ib_devices.select { |_, _, gpu_group| gpu_group == iommu_group }
       if nics.empty?
-        [root_port, "-device vfio-pci,host=0000:#{bdf},bus=rp#{i},addr=0x0"]
+        [root_port, "-device vfio-pci,host=0000:#{bdf},bus=rp#{i},addr=0x0#{vfio_options}"]
       else
-        ["#{root_port},x-speed=64,x-width=16", "-device vfio-pci,host=0000:#{bdf},bus=rp#{i},addr=0x0.0,multifunction=on"] +
-          nics.map.with_index(1) { |(nic), fn| "-device vfio-pci,host=0000:#{nic},bus=rp#{i},addr=0x0.#{fn}" }
+        ports = [bdf, *nics.map(&:first)].flat_map.with_index do |device, port|
+          [
+            "-device pcie-downstream-port,id=dp#{i}-#{port},slot=#{port},chassis=#{100 + i},bus=up#{i},addr=0x#{port},hotplug=off,speed=64,width=16",
+            "-device vfio-pci,host=0000:#{device},bus=dp#{i}-#{port},addr=0x0#{vfio_options}",
+          ]
+        end
+        ["#{root_port},speed=32,width=16", "-device pcie-upstream-port,id=up#{i},bus=rp#{i},speed=32,width=16", *ports]
       end
     end.flatten
 
@@ -1082,14 +1100,23 @@ VCPU_PIN_SERVICE
   Slice=#{slice_name}
   NetworkNamespacePath=/var/run/netns/#{@vm_name}
 
-  ExecStart=qemu-system-#{Arch.render(x64: "x86_64", arm64: "aarch64")} \\
-  #{(kernel_parts + mem_parts + cpu_parts + disk_parts + net_parts + expander_parts + pci_parts + serial_parts + monitor_parts).join(" \\\n")}
+  ExecStart=#{qemu_binary} \\
+  #{(kernel_parts + mem_parts + cpu_parts + disk_parts + net_parts + iommufd_parts + expander_parts + pci_parts + serial_parts + monitor_parts).join(" \\\n")}
 
   KillSignal=SIGTERM
   TimeoutStopSec=30s
 
   #{footer}
     SERVICE
+  end
+
+  def qemu_binary
+    "qemu-system-#{Arch.render(x64: "x86_64", arm64: "aarch64")}"
+  end
+
+  def check_qemu_version_for_ib
+    version = r(qemu_binary, "--version")[/version (\d+(\.\d+)+)/, 1]
+    fail "VMs with InfiniBand need QEMU #{IB_MIN_QEMU_VERSION} or later, but the host has #{version}" if Gem::Version.new(version) < Gem::Version.new(IB_MIN_QEMU_VERSION)
   end
 
   def qemu_numa_parts(mem_gib)
@@ -1159,5 +1186,10 @@ VCPU_PIN_SERVICE
     uid = Etc.getpwnam(@vm_name).uid
     gid = Etc.getgrnam(@vm_name).gid
     File.chown(uid, gid, "/sys/kernel/iommu_groups/#{iommu_group}", "/dev/vfio/#{iommu_group}")
+  end
+
+  def chown_vfio_device(bdf)
+    name = Dir.children("/sys/bus/pci/devices/0000:#{bdf}/vfio-dev").first
+    File.chown(Etc.getpwnam(@vm_name).uid, Etc.getgrnam(@vm_name).gid, "/dev/vfio/devices/#{name}")
   end
 end
