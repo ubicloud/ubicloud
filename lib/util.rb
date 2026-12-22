@@ -64,7 +64,8 @@ module Util
     cert.serial = OpenSSL::BN.rand(128, 0)
     cert.subject = OpenSSL::X509::Name.parse(subject)
     cert.issuer = issuer_cert.subject
-    cert.not_before = Time.now
+    # Backdate: OpenSSL verifies with time(2), which can lag Time.now by a tick
+    cert.not_before = Time.now - 300
     cert.not_after = Time.now + duration
     cert.public_key = key
 
