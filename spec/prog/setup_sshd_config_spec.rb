@@ -82,7 +82,7 @@ RSpec.describe Prog::SetupSshdConfig do
   end
 
   describe "#record_host_keys" do
-    let(:known) { SshKey.generate.public_key }
+    let(:known) { SshKey.new(Ed25519::SigningKey.generate).public_key }
 
     it "records a host key the machine proves and returns to the caller" do
       sshable.update(host_keys: [known])
