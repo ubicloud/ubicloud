@@ -18,7 +18,7 @@ env = {
   "PORT" => "8081",
   "WEB_CONCURRENCY" => num_workers.to_s,
   "DYNO" => "web.0",
-  "PUMA_WORKER_REFRESH_DEADLINE" => (num_workers / 60.0).to_s,
+  "PUMA_WORKER_REFRESH_DEADLINE" => (num_workers / 30.0).to_s,
 }
 
 Open3.popen3(env, "bundle", "exec", "puma", "-C", "puma_config.rb") do |stdin, stdout, stderr, wait_thr|
