@@ -3,7 +3,7 @@
 class Prog::Vm::Aws::Nexus < Prog::Base
   subject_is :vm, :aws_instance
   frame_reader :alternative_families, :nested_virtualization, :private_subnet_id, :required_availability_zone, :use_eip, :create_network_interface, :swap_size_bytes
-  frame_accessor :unsupported_azs, :exclude_availability_zones, :use_separate_management_nic, :ssh_port_open
+  frame_accessor :unsupported_azs, :exclude_availability_zones, :use_separate_management_nic, :ssh_port_open, :boot_hang_reboots
 
   NETWORKD_DROPINS = <<~SCRIPT
     mkdir -p /etc/systemd/network/10-netplan-mgmt-nic.network.d
@@ -13,6 +13,10 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     CONF
   SCRIPT
 
+  # Seconds in wait_sshable before each reboot of an unreachable, impaired
+  # instance. A reboot re-enters the label, which restarts the count.
+  BOOT_HANG_REBOOT_WAITS = [3 * 60, 6 * 60].freeze
+
   def before_destroy
     register_deadline(nil, 5 * 60, message: "finish destroying")
     vm.active_billing_records.each(&:finalize)
@@ -20,7 +24,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
 
   label def start
     nap 1 unless vm.nics.all? { it.strand.label == "wait" }
-    register_deadline("wait", 10 * 60, message: "finish setup")
+    register_deadline("wait", 15 * 60, message: "finish setup")
     # Cloudwatch is not needed for runner instances
     hop_create_instance if is_runner?
 
@@ -327,7 +331,29 @@ class Prog::Vm::Aws::Nexus < Prog::Base
 
       begin
         Socket.tcp(addr.to_s, 22, connect_timeout: 0.5) {}
+      rescue Errno::ECONNREFUSED
+        # The guest refused, so it booted. EC2 can report it impaired for minutes after.
+        nap 1
       rescue SystemCallError
+        reboots = boot_hang_reboots || 0
+        if (wait = BOOT_HANG_REBOOT_WAITS[reboots]) && Time.now - Time.new(frame["last_label_changed_at"]) > wait
+          instance_id = aws_instance.instance_id
+          begin
+            status = client.describe_instance_status(instance_ids: [instance_id]).instance_statuses.first&.dig(:instance_status, :status)
+            nap 15 unless status == "impaired"
+
+            client.reboot_instances(instance_ids: [instance_id])
+          rescue Aws::EC2::Errors::UnauthorizedOperation
+            Clog.emit("not permitted to recover aws instance with a hung boot", [vm, {boot_hang_reboot_unauthorized: {vm_ubid: vm.ubid, instance_id:}}])
+            self.boot_hang_reboots = BOOT_HANG_REBOOT_WAITS.size
+            nap 1
+          end
+
+          register_deadline("wait", 15 * 60, message: "finish setup", allow_extension: true) if reboots == 0
+          self.boot_hang_reboots = reboots + 1
+          Clog.emit("rebooting aws instance with a hung boot", [vm, {boot_hang_reboot: {vm_ubid: vm.ubid, instance_id:, reboot: reboots + 1}}])
+          hop_wait_sshable
+        end
         nap 1
       end
     end
