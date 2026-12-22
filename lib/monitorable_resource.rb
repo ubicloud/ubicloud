@@ -115,9 +115,9 @@ class MonitorableResource
         end
         begin
           new_session = @resource.init_health_monitor_session
-        rescue *Sshable::SSH_CONNECTION_ERRORS
+        rescue Net::SSH::AuthenticationFailed, *Sshable::SSH_CONNECTION_ERRORS
           # Drop session so next monitor cycle reinits via open_resource_session,
-          # which tracks persistent failures.
+          # which tracks persistent connection failures.
           @session = nil
           raise
         end
