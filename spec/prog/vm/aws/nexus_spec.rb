@@ -1310,6 +1310,59 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       expect { nx.destroy }.to nap(30..90)
       expect(Time.new(nx.deadline_at)).to eq(first_throttle + 60 * 60)
     end
+
+    it "hands a runner over to the batch terminator" do
+      vm.update(unix_user: "runneradmin")
+      aws_instance
+      expect { nx.destroy }.to hop("wait_instance_terminated")
+      expect(aws_instance).to exist
+      expect(vm.reload.values[:display_state]).to eq("deleting")
+      expect(Aws::EC2::Client).not_to have_received(:new)
+    end
+  end
+
+  describe "#wait_instance_terminated" do
+    it "extends the deadline and naps while waiting for termination" do
+      st
+      now = Time.now.floor
+      expect(Time).to receive(:now).at_least(:once) { now }
+      expect { nx.wait_instance_terminated }.to nap(5 * 60)
+      expect(Time.new(st.stack.first["deadline_at"])).to eq(now + 15 * 60)
+
+      now += 14 * 60
+      expect { nx.wait_instance_terminated }.to nap(5 * 60)
+      expect(Time.new(st.stack.first["deadline_at"])).to eq(now + 15 * 60)
+      expect(st.stack.first["deadline_target"]).to be_nil
+    end
+
+    it "destroys the aws_instance row, detaches nics, and exits when terminated" do
+      aws_instance
+      nics = vm.nics
+      expect(nics).not_to be_empty
+      nx.incr_instance_terminated
+
+      expect { nx.wait_instance_terminated }.to exit({"msg" => "vm destroyed"})
+
+      expect(aws_instance).not_to exist
+      expect(vm.exists?).to be false
+      nics.each do |nic|
+        expect(nic.reload.vm_id).to be_nil
+        expect(Semaphore.where(strand_id: nic.id, name: "destroy").count).to eq(1)
+      end
+      expect(client.api_requests).to be_empty
+      expect(destroy_client.api_requests).to be_empty
+    end
+
+    it "keeps waiting when a second destroy semaphore is set" do
+      aws_instance
+      st.update(label: "wait_instance_terminated")
+      Semaphore.incr(st.id, :destroying)
+      vm.incr_destroy
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Nap)
+      expect(st.reload.label).to eq("wait_instance_terminated")
+      expect(aws_instance).to exist
+    end
   end
 
   describe "#final_clean_up" do

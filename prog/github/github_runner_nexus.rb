@@ -1040,7 +1040,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   label def wait_vm_destroy
     unless vm.nil?
-      # The VM strand has its own destroy deadline, so a stuck VM pages once.
+      # The VM strand has its own destroy deadline, so a stuck VM pages.
+      # AWS runners are paged by Vm::Aws::TerminateInstances instead.
       register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying")
       nap 10
     end
