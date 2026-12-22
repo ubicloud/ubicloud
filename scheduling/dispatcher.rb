@@ -218,6 +218,8 @@ class Scheduling::Dispatcher
     ds = Strand
       .where(Sequel[:lease] < Sequel::CURRENT_TIMESTAMP)
       .where(exitval: nil)
+      # bin/aws-instance-terminator runs this strand; respirate is the fallback.
+      .exclude(Sequel.&({id: Prog::Vm::Aws::TerminateInstances::STRAND_ID}, Sequel[:schedule] > Sequel::CURRENT_TIMESTAMP - Sequel.cast("30 seconds", :interval)))
       .order_by(:schedule)
       .limit(@queue_size)
       .select(:id, :schedule, :lease)

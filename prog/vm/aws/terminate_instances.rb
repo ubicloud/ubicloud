@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Prog::Vm::Aws::TerminateInstances < Prog::Base
+  STRAND_ID = UBID.parse("staws1nstanceterm1natezzzz").to_uuid.freeze
   BATCH_SIZE = 100
   PASS_BUDGET = 20
 
