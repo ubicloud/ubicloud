@@ -422,6 +422,15 @@ ensure
   File.delete(by_path) if File.file?(by_path)
 end
 
+namespace :assets do
+  desc "Update assets file timestamp to ensure deployments pick up changes"
+  task :precompile do
+    require_relative "loader"
+    require_relative "clover"
+    Clover.compile_assets
+  end
+end
+
 namespace :linter do
   desc "Run Rubocop"
   task :rubocop do
