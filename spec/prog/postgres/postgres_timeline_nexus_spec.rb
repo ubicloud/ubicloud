@@ -602,7 +602,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       sshable = nx.postgres_timeline.leader.vm.sshable
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check take_postgres_backup").and_return("NotStarted").ordered
       expect(sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return((200 * 1024 * 1024).to_s).ordered
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: true, stdin: nil}).ordered
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: :on_error_or_slow, stdin: nil}).ordered
 
       expect(Clog).to receive(:emit).with("Started postgres backup", [instance_of(PostgresTimeline), {backup_server: server.ubid, backup_from_standby: false}]).and_call_original
 
@@ -645,7 +645,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       def expect_backup_started_on_standby
         standby_sshable = cached_standby.vm.sshable
         expect(standby_sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return((100 * 1024 * 1024).to_s)
-        expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup-standby 18 25", {log: true, stdin: nil})
+        expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup-standby 18 25", {log: :on_error_or_slow, stdin: nil})
         standby_sshable
       end
 
@@ -691,7 +691,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
         postgres_timeline.update(backup_inprogress_server_id: PostgresServer.generate_uuid)
         expect(leader_sshable).to receive(:_cmd).with("common/bin/daemonizer2 check take_postgres_backup").and_return("NotStarted").ordered
         expect(leader_sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return("0").ordered
-        expect(leader_sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: true, stdin: nil}).ordered
+        expect(leader_sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: :on_error_or_slow, stdin: nil}).ordered
         expect(Clog).to receive(:emit).with("Started postgres backup", [instance_of(PostgresTimeline), {backup_server: server.ubid, backup_from_standby: false}]).and_call_original
 
         expect { nx.take_backup }.to nap(60)
@@ -704,7 +704,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
         expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check take_postgres_backup").and_return("Failed").ordered
         expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean take_postgres_backup").ordered
         expect(sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return("0").ordered
-        expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: true, stdin: nil}).ordered
+        expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: :on_error_or_slow, stdin: nil}).ordered
 
         expect { nx.take_backup }.to nap(60)
         expect(postgres_timeline.reload.backup_inprogress_server_id).to eq(server.id)
@@ -728,7 +728,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       sshable = nx.postgres_timeline.leader.vm.sshable
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check take_postgres_backup").and_return("NotStarted").ordered
       expect(sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return((200 * 1024 * 1024).to_s).ordered
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 idle", {log: true, stdin: nil}).ordered
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 idle", {log: :on_error_or_slow, stdin: nil}).ordered
 
       expect { nx.take_backup }.to nap(60)
     end
@@ -738,7 +738,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       allow(nx.postgres_timeline).to receive(:walg_optimized_config_enabled?).and_return(false)
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check take_postgres_backup").and_return("NotStarted").ordered
       expect(sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return((200 * 1024 * 1024).to_s).ordered
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18", {log: true, stdin: nil}).ordered
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18", {log: :on_error_or_slow, stdin: nil}).ordered
 
       expect { nx.take_backup }.to nap(60)
     end
@@ -748,7 +748,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check take_postgres_backup").and_return("Failed").ordered
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean take_postgres_backup").ordered
       expect(sshable).to receive(:_cmd).with("df --output=used /dat | tail -n 1").and_return("0").ordered
-      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: true, stdin: nil}).ordered
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run take_postgres_backup sudo postgres/bin/take-backup 18 25", {log: :on_error_or_slow, stdin: nil}).ordered
 
       expect { nx.take_backup }.to nap(60)
     end

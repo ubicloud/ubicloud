@@ -250,8 +250,8 @@ RSpec.describe Prog::DownloadBootImage do
     end
 
     it "retries downloading images if failed less than 10 times" do
-      expect(sshable).to receive(:_cmd).with("cat var/log/download_my-image_20230303.stderr || true")
-      expect(sshable).to receive(:_cmd).with("cat var/log/download_my-image_20230303.stdout || true")
+      expect(sshable).to receive(:_cmd).with("cat var/log/download_my-image_20230303.stderr || true", log: true)
+      expect(sshable).to receive(:_cmd).with("cat var/log/download_my-image_20230303.stdout || true", log: true)
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer --check download_my-image_20230303").and_return("Failed")
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer --clean download_my-image_20230303")
       expect { dbi.download }.to nap(15)
