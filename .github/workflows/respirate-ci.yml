@@ -11,22 +11,28 @@ on:
     paths:
       - '.tool-versions'
       - 'bin/respirate'
+      - 'bin/aws-instance-terminator'
       - 'lib/repartitioner.rb'
       - 'scheduling/dispatcher.rb'
       - 'model/strand.rb'
       - 'prog/test.rb'
+      - 'prog/vm/aws/terminate_instances.rb'
       - 'spec/respirate_smoke_test.rb'
+      - 'spec/aws_instance_terminator_smoke_test.rb'
       - '.github/workflows/respirate-ci.yml'
       - '.github/actions/setup-clover/action.yml'
   pull_request:
     paths:
       - '.tool-versions'
       - 'bin/respirate'
+      - 'bin/aws-instance-terminator'
       - 'lib/repartitioner.rb'
       - 'scheduling/dispatcher.rb'
       - 'model/strand.rb'
       - 'prog/test.rb'
+      - 'prog/vm/aws/terminate_instances.rb'
       - 'spec/respirate_smoke_test.rb'
+      - 'spec/aws_instance_terminator_smoke_test.rb'
       - '.github/workflows/respirate-ci.yml'
       - '.github/actions/setup-clover/action.yml'
 

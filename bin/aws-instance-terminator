@@ -1,0 +1,48 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Polls the AWS instance terminator strand and runs it outside the respirate
+# queue. A stuck run exits the process after the apoptosis timeout.
+
+ENV["PROCESS_TYPE"] = "respirate"
+
+require_relative "../loader"
+
+stop = false
+Signal.trap("INT") { stop = true }
+Signal.trap("TERM") { stop = true }
+
+clover_freeze
+
+due = Strand
+  .where(id: Prog::Vm::Aws::TerminateInstances::STRAND_ID)
+  .where { (schedule <= Sequel::CURRENT_TIMESTAMP) & (lease < Sequel::CURRENT_TIMESTAMP) }
+apoptosis_timeout = Strand::LEASE_EXPIRATION - 29
+
+until stop
+  ran = false
+  begin
+    if (strand = due.first)
+      finished = Queue.new
+      watchdog = Thread.new do
+        unless finished.pop(timeout: apoptosis_timeout)
+          ThreadPrinter.run
+          Kernel.exit!(2)
+        end
+      end
+      begin
+        ran = strand.run(Scheduling::Dispatcher::STRAND_RUNTIME)
+      ensure
+        finished.push(true)
+        watchdog.join
+      end
+    end
+  rescue Strand::RunError
+    # Strand#run already logged it.
+  rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError
+    sleep(1 + rand)
+  rescue => ex
+    Clog.emit("unusual exception terminates strand run", Util.exception_to_hash(ex, into: {prog_label: "Vm::Aws::TerminateInstances.#{strand&.label}"}))
+  end
+  sleep 0.2 unless ran
+end

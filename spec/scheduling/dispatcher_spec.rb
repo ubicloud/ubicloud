@@ -184,6 +184,14 @@ RSpec.describe Scheduling::Dispatcher do
       expect(di.scan.map(&:id)).to eq([st.id])
     end
 
+    it "excludes the AWS instance terminator strand until it is 30 seconds overdue" do
+      st = Strand.create(prog: "Vm::Aws::TerminateInstances", label: "wait", id: Prog::Vm::Aws::TerminateInstances::STRAND_ID)
+      st.update(schedule: Time.now - 10)
+      expect(di.scan).to eq([])
+      st.update(schedule: Time.now - 31)
+      expect(di.scan.map(&:id)).to eq([st.id])
+    end
+
     it "does not include strands outside of partition" do
       st = Strand.create(prog: "Test", label: "wait_exit", id: "00000000-0000-0000-0000-000000000000")
       di = @di = new_dispatcher(partition_number: 2)
@@ -245,6 +253,15 @@ RSpec.describe Scheduling::Dispatcher do
       st.update(schedule: Time.now - 24)
       expect(di.scan_old.map(&:id)).to eq([])
       st.update(schedule: Time.now - 26)
+      expect(di.scan_old.map(&:id)).to eq([st.id])
+    end
+
+    it "excludes the AWS instance terminator strand from old strands until it is 30 seconds overdue" do
+      st = Strand.create(prog: "Vm::Aws::TerminateInstances", label: "wait", id: Prog::Vm::Aws::TerminateInstances::STRAND_ID)
+      di = @di = new_dispatcher(partition_number: 2)
+      st.update(schedule: Time.now - 10)
+      expect(di.scan_old.map(&:id)).to eq([])
+      st.update(schedule: Time.now - 31)
       expect(di.scan_old.map(&:id)).to eq([st.id])
     end
   end

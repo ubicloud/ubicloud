@@ -282,6 +282,8 @@ task :respirate_smoke_test do
   # 8-way partition, but only 7 processes. This simulates a crash/apoptosis
   # in a respirate process, checking that other processes pick up the slack.
   sh(RbConfig.ruby, "spec/respirate_smoke_test.rb", "8", "7")
+
+  sh(RbConfig.ruby, "spec/aws_instance_terminator_smoke_test.rb")
 end
 
 desc "Report associations that can be removed and association options that should be added"
