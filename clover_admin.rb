@@ -1420,7 +1420,7 @@ class CloverAdmin < Roda
     RolloutRhizome
     RolloutSemaphore
   ].freeze
-  ROLLOUT_PROGS = [*ROLLOUT_START_PROGS, "RolloutPatch", "RolloutSshdConfig", "RolloutSystemdUnitDirRepair"].freeze
+  ROLLOUT_PROGS = [*ROLLOUT_START_PROGS, "RolloutPatch", "RolloutSshdConfig"].freeze
 
   LOCAL_E2E_PROGS = Prog::Test::LocalE2eLoop::ALLOWED_PROGS
   LOCAL_E2E_PROVIDERS = %w[
