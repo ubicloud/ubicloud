@@ -32,7 +32,7 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
 
   before do
     allow(nx).to receive(:nic).and_return(nic)
-    allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2").and_return(client)
+    allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 3).and_return(client)
   end
 
   describe "#start" do

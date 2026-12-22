@@ -30,7 +30,7 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
   before do
     aws_credentials = Aws::Credentials.new("stubbed-akid", "stubbed-secret")
     allow(Aws::Credentials).to receive(:new).with("stubbed-akid", "stubbed-secret").and_return(aws_credentials)
-    allow(Aws::EC2::Client).to receive(:new).with(credentials: aws_credentials, region: "us-west-2").and_return(client)
+    allow(Aws::EC2::Client).to receive(:new).with(credentials: aws_credentials, region: "us-west-2", retry_limit: 3).and_return(client)
   end
 
   describe "#start" do

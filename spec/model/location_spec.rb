@@ -267,7 +267,7 @@ RSpec.describe Location do
       {zone_name: "l1a", zone_id: "123"},
       {zone_name: "l1b", zone_id: "456"},
     ])
-    expect(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "l1").and_return(client)
+    expect(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "l1", retry_limit: 3).and_return(client)
     expect(p1_loc.azs).to eq([LocationAz[location_id: p1_loc.id, az: "a", zone_id: "123"], LocationAz[location_id: p1_loc.id, az: "b", zone_id: "456"]])
     expect(LocationAz.count).to eq(2)
   end
@@ -305,7 +305,7 @@ RSpec.describe Location do
       AwsInstance.create_with_id(vm, instance_id: "i-0123456789abcdefg")
       client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
       client.stub_responses(:describe_instance_status, instance_statuses: [{instance_id: "i-0123456789abcdefg", events:}])
-      expect(Aws::EC2::Client).to receive(:new).with(region: "l2", credentials: anything).and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "l2", credentials: anything, retry_limit: 3).and_return(client)
     end
 
     before do

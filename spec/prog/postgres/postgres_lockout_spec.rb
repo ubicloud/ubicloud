@@ -101,7 +101,7 @@ RSpec.describe Prog::Postgres::PostgresLockout do
 
     before do
       NicAwsResource.create_with_id(aws_server.vm.nics.first, network_interface_id: "eni-abc")
-      allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2").and_return(ec2_client)
+      allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 3).and_return(ec2_client)
     end
 
     it "looks up the attachment id and detaches the tracked ENI" do

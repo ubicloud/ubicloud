@@ -38,7 +38,7 @@ RSpec.describe Prog::Vnet::Aws::PrivateLinkServiceNexus do
     aws_credentials = Aws::Credentials.new("stubbed-akid", "stubbed-secret")
     allow(Aws::Credentials).to receive(:new).with("stubbed-akid", "stubbed-secret").and_return(aws_credentials)
     allow(Aws::ElasticLoadBalancingV2::Client).to receive(:new).with(credentials: aws_credentials, region: "us-west-2").and_return(elbv2)
-    allow(Aws::EC2::Client).to receive(:new).with(credentials: aws_credentials, region: "us-west-2").and_return(ec2)
+    allow(Aws::EC2::Client).to receive(:new).with(credentials: aws_credentials, region: "us-west-2", retry_limit: 3).and_return(ec2)
   end
 
   def port(number)
