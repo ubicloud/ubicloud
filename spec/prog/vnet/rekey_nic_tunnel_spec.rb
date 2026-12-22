@@ -214,10 +214,9 @@ sel src 0.0.0.0/0 dst 0.0.0.0/0"
       expect { nx.drop_old_state }.to exit({"msg" => "drop_old_state is complete"})
     end
 
-    it "skips if there is no tunnel" do
-      expect(tunnel.src_nic).to receive(:src_ipsec_tunnels).and_return([])
-      expect(tunnel.src_nic).to receive(:dst_ipsec_tunnels).and_return([])
-      expect(tunnel.src_nic.vm.vm_host.sshable).to receive(:_cmd).with("sudo ip -n hellovm xfrm state deleteall")
+    it "flushes every state if the nic has no tunnels" do
+      tunnel.src_nic.src_ipsec_tunnels_dataset.destroy
+      expect(tunnel.src_nic.vm.vm_host.sshable).to receive(:_cmd).with("sudo ip -n hellovm xfrm state flush")
       expect { nx.drop_old_state }.to exit({"msg" => "drop_old_state is complete early"})
     end
 

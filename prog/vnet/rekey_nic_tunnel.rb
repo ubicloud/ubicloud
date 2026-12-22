@@ -51,7 +51,7 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
     src_tunnels = nic.src_ipsec_tunnels(eager: {dst_nic: :vm})
     dst_tunnels = nic.dst_ipsec_tunnels(eager: {src_nic: :vm})
     if src_tunnels.empty? && dst_tunnels.empty?
-      nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state deleteall", vm_name: nic.vm.inhost_name)
+      nic.vm.vm_host.sshable.cmd("sudo ip -n :vm_name xfrm state flush", vm_name: nic.vm.inhost_name)
       pop "drop_old_state is complete early"
     end
 
