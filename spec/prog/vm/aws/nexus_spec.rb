@@ -57,6 +57,8 @@ RSpec.describe Prog::Vm::Aws::Nexus do
 
   let(:client) { Aws::EC2::Client.new(stub_responses: true) }
 
+  let(:destroy_client) { Aws::EC2::Client.new(stub_responses: true) }
+
   let(:iam_client) { Aws::IAM::Client.new(stub_responses: true) }
 
   let(:user_data) {
@@ -89,7 +91,9 @@ RSpec.describe Prog::Vm::Aws::Nexus do
   end
 
   before do
-    allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2").and_return(client)
+    destroy_client
+    allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 3).and_return(client)
+    allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 0).and_return(destroy_client)
     allow(Aws::IAM::Client).to receive(:new).with(credentials: anything, region: "us-west-2").and_return(iam_client)
   end
 
@@ -1268,14 +1272,14 @@ RSpec.describe Prog::Vm::Aws::Nexus do
     end
 
     it "hops to cleanup_roles if there is no aws_instance" do
-      expect(client).not_to receive(:terminate_instances)
+      expect(destroy_client).not_to receive(:terminate_instances)
       expect { nx.destroy }.to hop("cleanup_roles")
     end
 
     it "terminates an instance launched without an aws_instance" do
-      client.stub_responses(:describe_instances, reservations: [{instances: [{instance_id: "i-0123456789abcdefg"}]}])
-      expect(client).to receive(:describe_instances).with({filters: [{name: "client-token", values: ["#{vm.id}-#{vm.family}"]}]}).and_call_original
-      expect(client).to receive(:terminate_instances).with({instance_ids: ["i-0123456789abcdefg"]})
+      destroy_client.stub_responses(:describe_instances, reservations: [{instances: [{instance_id: "i-0123456789abcdefg"}]}])
+      expect(destroy_client).to receive(:describe_instances).with({filters: [{name: "client-token", values: ["#{vm.id}-#{vm.family}"]}]}).and_call_original
+      expect(destroy_client).to receive(:terminate_instances).with({instance_ids: ["i-0123456789abcdefg"]})
       expect { nx.destroy }.to hop("cleanup_roles")
     end
   end
@@ -1283,7 +1287,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
   describe "#destroy", "with aws_instance" do
     it "deletes the instance" do
       aws_instance
-      expect(client).to receive(:terminate_instances).with({instance_ids: ["i-0123456789abcdefg"]})
+      expect(destroy_client).to receive(:terminate_instances).with({instance_ids: ["i-0123456789abcdefg"]})
       expect { nx.destroy }.to hop("cleanup_roles")
       expect(aws_instance).not_to exist
     end
@@ -1292,7 +1296,7 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       now = Time.now.floor
       expect(Time).to receive(:now).at_least(:once) { now }
       aws_instance
-      client.stub_responses(:terminate_instances, "RequestLimitExceeded")
+      destroy_client.stub_responses(:terminate_instances, "RequestLimitExceeded")
       nx.before_destroy
 
       now += 4 * 60

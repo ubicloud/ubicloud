@@ -393,6 +393,7 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     end
 
     vm.update(display_state: "deleting")
+    client = vm.location.location_credential_aws.client(retry_limit: 0)
 
     if aws_instance
       begin

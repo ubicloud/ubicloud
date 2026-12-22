@@ -29,7 +29,7 @@ RSpec.describe Prog::LocationNexus do
       AwsInstance.create_with_id(server.vm, instance_id: "i-0123456789abcdefg")
       client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
       client.stub_responses(:describe_instance_status, instance_statuses: [{instance_id: "i-0123456789abcdefg", events: [{code: "system-reboot", description: "scheduled reboot", not_before: Time.now + 10 * 3600, instance_event_id: "instance-event-1"}]}])
-      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything, retry_limit: 3).and_return(client)
       expect { nx.wait }.to nap(3600)
       expect(server.recycle_set?(cached: false)).to be true
     end
@@ -91,7 +91,7 @@ RSpec.describe Prog::LocationNexus do
       AwsInstance.create_with_id(create_vm(location_id: location.id), instance_id: "i-0123456789abcdefg")
       client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
       client.stub_responses(:describe_instance_status, "AuthFailure")
-      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything, retry_limit: 3).and_return(client)
       expect(Clog).to receive(:emit).with("AWS AuthFailure error when checking for scheduled maintenance events", hash_including(location_id: location.id)).and_call_original
       expect { nx.wait }.to nap(24 * 60 * 60)
       page = Page.from_tag_parts("AwsAuthFailure", location.ubid)
@@ -105,7 +105,7 @@ RSpec.describe Prog::LocationNexus do
       AwsInstance.create_with_id(create_vm(location_id: location.id), instance_id: "i-0123456789abcdefg")
       client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
       client.stub_responses(:describe_instance_status, "AuthFailure")
-      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).once.and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything, retry_limit: 3).once.and_return(client)
       expect { nx.wait }.to nap(24 * 60 * 60)
       expect { nx.wait }.to nap(24 * 60 * 60)
       expect(Page.active.where(tag: Page.generate_tag("AwsAuthFailure", location.ubid)).count).to eq(1)
@@ -115,7 +115,7 @@ RSpec.describe Prog::LocationNexus do
       AwsInstance.create_with_id(create_vm(location_id: location.id), instance_id: "i-0123456789abcdefg")
       client = Aws::EC2::Client.new(stub_responses: true, region: "us-west-2")
       client.stub_responses(:describe_instance_status, "AuthFailure", {instance_statuses: []})
-      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything).once.and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "us-west-2", credentials: anything, retry_limit: 3).once.and_return(client)
       expect { nx.wait }.to nap(24 * 60 * 60)
       page = Page.from_tag_parts("AwsAuthFailure", location.ubid)
       expect(page).not_to be_nil
@@ -130,7 +130,7 @@ RSpec.describe Prog::LocationNexus do
       public_nx = described_class.new(Strand.create_with_id(loc, prog: "LocationNexus", label: "wait"))
       client = Aws::EC2::Client.new(stub_responses: true, region: "eu-west-1")
       client.stub_responses(:describe_instance_status, "AuthFailure")
-      expect(Aws::EC2::Client).to receive(:new).with(region: "eu-west-1", credentials: anything).and_return(client)
+      expect(Aws::EC2::Client).to receive(:new).with(region: "eu-west-1", credentials: anything, retry_limit: 3).and_return(client)
       expect { public_nx.wait }.to nap(24 * 60 * 60)
       expect(Page.from_tag_parts("AwsAuthFailure", loc.ubid).details).to eq({"related_resources" => [loc.ubid]})
     end
