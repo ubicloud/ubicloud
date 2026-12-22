@@ -286,7 +286,7 @@ class Prog::Vm::HostNexus < Prog::Base
   end
 
   label def reinstall_os
-    root_key = Net::SSH::KeyFactory.load_data_private_key(Config.hetzner_ssh_private_key, Config.hetzner_ssh_private_key_passphrase)
+    root_key = Net::SSH::KeyFactory.load_data_private_key(Config.hetzner_ssh_private_key, Config.hetzner_ssh_private_key_passphrase, false)
     vm_host.provider.api.enable_rescue(hetzner_ssh_public_key: "#{root_key.ssh_type} #{[root_key.to_blob].pack("m0")}")
     hop_reset_for_reinstall
   end

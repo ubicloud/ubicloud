@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "net/ssh"
+require "bcrypt_pbkdf"
 require "shellwords"
 require_relative "../rhizome/common/lib/command"
 

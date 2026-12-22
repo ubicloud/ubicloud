@@ -274,6 +274,13 @@ LOCK
     end
   end
 
+  describe "COMMON_SSH_ARGS" do
+    it "offers ML-KEM key exchange" do
+      expect(Net::SSH::ExtLoader::ERROR).to be_nil
+      expect(Net::SSH::Transport::Algorithms::DEFAULT_ALGORITHMS[:kex].first).to eq "mlkem768x25519-sha256"
+    end
+  end
+
   describe "#start_fresh_session" do
     def host_key
       pub = SshKey.new(Ed25519::SigningKey.generate).public_key
@@ -465,7 +472,7 @@ LOCK
   describe "#check_for_new_host_keys" do
     rsa_key = OpenSSL::PKey::RSA.generate(2048)
     ecdsa_keys = Array.new(2) { OpenSSL::PKey::EC.generate("prime256v1") }
-    ed25519_keys = Array.new(3) { Net::SSH::KeyFactory.load_data_private_key(SshKey.new(Ed25519::SigningKey.generate).private_key) }
+    ed25519_keys = Array.new(4) { Net::SSH::KeyFactory.load_data_private_key(SshKey.new(Ed25519::SigningKey.generate).private_key) }
     prove_request = "hostkeys-prove-00@openssh.com"
 
     let(:rsa_key) { rsa_key }
@@ -499,7 +506,7 @@ LOCK
       known = server_key(:ed25519)
       rsa = server_key(:rsa)
       ecdsa = server_key(:ecdsa)
-      unsupported = Net::SSH::Buffer.from(:string, "sk-ssh-ed25519@openssh.com", :string, "x").to_s
+      unsupported = Net::SSH::Buffer.from(:string, "unsupported-key@example.com", :string, "x").to_s
       sa.update(host_keys: [known.str])
 
       requests = expect_host_keys_session([known.blob, unsupported, rsa.blob, ecdsa.blob],
@@ -519,19 +526,22 @@ LOCK
       bad_ed25519 = server_key(:ed25519, 1)
       ecdsa = server_key(:ecdsa)
       bad_ecdsa = server_key(:ecdsa, 1)
+      malformed = server_key(:ed25519, 3)
       unproven = server_key(:ed25519, 2)
       sa.update(host_keys: [known.str])
 
-      expect_host_keys_session([known.blob, rsa.blob, bad_ed25519.blob, ecdsa.blob, bad_ecdsa.blob, unproven.blob],
+      expect_host_keys_session([known.blob, rsa.blob, bad_ed25519.blob, ecdsa.blob, bad_ecdsa.blob, malformed.blob, unproven.blob],
         [true, Net::SSH::Buffer.from(
           # RSA key with a signature type that is not an RSA signature type
           :string, proof(rsa, "ssh-ed25519"),
-          # Signature for a different blob, which raises when verified
+          # Signature for a different blob, which fails verification
           :string, proof(bad_ed25519, "ssh-ed25519", blob: known.blob),
           # Key with valid signature
           :string, proof(ecdsa, "ecdsa-sha2-nistp256"),
           # Non-RSA key with a signature type that does not match the key type
           :string, proof(bad_ecdsa, "ecdsa-sha2-nistp384"),
+          # Signature type without a signature, which raises when verified
+          :string, Net::SSH::Buffer.from(:string, "ssh-ed25519").to_s,
           # Missing signature for unproven
         )])
 

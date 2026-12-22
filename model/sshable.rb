@@ -241,11 +241,14 @@ class Sshable < Sequel::Model
 
   # A huge number of settings are needed to isolate net-ssh from the
   # host system and provide some anti-hanging assurance (keepalive,
-  # timeout).
+  # timeout). The kex and encryption lists are in preference order;
+  # rhizome/common/lib/sshd_config_setup.rb relies on it.
   COMMON_SSH_ARGS = {non_interactive: true, timeout: 10,
                      user_known_hosts_file: [], global_known_hosts_file: [],
                      verify_host_key: :accept_new, keys: [], key_data: [], use_agent: false,
                      keepalive: true, keepalive_interval: 3, keepalive_maxcount: 5,
+                     kex: %w[mlkem768x25519-sha256 ecdh-sha2-nistp521 ecdh-sha2-nistp384 ecdh-sha2-nistp256 diffie-hellman-group-exchange-sha256 diffie-hellman-group14-sha256].freeze,
+                     encryption: %w[aes256-ctr aes192-ctr aes128-ctr aes256-gcm@openssh.com aes128-gcm@openssh.com].freeze,
                      proxy: NodelaySocket}.freeze
 
   def maybe_ssh_session_lock_name
@@ -410,7 +413,7 @@ LOCK
         blob = data.read_string
         begin
           key = Net::SSH::Buffer.new(blob).read_key
-        rescue NotImplementedError
+        rescue Net::SSH::UnsupportedKeyType
           # Unsupported key type
           next
         end

@@ -306,7 +306,16 @@ GEM
       timeout
     net-smtp (0.5.2)
       net-protocol
-    net-ssh (7.3.3)
+    net-ssh (8.3.0)
+      logger
+      openssl (>= 3.2.0)
+    net-ssh-ext (0.2.0)
+    net-ssh-ext (0.2.0-aarch64-linux-gnu)
+    net-ssh-ext (0.2.0-aarch64-linux-musl)
+    net-ssh-ext (0.2.0-arm64-darwin)
+    net-ssh-ext (0.2.0-x86_64-darwin)
+    net-ssh-ext (0.2.0-x86_64-linux-gnu)
+    net-ssh-ext (0.2.0-x86_64-linux-musl)
     netaddr (2.0.6)
     nio4r (2.7.5)
     nokogiri (1.19.7)
@@ -623,7 +632,8 @@ DEPENDENCIES
   google-cloud-storage (~> 1.58)
   jwt
   mail
-  net-ssh
+  net-ssh (>= 8.3)
+  net-ssh-ext (>= 0.2)
   netaddr
   nokogiri
   octokit
