@@ -747,9 +747,11 @@ RSpec.describe Prog::Kubernetes::KubernetesClusterNexus do
     it "creates full mesh connectivity on cluster worker nodes" do
       first_sshable = worker_mesh_nodes.first.vm.sshable
       second_sshable = worker_mesh_nodes.last.vm.sshable
+      second_login_key = SshKey.new(OpenSSL::PKey::EC.generate("secp384r1"))
+      first_sshable.update(raw_private_key_2: second_login_key.keypair)
 
       expect(first_sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: first_ssh_key.private_key)
-      first_vm_authorized_keys = [first_sshable.keys.first.public_key, first_ssh_key.public_key, second_ssh_key.public_key].join("\n") + "\n"
+      first_vm_authorized_keys = [first_sshable.keys.first.public_key, second_login_key.public_key, first_ssh_key.public_key, second_ssh_key.public_key].join("\n") + "\n"
       expect(first_sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: first_vm_authorized_keys)
 
       expect(second_sshable).to receive(:_cmd).with(mesh_key_cmd, stdin: second_ssh_key.private_key)
