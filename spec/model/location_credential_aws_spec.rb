@@ -58,6 +58,25 @@ RSpec.describe LocationCredentialAws do
     expect(location_credential_aws.client(retry_limit: 0)).to be(ec2_client)
   end
 
+  it "returns an EC2 client with the given options and memoizes per option set" do
+    key_location = Location.create(
+      name: "us-west-2",
+      display_name: "us-west-2",
+      ui_name: "us-west-2",
+      visible: true,
+      provider: "aws",
+    )
+    lca = described_class.create_with_id(key_location, access_key: "test-key", secret_key: "test-secret")
+    client = lca.client(retry_limit: 0, http_open_timeout: 5, http_read_timeout: 30)
+    expect(client.config.retry_limit).to eq(0)
+    expect(client.config.http_open_timeout).to eq(5)
+    expect(client.config.http_read_timeout).to eq(30)
+    expect(lca.client(retry_limit: 0, http_open_timeout: 5, http_read_timeout: 30)).to be(client)
+    default_client = lca.client
+    expect(default_client).not_to be(client)
+    expect(default_client.config.retry_limit).to eq(3)
+  end
+
   it "lists the regions enabled in the account" do
     creds = instance_double(Aws::AssumeRoleCredentials)
     expect(Aws::AssumeRoleCredentials).to receive(:new).and_return(creds)
