@@ -160,6 +160,7 @@ module Config
   override :github_runner_aws_spill_vcpu_capacity, 100, int
   override :github_runner_aws_spill_installation_capacity, 50, int
   override :aws_terminate_instances_interval_seconds, 10, int
+  override :aws_terminate_instances_batch_size, 200, int
   # 0 disables the limit on unallocated runner VMs
   override :github_runner_allocation_slots, 1000, int
 

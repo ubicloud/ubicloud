@@ -2,7 +2,6 @@
 
 class Prog::Vm::Aws::TerminateInstances < Prog::Base
   STRAND_ID = UBID.parse("staws1nstanceterm1natezzzz").to_uuid.freeze
-  BATCH_SIZE = 100
   PASS_BUDGET = 20
 
   def transaction_around_run?
@@ -27,7 +26,7 @@ class Prog::Vm::Aws::TerminateInstances < Prog::Base
     waiting.each do |location_id, instances|
       location = Location[location_id]
       client = location.location_credential_aws.client(retry_limit: 0, http_open_timeout: 5, http_read_timeout: 30)
-      instances.each_slice(BATCH_SIZE) do |batch|
+      instances.each_slice(Config.aws_terminate_instances_batch_size.clamp(1, 1000)) do |batch|
         break if Time.now - started_at > PASS_BUDGET
 
         begin
