@@ -247,6 +247,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(picked_vm.location.aws?).to be(false)
     end
 
+    it "does not use alien vms for 2 vCPU x64 runners" do
+      runner.update(label: "ubicloud-standard-2")
+      project.set_ff_aws_alien_runners_ratio(1.0)
+      picked_vm = nx.pick_vm
+      expect(picked_vm.family).to eq("standard")
+      expect(picked_vm.location.aws?).to be(false)
+    end
+
     describe "for a spilled over x64 runner" do
       before do
         runner.incr_spill_over
@@ -1122,6 +1130,15 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(runner.spill_over_set?).to be(false)
       end
 
+      it "does not spill over 2 vCPU x64 runners" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        project.set_ff_spill_to_alien_runners(true)
+        runner.update(label: "ubicloud-standard-2", created_at: now - 40)
+
+        expect { nx.wait_concurrency_limit }.to nap
+        expect(runner.spill_over_set?).to be(false)
+      end
+
       it "waits if utilization is high and alien runners are disabled for the project" do
         expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
         project.set_ff_spill_to_alien_runners(true)
@@ -1405,10 +1422,16 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(runner.reload.spill_over_set?).to be(true)
       end
 
-      it "spills over small runners" do
-        runner.update(label: "ubicloud-standard-2")
+      it "spills over 4 vCPU x64 runners" do
+        runner.update(label: "ubicloud-standard-4")
         expect { nx.wait_vm }.to hop("allocate_vm")
         expect(runner.reload.spill_over_set?).to be(true)
+      end
+
+      it "does not spill over 2 vCPU x64 runners" do
+        runner.update(label: "ubicloud-standard-2")
+        expect { nx.wait_vm }.to nap(10)
+        expect(runner.reload.spill_over_set?).to be(false)
       end
 
       it "spills over small arm64 runners" do
