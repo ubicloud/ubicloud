@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "open3"
+require "tmpdir"
 require_relative "../../model/spec_helper"
 
 RSpec.describe Prog::Vm::HostNexus do
@@ -1422,6 +1424,16 @@ RSpec.describe Prog::Vm::HostNexus do
   describe "#reinstall_os" do
     let(:st) { assemble_hetzner_host }
 
+    def encrypted_root_key
+      Dir.mktmpdir do |d|
+        key_path = File.join(d, "key")
+        _, stderr, status = Open3.capture3("ssh-keygen", "-q", "-t", "ed25519", "-N", "secret", "-f", key_path)
+        raise "ssh-keygen failed: #{stderr}" unless status.success?
+
+        [File.read(key_path), File.read("#{key_path}.pub")]
+      end
+    end
+
     it "enables rescue with the root key and hops to reset_for_reinstall" do
       root_key = SshKey.new(Ed25519::SigningKey.generate)
       fingerprint = OpenSSL::Digest::MD5.hexdigest(Base64.decode64(root_key.public_key.split(" ")[1])).scan(/../).join(":")
@@ -1430,6 +1442,25 @@ RSpec.describe Prog::Vm::HostNexus do
 
       expect { nx.reinstall_os }.to hop("reset_for_reinstall")
       expect(rescue_stub).to have_been_requested.once
+    end
+
+    it "enables rescue with a passphrase-protected root key and hops to reset_for_reinstall" do
+      private_key, public_key = encrypted_root_key
+      fingerprint = OpenSSL::Digest::MD5.hexdigest(Base64.decode64(public_key.split(" ")[1])).scan(/../).join(":")
+      rescue_stub = stub_request(:post, "https://robot-ws.your-server.de/boot/1/rescue").with(body: URI.encode_www_form(os: "linux", authorized_key: fingerprint)).to_return(status: 200, body: "{}")
+      expect(Config).to receive(:hetzner_ssh_private_key).once.and_return(private_key)
+      expect(Config).to receive(:hetzner_ssh_private_key_passphrase).once.and_return("secret")
+
+      expect { nx.reinstall_os }.to hop("reset_for_reinstall")
+      expect(rescue_stub).to have_been_requested.once
+    end
+
+    it "raises when the root key passphrase is missing" do
+      private_key, = encrypted_root_key
+      expect(Config).to receive(:hetzner_ssh_private_key).once.and_return(private_key)
+      expect(Config).to receive(:hetzner_ssh_private_key_passphrase).once.and_return(nil)
+
+      expect { nx.reinstall_os }.to raise_error(Net::SSH::Authentication::ED25519::OpenSSHPrivateKeyLoader::DecryptError, "Passphrase required for encrypted private key")
     end
   end
 

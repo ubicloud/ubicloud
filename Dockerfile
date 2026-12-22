@@ -35,6 +35,9 @@ WORKDIR /app
 COPY --from=bundler /usr/local/bundle/ /usr/local/bundle/
 COPY --chown=ubicloud . /app
 
+# Fail the build if net-ssh cannot offer ML-KEM, for example when net-ssh-ext did not load.
+RUN ruby -e 'require "bundler/setup"; require "net/ssh"; kex = Net::SSH::Transport::Algorithms::DEFAULT_ALGORITHMS[:kex]; abort("net-ssh offers no ML-KEM: #{Net::SSH::ExtLoader::ERROR.inspect}") unless kex.first == "mlkem768x25519-sha256"'
+
 ENV RACK_ENV=production
 ENV PORT=3000
 ENV LD_PRELOAD=${JEMALLOC_PATH}

@@ -9,8 +9,9 @@ class SshdConfigSetup
   # sshd refuses to start on a name it does not know. Only two clients
   # connect: operators' OpenSSH, which gets sntrup761 (the @openssh.com name,
   # known to every fleet OpenSSH since 8.9) or ML-KEM where ssh -Q kex lists
-  # it, and net-ssh on the control plane, which gets ecdh-sha2-nistp521,
-  # aes256-ctr and hmac-sha2-512-etm@openssh.com. Nothing else is offered.
+  # it, and net-ssh on the control plane, which gets ML-KEM where it is
+  # listed and ecdh-sha2-nistp521 elsewhere, with aes256-ctr and
+  # hmac-sha2-512-etm@openssh.com. Nothing else is offered.
   KEX_ALGORITHMS = %w[
     sntrup761x25519-sha512@openssh.com
     ecdh-sha2-nistp521
