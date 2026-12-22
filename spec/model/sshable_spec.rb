@@ -276,7 +276,7 @@ LOCK
 
   describe "#start_fresh_session" do
     def host_key
-      pub = SshKey.generate.public_key
+      pub = SshKey.new(Ed25519::SigningKey.generate).public_key
       [pub, Net::SSH::Buffer.new(pub.split(" ")[1].unpack1("m")).read_key]
     end
 
