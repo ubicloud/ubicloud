@@ -14,7 +14,7 @@ class VmPool < Sequel::Model
     # and lock it with FOR NO KEY UPDATE SKIP LOCKED.
     vms_dataset
       .where(Sequel[:vm][:display_state] => "running")
-      .exclude(id: DB[:github_runner].exclude(vm_id: nil).select(:vm_id))
+      .exclude(DB[:github_runner].where(vm_id: Sequel[:vm][:id]).select(1).exists)
       .for_no_key_update
       .skip_locked
       .first
