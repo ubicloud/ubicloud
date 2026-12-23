@@ -10,7 +10,7 @@ class Prog::Vnet::RekeyNicTunnel < Prog::Base
 
     vm = nic.vm
     vm_host = vm&.vm_host
-    if !vm || vm.display_state == "deleting" ||
+    if !vm || vm.display_state == "deleting" || vm.start_after_host_reboot_set? ||
         (VmHost::DOWN_STRAND_LABELS.include?(vm_host.strand.label) && !vm_host.sshable.available?)
       pop "nic cannot take part in rekey"
     end

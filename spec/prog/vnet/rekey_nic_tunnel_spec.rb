@@ -56,6 +56,13 @@ RSpec.describe Prog::Vnet::RekeyNicTunnel do
       expect { nx.before_run }.to exit({"msg" => "nic cannot take part in rekey"})
     end
 
+    it "pops when the vm is to be started after a host reboot" do
+      vm = tunnel.src_nic.vm
+      Strand.create_with_id(vm, prog: "Vm::Metal::Nexus", label: "stopped")
+      vm.incr_start_after_host_reboot
+      expect { nx.before_run }.to exit({"msg" => "nic cannot take part in rekey"})
+    end
+
     it "pops when the host is down and unreachable" do
       Strand.create_with_id(vm_host, prog: "Vm::HostNexus", label: "unavailable")
       expect(vm_host.sshable).to receive(:_cmd).with("true").and_raise(Errno::ECONNREFUSED)
