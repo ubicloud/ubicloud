@@ -484,6 +484,21 @@ VictoriaMetrics instance in the background with:
 $ victoria-metrics -storageDataPath var/victoria-metrics-data
 ```
 
+### ClickHouse setup
+
+Start a ClickHouse server in the background with:
+
+```sh
+$ clickhouse server --config-file=config/clickhouse.yml
+```
+
+It listens on localhost, on port 8123 for HTTP and port 9000 for the
+native protocol. Connect to it from another terminal with:
+
+```sh
+$ clickhouse client
+```
+
 ### Cloudifying a Host for Development
 
 We show cloudifying a host from Hetzner, but the principles should work everywhere. Make sure that the Hetzner instance has at least one `One additional subnet /29` ordered and `Ubuntu 24.04 LTS base` is installed.

@@ -1,0 +1,12 @@
+# ClickHouse server configuration for local development
+path: var/clickhouse-data/
+http_port: 8123
+tcp_port: 9000
+logger:
+  level: information
+  console: true
+users:
+  default:
+    password: ""
+profiles:
+  default: {}
