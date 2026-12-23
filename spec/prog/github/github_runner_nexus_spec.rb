@@ -1038,12 +1038,23 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect { nx.wait_concurrency_limit }.to nap(60).and change { admissions("hard_concurrency_limit") }.by(1)
       end
 
-      it "waits if utilization is high and spill over enabled but not waited enough" do
+      it "waits until the spill threshold if utilization is high and spill over enabled but not waited enough" do
         expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
         project.set_ff_spill_to_alien_runners(true)
+        runner.update(created_at: now - 9.5)
 
-        expect { nx.wait_concurrency_limit }.to nap
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(21).and change { admissions("high_utilization") }.by(1)
         expect(runner.spill_over_set?).to be(false)
+      end
+
+      it "does not wait longer than usual if the spill threshold is far away" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        expect(Config).to receive(:github_runner_aws_spill_threshold_seconds).and_return(300)
+        project.set_ff_spill_to_alien_runners(true)
+
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(60)
       end
 
       it "waits if utilization is high, spill over enabled, and waited enough but spill vcpus limit exceeded" do
@@ -1089,7 +1100,8 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         project.set_ff_spill_to_alien_runners(true)
         runner.update(created_at: now - 40)
 
-        expect { nx.wait_concurrency_limit }.to nap
+        expect(nx).to receive(:rand).with(30..90).and_return(60)
+        expect { nx.wait_concurrency_limit }.to nap(60)
         expect(runner.spill_over_set?).to be(false)
       end
 
