@@ -574,13 +574,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     end
 
     if is_high_util
-      should_spill_over = support_alien? &&
-        alien_allowed? &&
-        project.get_ff_spill_to_alien_runners &&
-        Time.now - github_runner.created_at > Config.github_runner_aws_spill_threshold_seconds &&
-        aws_quota_available?
+      can_spill_over = support_alien? && alien_allowed? && project.get_ff_spill_to_alien_runners
+      seconds_until_spill = Config.github_runner_aws_spill_threshold_seconds - (Time.now - github_runner.created_at)
 
-      if should_spill_over
+      if can_spill_over && seconds_until_spill <= 0 && aws_quota_available?
         unless aws_spill_capacity_available?
           ControlPlaneMetrics.count_runner_admission(decision: "spill_capacity_exceeded")
           Clog.emit("not allowed because of high utilization and spill capacity exceeded", {exceeded_spill_capacity: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
@@ -595,7 +592,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
       ControlPlaneMetrics.count_runner_admission(decision: "high_utilization")
       Clog.emit("not allowed because of high utilization", {reached_concurrency_limit: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-      nap rand(30..90)
+
+      nap_seconds = rand(30..90)
+      # Don't sleep past the moment when the runner is old enough to spill over.
+      nap_seconds = [nap_seconds, seconds_until_spill.ceil].min if can_spill_over && seconds_until_spill > 0
+      nap nap_seconds
     end
 
     if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
