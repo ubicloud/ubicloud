@@ -17,6 +17,16 @@ RSpec.describe PostgresResourcePool do
     expect(pool.strand.reload.schedule).to be > Time.now
   end
 
+  it "formats a display name and cleans up access control entries on destroy" do
+    expect(pool.name).to eq("us-east-1 m8gd.large v17")
+    account = create_account
+    project.add_account(account)
+    AccessControlEntry.create(project_id: project.id, subject_id: account.id, action_id: ActionType::NAME_MAP["PostgresPool:view"], object_id: pool.id)
+
+    pool.destroy
+    expect(AccessControlEntry.where(object_id: pool.id).all).to be_empty
+  end
+
   describe "#ready_resources_dataset" do
     let(:pg) { create_pooled_postgres_resource(pool) }
 

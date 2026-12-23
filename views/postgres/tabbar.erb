@@ -1,0 +1,9 @@
+<% if @project.get_ff_postgres_warm_pool %>
+  <%== part(
+    "components/tabbar",
+    tabs: [
+      ["Databases", "#{@project.path}/postgres"],
+      ["Pools", "#{@project.path}/postgres-pool"]
+    ]
+  ) %>
+<% end %>

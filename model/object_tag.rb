@@ -20,6 +20,7 @@ class ObjectTag < Sequel::Model
       "Project" => [project],
       "Vm" => project.vms,
       "PostgresSQL Server" => project.postgres_resources,
+      "PostgresPool" => project.postgres_resource_pools,
       "Private Subnet" => project.private_subnets,
       "Firewall" => project.firewalls,
       "LoadBalancer" => project.load_balancers,
@@ -35,7 +36,7 @@ class ObjectTag < Sequel::Model
 
   def self.valid_member?(project_id, object)
     case object
-    when ObjectTag, ObjectMetatag, SubjectTag, ActionTag, InferenceEndpoint, Vm, PrivateSubnet, PostgresResource, Firewall, LoadBalancer, PrivateLinkService
+    when ObjectTag, ObjectMetatag, SubjectTag, ActionTag, InferenceEndpoint, Vm, PrivateSubnet, PostgresResource, PostgresResourcePool, Firewall, LoadBalancer, PrivateLinkService
       object.project_id == project_id
     when Project
       object.id == project_id
