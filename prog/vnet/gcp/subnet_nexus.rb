@@ -54,7 +54,7 @@ class Prog::Vnet::Gcp::SubnetNexus < Prog::Base
   # database writes go in start_transaction.
   def transaction_around_run?
     case strand.label
-    when "create_subnet_allow_rules"
+    when "create_subnet", "wait_create_subnet", "create_tag_resources", "create_subnet_allow_rules"
       false
     else
       true

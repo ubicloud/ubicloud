@@ -49,6 +49,17 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
     end
   end
 
+  # These labels call the GCP API, so they run outside a transaction. Their
+  # database writes go in start_transaction.
+  def transaction_around_run?
+    case strand.label
+    when "create_firewall_policy", "wait_firewall_policy_created", "associate_firewall_policy", "wait_firewall_policy_associated", "create_vpc_deny_rules", "create_management_rules", "create_iap_dest_group"
+      false
+    else
+      true
+    end
+  end
+
   label def start
     register_deadline("wait", 5 * 60, message: "finish setup")
     hop_create_vpc

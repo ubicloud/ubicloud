@@ -8,6 +8,17 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
   # reader does not collide with the create_network_interface label below.
   frame_reader :aws_subnet_id, :use_eip, :create_network_interface?
 
+  # These labels call the AWS API, so they run outside a transaction. Their
+  # database writes go in start_transaction.
+  def transaction_around_run?
+    case strand.label
+    when "assign_ipv6_address", "attach_eip_network_interface"
+      false
+    else
+      true
+    end
+  end
+
   label def start
     register_deadline("wait", 5 * 60, message: "finish setup")
     NicAwsResource.create_with_id(nic.id, use_eip: use_eip != false, create_network_interface: create_network_interface? != false)

@@ -35,6 +35,16 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
     allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 3).and_return(client)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the AWS API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[assign_ipv6_address attach_eip_network_interface])
+    end
+  end
+
   describe "#start" do
     it "creates a nic aws resource that uses an eip by default" do
       NicAwsResource[nic.id].destroy

@@ -56,7 +56,7 @@ RSpec.describe Prog::Vnet::Gcp::SubnetNexus do
         nx.strand.label = it
         nx.transaction_around_run?
       end
-      expect(labels).to eq(%w[create_subnet_allow_rules])
+      expect(labels).to eq(%w[create_subnet wait_create_subnet create_tag_resources create_subnet_allow_rules])
     end
   end
 

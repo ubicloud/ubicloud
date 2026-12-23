@@ -4,6 +4,17 @@ require "aws-sdk-ec2"
 class Prog::Vnet::Aws::VpcNexus < Prog::Base
   subject_is :private_subnet
 
+  # These labels call the AWS API, so they run outside a transaction. Their
+  # database writes go in start_transaction.
+  def transaction_around_run?
+    case strand.label
+    when "associate_az_route_tables", "create_guardduty_endpoint"
+      false
+    else
+      true
+    end
+  end
+
   label def start
     register_deadline("wait", 10 * 60, message: "finish setup")
     vpc_id = private_subnet_aws_resource.vpc_id || owned_vpc_id || client.create_vpc({

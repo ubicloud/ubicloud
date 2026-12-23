@@ -48,6 +48,16 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
     stub_fetch_all_via_list(crm_client)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the GCP API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[create_firewall_policy wait_firewall_policy_created associate_firewall_policy wait_firewall_policy_associated create_vpc_deny_rules create_management_rules create_iap_dest_group])
+    end
+  end
+
   describe ".assemble" do
     it "creates a GcpVpc and returns its strand" do
       assemble_project = Project.create(name: "test-gcp-vpc-assemble")
