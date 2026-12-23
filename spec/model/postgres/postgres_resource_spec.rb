@@ -1385,6 +1385,12 @@ RSpec.describe PostgresResource do
       expect(postgres_resource.display_state).to eq("running")
     end
 
+    it "returns 'creating' when claiming semaphore is set" do
+      create_representative_server(strand_label: "wait")
+      postgres_resource.incr_claiming
+      expect(postgres_resource.display_state).to eq("creating")
+    end
+
     it "returns 'creating' when strand is 'wait_server'" do
       create_representative_server(strand_label: "wait")
       postgres_resource.strand.update(label: "wait_server")

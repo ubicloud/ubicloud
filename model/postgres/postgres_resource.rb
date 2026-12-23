@@ -25,12 +25,25 @@ class PostgresResource < Sequel::Model
     def without_private_link_service
       exclude(Sequel[:postgres_resource][:id] => PrivateLinkService.exclude(postgres_resource_id: nil).select(:postgres_resource_id))
     end
+
+    def not_destroying
+      exclude(Sequel[:postgres_resource][:id] => Semaphore.where(name: %w[destroy destroying]).select(:strand_id))
+    end
+
+    # Idle resources whose provisioning is complete, the ones a pool can hand out.
+    def pool_ready
+      id = Sequel[:postgres_resource][:id]
+      not_destroying
+        .where(id => Strand.where(prog: "Postgres::PostgresResourceNexus", label: "wait").select(:id))
+        .exclude(id => Strand.where(prog: "Postgres::ConvergePostgresResource").select(:parent_id))
+        .where(id => PostgresServer.where(is_representative: true, id: Strand.where(label: "wait").select(:id)).select(:resource_id))
+    end
   end
 
   plugin ResourceMethods, redacted_columns: [:root_cert_1, :root_cert_2, :server_cert, :trusted_ca_certs, :client_root_cert_1, :client_root_cert_2, :client_cert],
     encrypted_columns: [:superuser_password, :root_cert_key_1, :root_cert_key_2, :server_cert_key, :client_root_cert_key_1, :client_root_cert_key_2, :client_cert_key, :parseable_password]
   plugin ProviderDispatcher, __FILE__
-  plugin SemaphoreMethods, :initial_provisioning, :refresh_dns_record, :update_billing_records,
+  plugin SemaphoreMethods, :initial_provisioning, :claiming, :refresh_dns_record, :update_billing_records,
     :destroy, :refresh_certificates, :use_different_az, :check_disk_usage,
     :storage_auto_scale_action_performed_80, :storage_auto_scale_action_performed_85, :storage_auto_scale_action_performed_90,
     :storage_auto_scale_canceled, :storage_auto_scale_not_cancellable, :skip_strict_memory_overcommit,
@@ -88,7 +101,7 @@ class PostgresResource < Sequel::Model
     return "replaying_wal" if ["wait_catch_up", "wait_synchronization"].include?(server_strand_label)
     return "finalizing_restore" if server_strand_label == "wait_recovery_completion"
     return "restarting" if server_strand_label == "wait" && representative_server.restart_set?
-    return "running" if RUNNING_STRAND_LABELS.include?(strand.label) && !initial_provisioning_set?
+    return "running" if RUNNING_STRAND_LABELS.include?(strand.label) && !initial_provisioning_set? && !claiming_set?
 
     "creating"
   end

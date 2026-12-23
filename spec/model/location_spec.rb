@@ -52,6 +52,12 @@ RSpec.describe Location do
       pls.destroy
       expect(p1_loc.has_resources?).to be false
 
+      pool = PostgresResourcePool.create(project_id: p1_id, location_id: p1_loc.id, vm_size: "m8gd.large", version: "17", hostname_version: "v3", size: 1)
+      expect(p1_loc.has_resources?).to be true
+
+      pool.destroy
+      expect(p1_loc.has_resources?).to be false
+
       PostgresResource.create(name: "pg", project_id: p1_id, location_id: p1_loc.id, target_vm_size: "standard-2", target_storage_size_gib: 128, target_version: "16", superuser_password: "x", private_subnet_id: ps.id)
       expect(p1_loc.has_resources?).to be true
     end

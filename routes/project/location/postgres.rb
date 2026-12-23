@@ -21,6 +21,11 @@ class Clover
       @pg = pg = @project.postgres_resources_dataset.first(filter)
       check_found_object(pg)
 
+      if pg.pool_id && !r.get?
+        authorize("Postgres:edit", pg)
+        raise CloverError.new(400, "InvalidRequest", "Pooled PostgreSQL databases cannot be modified")
+      end
+
       r.get true do
         authorize("Postgres:view", pg)
 
@@ -147,7 +152,9 @@ class Clover
         pg.server_incr("configure_logs")
       end
 
-      show_actions = if pg.read_replica?
+      show_actions = if pg.pool_id
+        %w[overview].freeze
+      elsif pg.read_replica?
         %w[overview connection charts networking config settings].freeze
       else
         %w[overview connection charts networking resize high-availability read-replica backup-restore config upgrade settings].freeze

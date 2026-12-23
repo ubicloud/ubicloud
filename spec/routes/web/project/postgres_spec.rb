@@ -2152,5 +2152,19 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_current_path "#{project.path}#{pg.path}/upgrade", ignore_query: true
       end
     end
+
+    describe "pooled database" do
+      it "shows only the overview tab" do
+        pooled = create_pooled_postgres_resource(create_postgres_resource_pool(project:))
+
+        visit "#{project.path}#{pooled.path}/overview"
+        expect(page).to have_link("Overview")
+        expect(page).to have_no_link("Connection")
+        expect(page).to have_no_link("Configuration")
+
+        visit "#{project.path}#{pooled.path}/connection"
+        expect(page.status_code).to eq(404)
+      end
+    end
   end
 end

@@ -31,29 +31,31 @@ class Clover
 
     parsed_size = Option::POSTGRES_SIZE_OPTIONS[postgres_params["size"]]
     requested_standby_count = Option::POSTGRES_HA_OPTIONS[postgres_params["ha_type"]].standby_count
-    requested_postgres_vcpu_count = (requested_standby_count + 1) * parsed_size.vcpu_count
-    Validation.validate_vcpu_quota(@project, "PostgresVCpu", requested_postgres_vcpu_count)
 
     validate_postgres_config(version, user_config, pgbouncer_user_config, memory_gib: parsed_size.memory_gib)
 
+    args = {
+      name:,
+      target_vm_size: parsed_size.name,
+      target_storage_size_gib: storage_size,
+      target_version: version,
+      ha_type:,
+      with_firewall_rules:,
+      private_subnet_name:,
+      private_subnet_ipv4_range:,
+      user_config:,
+      pgbouncer_user_config:,
+      tags:,
+      init_script:,
+    }
+
     pg = nil
     DB.transaction do
-      pg = Prog::Postgres::PostgresResourceNexus.assemble(
-        project_id: @project.id,
-        location_id: @location.id,
-        name:,
-        target_vm_size: parsed_size.name,
-        target_storage_size_gib: storage_size,
-        target_version: version,
-        ha_type:,
-        with_firewall_rules:,
-        private_subnet_name:,
-        private_subnet_ipv4_range:,
-        user_config:,
-        pgbouncer_user_config:,
-        tags:,
-        init_script:,
-      ).subject
+      pg = Prog::Postgres::PostgresResourceNexus.claim_from_pool(project: @project, location: @location, **args)&.subject
+      # A claimed primary is already in the usage.
+      requested_postgres_vcpu_count = (requested_standby_count + (pg ? 0 : 1)) * parsed_size.vcpu_count
+      Validation.validate_vcpu_quota(@project, "PostgresVCpu", requested_postgres_vcpu_count)
+      pg ||= Prog::Postgres::PostgresResourceNexus.assemble(project_id: @project.id, location_id: @location.id, **args).subject
       audit_log(pg, "create")
     end
 
