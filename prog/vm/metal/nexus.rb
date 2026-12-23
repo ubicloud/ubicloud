@@ -200,18 +200,21 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       Semaphore.incr(vm.id, :update_firewall_rules, wake: false)
       nap_hop(3, :wait_sshable)
     when "NotStarted", "Failed"
-      secrets_json = JSON.generate({
-        storage: vm.storage_secrets,
-      })
-
       write_params_json
-
-      # The secrets hold the storage KEKs. daemonizer2 keeps them off disk and
-      # deletes them as soon as setup-vm has read them.
-      host.sshable.d_run(prep_unit_name, "sudo", "timeout", "--kill-after=60", "300", "host/bin/setup-vm", "prep", vm_name, stdin: secrets_json, log: :on_error)
+      run_prep_unit("prep")
     end
 
     nap 1
+  end
+
+  def run_prep_unit(action)
+    secrets_json = JSON.generate({
+      storage: vm.storage_secrets,
+    })
+
+    # The secrets hold the storage KEKs. daemonizer2 keeps them off disk and
+    # deletes them as soon as setup-vm has read them.
+    host.sshable.d_run(prep_unit_name, "sudo", "timeout", "--kill-after=60", "300", "host/bin/setup-vm", action, vm_name, stdin: secrets_json, log: :on_error)
   end
 
   def prep_unit_name
@@ -702,20 +705,23 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     # to avoid starting with the wrong key.
     nap 5 if vm.vm_storage_volumes.any?(&:key_encryption_key_2_id)
 
-    secrets_json = JSON.generate({
-      storage: vm.storage_secrets,
-    })
+    case host.sshable.d_check(prep_unit_name)
+    when "Succeeded"
+      vm.nics.each(&:incr_repopulate)
 
-    host.sshable.cmd("sudo host/bin/setup-vm recreate-unpersisted :vm_name", vm_name:, stdin: secrets_json)
-    vm.nics.each(&:incr_repopulate)
+      vm.update(display_state: "running")
 
-    vm.update(display_state: "running")
+      incr_clean_prep
+      decr_start_after_host_reboot
 
-    decr_start_after_host_reboot
+      vm.incr_update_firewall_rules
+      hop_restore_load_balancer if vm.load_balancer
+      hop_wait
+    when "NotStarted", "Failed"
+      run_prep_unit("recreate-unpersisted")
+    end
 
-    vm.incr_update_firewall_rules
-    hop_restore_load_balancer if vm.load_balancer
-    hop_wait
+    nap 1
   end
 
   # Recreating the network namespace resets its nat table, which drops the load

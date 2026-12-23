@@ -2050,23 +2050,49 @@ RSpec.describe Prog::Vm::Metal::Nexus do
   end
 
   describe "#start_after_host_reboot" do
-    it "can start a vm after reboot" do
-      kek = StorageKeyEncryptionKey.create(algorithm: "aes-256-gcm", key: "key", init_vector: "iv", auth_data: "somedata")
-      dev = StorageDevice.create(name: "nvme0", total_storage_gib: 1000, available_storage_gib: 500)
-      VmStorageVolume.create(vm_id: vm.id, boot: true, size_gib: 20, disk_index: 0, storage_device_id: dev.id, key_encryption_key_1_id: kek.id)
+    ["NotStarted", "Failed"].each do |state|
+      it "starts recreating the vm in the background if the prep unit is in state #{state}" do
+        kek = StorageKeyEncryptionKey.create(algorithm: "aes-256-gcm", key: "key", init_vector: "iv", auth_data: "somedata")
+        dev = StorageDevice.create(name: "nvme0", total_storage_gib: 1000, available_storage_gib: 500)
+        VmStorageVolume.create(vm_id: vm.id, boot: true, size_gib: 20, disk_index: 0, storage_device_id: dev.id, key_encryption_key_1_id: kek.id)
+        vm.incr_start_after_host_reboot
 
-      expect(sshable).to receive(:_cmd).with(
-        /sudo host\/bin\/setup-vm recreate-unpersisted #{nx.vm_name}/,
-        {stdin: /{"storage":{"vm.*_0":{"key":"key","init_vector":"iv","algorithm":"aes-256-gcm","auth_data":"somedata"}}}/},
-      )
+        expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check prep_#{nx.vm_name}").and_return(state)
+        expect(sshable).to receive(:_cmd).with(
+          "common/bin/daemonizer2 run prep_#{nx.vm_name} sudo timeout --kill-after\\=60 300 host/bin/setup-vm recreate-unpersisted #{nx.vm_name}",
+          {stdin: /{"storage":{"vm.*_0":{"key":"key","init_vector":"iv","algorithm":"aes-256-gcm","auth_data":"somedata"}}}/, log: :on_error},
+        )
+        expect { nx.start_after_host_reboot }.to nap(1)
+        expect(vm.start_after_host_reboot_set?(cached: false)).to be true
+      end
+    end
+
+    it "naps without starting another run while the vm is being recreated" do
+      vm.incr_start_after_host_reboot
+      vm.update(display_state: "rebooting")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check prep_#{nx.vm_name}").and_return("InProgress")
+      expect { nx.start_after_host_reboot }.to nap(1)
+      expect(vm.start_after_host_reboot_set?(cached: false)).to be true
+      expect(vm.reload.display_state).to eq("rebooting")
+    end
+
+    it "hops to wait when the vm is recreated" do
+      vm.incr_start_after_host_reboot
+      vm.update(display_state: "rebooting")
+      nic.update(vm_id: vm.id)
+      Strand.create_with_id(nic, prog: "Vnet::Metal::NicNexus", label: "wait")
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check prep_#{nx.vm_name}").and_return("Succeeded")
       expect { nx.start_after_host_reboot }.to hop("wait")
         .and change { vm.update_firewall_rules_set?(cached: false) }.from(false).to(true)
+        .and change { vm.clean_prep_set?(cached: false) }.from(false).to(true)
+        .and change { vm.start_after_host_reboot_set?(cached: false) }.from(true).to(false)
+        .and change { nic.repopulate_set?(cached: false) }.from(false).to(true)
       expect(vm.reload.display_state).to eq("running")
     end
 
     it "hops to restore_load_balancer if the vm is part of a load balancer" do
       create_load_balancer
-      expect(sshable).to receive(:_cmd).with(/sudo host\/bin\/setup-vm recreate-unpersisted #{nx.vm_name}/, {stdin: '{"storage":{}}'})
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check prep_#{nx.vm_name}").and_return("Succeeded")
       expect { nx.start_after_host_reboot }.to hop("restore_load_balancer")
     end
 
