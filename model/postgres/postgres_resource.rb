@@ -25,6 +25,19 @@ class PostgresResource < Sequel::Model
     def without_private_link_service
       exclude(Sequel[:postgres_resource][:id] => PrivateLinkService.exclude(postgres_resource_id: nil).select(:postgres_resource_id))
     end
+
+    def not_destroying
+      exclude(Sequel[:postgres_resource][:id] => Semaphore.where(name: %w[destroy destroying]).select(:strand_id))
+    end
+
+    # Idle resources whose provisioning is complete, the ones a pool can hand out.
+    def pool_ready
+      id = Sequel[:postgres_resource][:id]
+      not_destroying
+        .where(id => Strand.where(prog: "Postgres::PostgresResourceNexus", label: "wait").select(:id))
+        .exclude(id => Strand.where(prog: "Postgres::ConvergePostgresResource").select(:parent_id))
+        .where(id => PostgresServer.where(is_representative: true, id: Strand.where(label: "wait").select(:id)).select(:resource_id))
+    end
   end
 
   plugin ResourceMethods, redacted_columns: [:root_cert_1, :root_cert_2, :server_cert, :trusted_ca_certs, :client_root_cert_1, :client_root_cert_2, :client_cert],

@@ -12,6 +12,7 @@ class Location < Sequel::Model
   one_to_one :location_credential_gcp, key: :id, read_only: true
   many_to_one :project
   one_to_many :postgres_resources, read_only: true
+  one_to_many :postgres_resource_pools, read_only: true
   one_to_many :private_link_services, read_only: true
   one_to_many :provider_ip_ranges, read_only: true
 
@@ -57,6 +58,7 @@ class Location < Sequel::Model
   # services exposing them.
   def has_resources?
     return true unless postgres_resources_dataset.empty?
+    return true unless postgres_resource_pools_dataset.empty?
 
     !private_link_services_dataset.empty?
   end
