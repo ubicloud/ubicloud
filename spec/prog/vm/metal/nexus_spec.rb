@@ -1576,9 +1576,32 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.restart }.to hop("wait")
         .and change { vm.restart_set?(cached: false) }.from(true).to(false)
     end
+
+    it "hops to start_after_host_reboot if the host rebooted while the vm was stopped" do
+      vm.incr_restart
+      vm.incr_start_after_host_reboot
+      expect(sshable).not_to receive(:_cmd)
+      expect { nx.restart }.to hop("start_after_host_reboot")
+        .and change { vm.restart_set?(cached: false) }.from(true).to(false)
+        .and not_change { vm.start_after_host_reboot_set?(cached: false) }
+    end
   end
 
   describe "#start_after_stop" do
+    it "hops to start_after_host_reboot if the host rebooted while the vm was stopped" do
+      vm.incr_start
+      vm.incr_start_after_host_reboot
+      expect(sshable).not_to receive(:_cmd)
+      expect { nx.start_after_stop }.to hop("start_after_host_reboot")
+        .and not_change { vm.start_set?(cached: false) }
+    end
+
+    it "hops to start_after_host_reboot if the host rebooted after the start was consumed" do
+      vm.incr_start_after_host_reboot
+      expect(sshable).not_to receive(:_cmd)
+      expect { nx.start_after_stop }.to hop("start_after_host_reboot")
+    end
+
     it "starts VM if start semaphore is set" do
       vm.incr_start
       expect(sshable).to receive(:_cmd).with("sudo systemctl start #{vm.inhost_name}")
@@ -1694,6 +1717,14 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       vm.incr_restart
       expect { nx.stopped }.to hop("stopped_by_admin")
         .and not_change { vm.prepare_to_move_set?(cached: false) }
+    end
+
+    it "stays stopped and keeps start_after_host_reboot after a host reboot" do
+      vm.incr_start_after_host_reboot
+      expect(sshable).to receive(:_cmd).with("systemctl is-active #{vm.inhost_name} #{vm.inhost_name}-dnsmasq")
+        .and_raise(Sshable::SshError.new("systemctl is-active", "inactive\ninactive\n", "", 3, nil))
+      expect { nx.stopped }.to nap(5 * 60)
+        .and not_change { vm.start_after_host_reboot_set?(cached: false) }
     end
   end
 
@@ -2078,6 +2109,15 @@ RSpec.describe Prog::Vm::Metal::Nexus do
 
       expect(sshable).not_to receive(:_cmd)
       expect { nx.start_after_host_reboot }.to nap(5)
+    end
+
+    it "consumes a pending start request" do
+      vm.incr_start
+      vm.incr_start_after_host_reboot
+      expect(sshable).to receive(:_cmd).with(/sudo host\/bin\/setup-vm recreate-unpersisted #{nx.vm_name}/, {stdin: '{"storage":{}}'})
+      expect { nx.start_after_host_reboot }.to hop("wait")
+        .and change { vm.start_set?(cached: false) }.from(true).to(false)
+        .and change { vm.start_after_host_reboot_set?(cached: false) }.from(true).to(false)
     end
   end
 

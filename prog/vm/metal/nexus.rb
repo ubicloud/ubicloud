@@ -388,11 +388,18 @@ class Prog::Vm::Metal::Nexus < Prog::Base
 
   label def restart
     decr_restart
+    when_start_after_host_reboot_set? do
+      hop_start_after_host_reboot
+    end
     host.sshable.cmd("sudo host/bin/setup-vm restart :vm_name", vm_name:)
     hop_wait
   end
 
   label def start_after_stop
+    when_start_after_host_reboot_set? do
+      hop_start_after_host_reboot
+    end
+
     when_start_set? do
       decr_start
       host.sshable.cmd("sudo systemctl start :vm_name", vm_name:)
@@ -712,6 +719,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     vm.update(display_state: "running")
 
     decr_start_after_host_reboot
+    decr_start
 
     vm.incr_update_firewall_rules
     hop_restore_load_balancer if vm.load_balancer
