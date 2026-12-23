@@ -988,7 +988,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         Clog.emit("Cache proxy error", {cache_proxy_error: {message:, label: github_runner.label, repository_name: github_runner.repository_name, conclusion:, vm_host_ubid: vm_host&.ubid, data_center: vm_host&.data_center}})
       end
     end
-  rescue *Sshable::SSH_CONNECTION_ERRORS, Sshable::SshError
+  rescue Net::SSH::AuthenticationFailed, *Sshable::SSH_CONNECTION_ERRORS, Sshable::SshError
     Clog.emit("Failed to collect final telemetry", github_runner)
   end
 
