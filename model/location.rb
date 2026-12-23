@@ -127,6 +127,7 @@ end
 #  network_volume                     | network_volume_location_id_fkey                     | (location_id) REFERENCES location(id)
 #  parseable_resource                 | parseable_resource_location_id_fkey                 | (location_id) REFERENCES location(id)
 #  postgres_resource                  | postgres_resource_location_id_fkey                  | (location_id) REFERENCES location(id)
+#  postgres_resource_pool             | postgres_resource_pool_location_id_fkey             | (location_id) REFERENCES location(id)
 #  postgres_timeline                  | postgres_timeline_location_id_fkey                  | (location_id) REFERENCES location(id)
 #  private_subnet                     | private_subnet_location_id_fkey                     | (location_id) REFERENCES location(id)
 #  provider_ip_range                  | provider_ip_range_location_id_fkey                  | (location_id) REFERENCES location(id) ON DELETE CASCADE

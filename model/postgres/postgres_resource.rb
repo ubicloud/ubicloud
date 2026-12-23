@@ -1011,10 +1011,12 @@ end
 #  required_availability_zone_id   | text                     |
 #  target_image_family             | text                     | NOT NULL DEFAULT 'ubuntu-2204'::text
 #  target_storage_configuration    | jsonb                    |
+#  pool_id                         | uuid                     |
 # Indexes:
 #  postgres_server_pkey                               | PRIMARY KEY btree (id)
 #  postgres_resource_id_private_subnet_id_uidx        | UNIQUE btree (id, private_subnet_id)
 #  postgres_resource_project_id_location_id_name_uidx | UNIQUE btree (project_id, location_id, name)
+#  postgres_resource_pool_id_idx                      | btree (pool_id) WHERE pool_id IS NOT NULL
 # Check constraints:
 #  at_most_one_availability_zone_request  | (preferred_availability_zone_id IS NULL OR required_availability_zone_id IS NULL)
 #  hostname_version_check                 | (hostname_version = ANY (ARRAY['v1'::text, 'v2'::text, 'v3'::text]))
@@ -1025,6 +1027,7 @@ end
 #  valid_maintenance_windows_start_at     | (maintenance_window_start_at >= 0 AND maintenance_window_start_at <= 23)
 # Foreign key constraints:
 #  postgres_resource_location_id_fkey       | (location_id) REFERENCES location(id)
+#  postgres_resource_pool_id_fkey           | (pool_id) REFERENCES postgres_resource_pool(id)
 #  postgres_resource_private_subnet_id_fkey | (private_subnet_id) REFERENCES private_subnet(id)
 # Referenced By:
 #  postgres_init_script        | postgres_init_script_id_fkey                          | (id) REFERENCES postgres_resource(id)
