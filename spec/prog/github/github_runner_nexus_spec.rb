@@ -2442,6 +2442,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
       nx.collect_final_telemetry
     end
+
+    it "doesn't fail if it failed due to Net::SSH::AuthenticationFailed" do
+      runner.update(conclusion: "success")
+      expect(vm.sshable).to receive(:_cmd).and_raise Net::SSH::AuthenticationFailed.new("runneradmin")
+      expect(Clog).to receive(:emit).with("Failed to collect final telemetry", instance_of(GithubRunner)).and_call_original
+
+      nx.collect_final_telemetry
+    end
   end
 
   describe "#destroy" do
