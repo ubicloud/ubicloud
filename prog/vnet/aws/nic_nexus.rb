@@ -12,7 +12,7 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
   # database writes go in start_transaction.
   def transaction_around_run?
     case strand.label
-    when "assign_ipv6_address", "attach_eip_network_interface"
+    when "create_network_interface", "assign_ipv6_address", "wait_network_interface_created", "allocate_eip", "attach_eip_network_interface"
       false
     else
       true
@@ -72,16 +72,17 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
       }).network_interfaces.first
 
       unless network_interface
-        new_ip = Prog::Vnet::NicNexus.allocate_ipv4_from_aws_subnet(private_subnet, nic.nic_aws_resource.aws_subnet)
-        Clog.emit("NIC private IP is taken by another network interface, reallocating", {nic_ip_reallocated: {nic: nic.ubid, from: private_ip, to: new_ip}})
-        nic.update(private_ipv4: new_ip)
-        nap 0
+        start_transaction do
+          new_ip = Prog::Vnet::NicNexus.allocate_ipv4_from_aws_subnet(private_subnet, nic.nic_aws_resource.aws_subnet)
+          Clog.emit("NIC private IP is taken by another network interface, reallocating", {nic_ip_reallocated: {nic: nic.ubid, from: private_ip, to: new_ip}})
+          nic.update(private_ipv4: new_ip)
+          nap 0
+        end
       end
 
       nap 1 unless network_interface.status == "available"
       network_interface_id = network_interface.network_interface_id
     end
-    nic.nic_aws_resource.update(network_interface_id:)
 
     # AWS by default rejects outgoing traffic if response is coming out of network interface
     # that is different from the one that received the request. When multiple network interfaces
@@ -93,7 +94,10 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
       source_dest_check: {value: false},
     )
 
-    hop_assign_ipv6_address
+    start_transaction do
+      nic.nic_aws_resource.update(network_interface_id:)
+      hop_assign_ipv6_address
+    end
   end
 
   label def assign_ipv6_address
@@ -109,8 +113,10 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
       hop_allocate_eip if nic.nic_aws_resource.use_eip
 
       # NICs without an EIP (e.g. mgmt reached over IPv6) skip EIP allocation.
-      unregister_deadline("attach_eip_network_interface")
-      hop_wait
+      start_transaction do
+        unregister_deadline("attach_eip_network_interface")
+        hop_wait
+      end
     end
 
     nap 1
@@ -124,8 +130,10 @@ class Prog::Vnet::Aws::NicNexus < Prog::Base
       eip_response.addresses[0].allocation_id
     end
 
-    nic.nic_aws_resource.update(eip_allocation_id:)
-    hop_attach_eip_network_interface
+    start_transaction do
+      nic.nic_aws_resource.update(eip_allocation_id:)
+      hop_attach_eip_network_interface
+    end
   end
 
   label def attach_eip_network_interface

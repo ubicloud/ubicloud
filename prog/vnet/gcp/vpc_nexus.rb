@@ -53,7 +53,7 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
   # database writes go in start_transaction.
   def transaction_around_run?
     case strand.label
-    when "create_firewall_policy", "wait_firewall_policy_created", "associate_firewall_policy", "wait_firewall_policy_associated", "create_vpc_deny_rules", "create_management_rules", "create_iap_dest_group"
+    when "create_vpc", "wait_create_vpc", "create_firewall_policy", "wait_firewall_policy_created", "associate_firewall_policy", "wait_firewall_policy_associated", "create_vpc_deny_rules", "create_management_rules", "create_iap_dest_group"
       false
     else
       true
@@ -83,9 +83,11 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
     # Another strand already created the VPC; cache the self_link and skip
     # the wait.
     network = credential.networks_client.get(project: gcp_project_id, network: gcp_vpc.name)
-    cache_network_self_link(network)
-    emit_vpc_created
-    hop_create_firewall_policy
+    start_transaction do
+      cache_network_self_link(network)
+      emit_vpc_created
+      hop_create_firewall_policy
+    end
   end
 
   label def wait_create_vpc
@@ -101,10 +103,11 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
     end
 
     network = credential.networks_client.get(project: gcp_project_id, network: gcp_vpc.name)
-    cache_network_self_link(network)
-    emit_vpc_created
-
-    hop_create_firewall_policy
+    start_transaction do
+      cache_network_self_link(network)
+      emit_vpc_created
+      hop_create_firewall_policy
+    end
   end
 
   label def create_firewall_policy

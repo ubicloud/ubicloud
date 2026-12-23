@@ -51,6 +51,16 @@ RSpec.describe Prog::Vnet::Gcp::NicNexus do
     allow(nx.send(:credential)).to receive_messages(addresses_client:, region_operations_client: region_ops_client)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the GCP API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[allocate_static_ip wait_allocate_ip])
+    end
+  end
+
   describe "#start" do
     it "creates a NicGcpResource with network config and hops to allocate_static_ip" do
       expect { nx.start }.to hop("allocate_static_ip")
@@ -284,6 +294,39 @@ RSpec.describe Prog::Vnet::Gcp::NicNexus do
     it "destroys NIC even without NicGcpResource" do
       expect { nx.finalize_destroy }.to exit({"msg" => "nic deleted"})
       expect(Nic[nic.id]).to be_nil
+    end
+  end
+
+  describe "run-through" do
+    it "calls GCP in wait_allocate_ip before opening the transaction and writes inside it" do
+      NicGcpResource.create_with_id(nic, vpc_name: "ubicloud-test-net", subnet_name: "ubicloud-test-sub")
+      refresh_frame(nx, new_values: {
+        "allocate_ip" => {"name" => "op-addr-123", "scope" => "region", "scope_value" => "us-central1"},
+        "gcp_address_name" => "ubicloud-#{nic.name}",
+      })
+      st.update(label: "wait_allocate_ip")
+      allow(Google::Cloud::Compute::V1::Addresses::Rest::Client).to receive(:new).and_return(addresses_client)
+      allow(Google::Cloud::Compute::V1::RegionOperations::Rest::Client).to receive(:new).and_return(region_ops_client)
+      transaction_started = false
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transaction_started = true
+        m.call(**kwargs, &block)
+      end
+      transaction_flags = []
+      expect(region_ops_client).to receive(:get) do
+        transaction_flags << transaction_started
+        Google::Cloud::Compute::V1::Operation.new(status: :DONE)
+      end
+      expect(addresses_client).to receive(:get) do
+        transaction_flags << transaction_started
+        Google::Cloud::Compute::V1::Address.new(address: "35.192.0.1")
+      end
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+      expect(transaction_flags).to eq([false, false])
+      expect(transaction_started).to be true
+      expect(nic.nic_gcp_resource.reload.static_ip.to_s).to eq("35.192.0.1")
+      expect(st.reload.label).to eq("wait")
     end
   end
 end
