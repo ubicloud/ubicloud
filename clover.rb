@@ -151,6 +151,7 @@ class Clover < Roda
     ObjectTag
     PaymentMethod
     PostgresResource
+    PostgresResourcePool
     PrivateLinkService
     PrivateSubnet
     SshPublicKey

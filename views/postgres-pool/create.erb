@@ -1,0 +1,27 @@
+<% @has_valid_payment_method = @project.has_valid_payment_method?
+  option_tree, option_parents = PostgresResourcePool.generate_postgres_pool_options(@project)
+
+  @page_title = "Create PostgreSQL Pool" %>
+
+<%== render("components/billing_warning") %>
+
+<%== part(
+  "components/page_header",
+  breadcrumbs: [
+    %w[Projects /project].freeze,
+    [@project.name, @project.path],
+    ["PostgreSQL Databases", "#{@project.path}/postgres"],
+    ["Pools", "#{@project.path}/postgres-pool"],
+    %w[Create #].freeze
+  ]
+) %>
+
+<% form_elements = [
+    {name: "location", type: "radio_small_cards", label: "Location", required: "required"},
+    {name: "family", type: "radio_small_cards", label: "Server family", required: "required"},
+    {name: "vm_size", type: "radio_small_cards", label: "Server size", required: "required", content_generator: ContentGenerator::Postgres.method(:size)},
+    {name: "version", type: "radio_small_cards", label: "Version", required: "required"},
+    {name: "size", type: "number", label: "Number of databases", required: "required", placeholder: "2"},
+  ] %>
+
+<%== part("components/form/resource_creation_form", action: "#{@project.path}/postgres-pool", form_elements:, option_tree:, option_parents:, pre_selected_values: {"version" => PostgresResource.default_version}, content_generator_class: ContentGenerator::Postgres) %>

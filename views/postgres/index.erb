@@ -8,6 +8,8 @@
   ]
 ) %>
 
+<%== render("postgres/tabbar") %>
+
 <div class="stack">
   <%== part(
     "components/table_card",
@@ -15,7 +17,7 @@
     rows: @postgres_databases.map do |pg|
       [
         [
-          [pg.name, {link: "#{path(pg)}/overview"}],
+          pg.pool_id ? [[[pg.name, {link: "#{path(pg)}/overview"}], ["In pool"]]] : [pg.name, {link: "#{path(pg)}/overview"}],
           [pg.vm_size],
           [pg.storage_size_gib],
           [pg.version],

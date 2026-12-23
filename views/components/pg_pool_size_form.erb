@@ -1,0 +1,6 @@
+<%# locals: (action:, size:) %>
+
+<% form(action:, method: :post) do %>
+  <input type="number" name="size" value="<%= size %>" min="0" required aria-label="Pool size">
+  <%== part("components/button", text: "Update") %>
+<% end %>

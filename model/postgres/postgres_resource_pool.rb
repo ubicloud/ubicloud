@@ -18,6 +18,31 @@ class PostgresResourcePool < Sequel::Model
     Strand.where(id:, label: "wait").update(schedule: Strand::SCHEDULE_NO_LATER_THAN_NOW)
   end
 
+  def self.generate_postgres_pool_options(project)
+    options = OptionTreeGenerator.new
+    sizes_by_location = {}
+
+    options.add_option(name: "location", values: PostgresResource.postgres_locations(project).select(&:aws?))
+    options.add_option(name: "family", values: Option::POSTGRES_FAMILY_OPTIONS.keys, parent: "location") do |location, family|
+      (sizes_by_location[location.name] ||= PostgresResource.available_families_and_sizes(location, project)).any? { |f, _| f == family }
+    end
+    options.add_option(name: "vm_size", values: Option::POSTGRES_SIZE_OPTIONS.keys, parent: "family") do |location, family, vm_size|
+      sizes_by_location[location.name].include?([family, vm_size])
+    end
+    options.add_option(name: "version", values: Option::POSTGRES_VERSION_OPTIONS)
+    options.add_option(name: "size")
+
+    options.serialize
+  end
+
+  def display_location
+    location.display_name
+  end
+
+  def path
+    "/location/#{display_location}/postgres-pool/#{ubid}"
+  end
+
   def size_option
     Option::POSTGRES_SIZE_OPTIONS[vm_size]
   end

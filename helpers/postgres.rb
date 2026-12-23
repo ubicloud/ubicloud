@@ -65,6 +65,29 @@ class Clover
     end
   end
 
+  def postgres_pool_post
+    fail Validation::ValidationFailed.new({billing_info: "Project doesn't have valid billing information"}) unless @project.has_valid_payment_method?
+    check_cutoff
+
+    size = typecast_params.Integer!("size")
+    vm_size = typecast_params.nonempty_str!("vm_size")
+    version = typecast_params.nonempty_str("version", PostgresResource.default_version)
+
+    pool = nil
+    DB.transaction do
+      pool = Prog::Postgres::PostgresResourcePoolNexus.assemble(project_id: @project.id, location_id: @location.id, vm_size:, version:, size:).subject
+      Validation.validate_vcpu_quota(@project, "PostgresVCpu", size * pool.size_option.vcpu_count, name: :size)
+      audit_log(pool, "create")
+    end
+
+    if api?
+      Serializers::PostgresPool.serialize(pool)
+    else
+      flash["notice"] = "PostgreSQL pool created"
+      request.redirect @project, "/postgres-pool"
+    end
+  end
+
   def postgres_private_subnet_ipv4_range(location)
     if (range = typecast_params.nonempty_str("private_subnet_ipv4_range"))
       Validation.validate_private_subnet_ipv4_range(range, project: @project, location:, key: "private_subnet_ipv4_range")
@@ -105,6 +128,9 @@ class Clover
       dataset = dataset.where(location_id: @location.id) if @location
       paginated_result(dataset, Serializers::Postgres)
     else
+      if (pool_id = typecast_params.ubid_uuid("pool"))
+        dataset = dataset.where(pool_id:)
+      end
       @postgres_databases = dataset.order(:name).all
         .group_by { |r| r.read_replica? ? r[:parent_id] : r[:id] }
         .flat_map { |group_id, rs| rs.sort_by { |r| r[:created_at] } }
