@@ -1726,6 +1726,18 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect { nx.stopped }.to nap(5 * 60)
         .and not_change { vm.start_after_host_reboot_set?(cached: false) }
     end
+
+    it "drops stop work if the host rebooted" do
+      vm.incr_stop
+      vm.incr_stopping
+      vm.incr_start_after_host_reboot
+      expect(sshable).to receive(:_cmd).with("systemctl is-active #{vm.inhost_name} #{vm.inhost_name}-dnsmasq")
+        .and_raise(Sshable::SshError.new("systemctl is-active", "inactive\ninactive\n", "", 3, nil))
+      expect { nx.stopped }.to nap(5 * 60)
+        .and change { vm.stop_set?(cached: false) }.from(true).to(false)
+        .and change { vm.stopping_set?(cached: false) }.from(true).to(false)
+        .and not_change { vm.start_after_host_reboot_set?(cached: false) }
+    end
   end
 
   describe "#unavailable" do

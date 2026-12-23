@@ -428,6 +428,11 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       hop_stopped_by_admin
     end
 
+    when_start_after_host_reboot_set? do
+      decr_stop
+      decr_stopping
+    end
+
     when_stop_set? do
       decr_stop
 
