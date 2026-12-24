@@ -5,6 +5,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
 
   BACKUP_CPU_WEIGHT = 25
   BACKUP_DEADLINE_SECONDS = 6 * 60 * 60
+  BACKUP_DURATION_SECONDS_PER_GIB = 30
 
   def self.assemble(location_id:, parent_id: nil, backup_schedule: nil, backup_from_standby: false)
     if parent_id && (parent = PostgresTimeline[parent_id]).nil?
@@ -29,14 +30,29 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
 
     return if postgres_timeline.created_at > Time.now - 6 * 60 * 60
 
-    warning_after = (postgres_timeline.backup_period_hours + 24) * 60 * 60
     latest_backup_completed_at = postgres_timeline.backups.map(&:last_modified).max
-    if postgres_timeline.leader && (latest_backup_completed_at.nil? || latest_backup_completed_at < Time.now - warning_after)
-      severity = (latest_backup_completed_at && latest_backup_completed_at < Time.now - warning_after - 24 * 60 * 60) ? "error" : "warning"
+    missing_backup_after = if latest_backup_completed_at
+      (postgres_timeline.backup_period_hours + 24) * 60 * 60
+    else
+      BACKUP_DEADLINE_SECONDS
+    end
+    missing_backup_since = latest_backup_completed_at || postgres_timeline.created_at
+    missing_backup = postgres_timeline.leader && missing_backup_since < Time.now - missing_backup_after
+    backup_duration = backup_duration_seconds if missing_backup
+    if missing_backup && missing_backup_since < Time.now - missing_backup_after - backup_duration
+      severity = (latest_backup_completed_at && latest_backup_completed_at < Time.now - missing_backup_after - 24 * 60 * 60 - backup_duration) ? "error" : "warning"
       Prog::PageNexus.assemble("Missing backup at #{postgres_timeline}!", ["MissingBackup", postgres_timeline.id], postgres_timeline.ubid, resource_id: postgres_timeline.id, severity:)
     else
       Page.from_tag_parts("MissingBackup", postgres_timeline.id)&.incr_resolve
     end
+  end
+
+  def backup_duration_seconds
+    backup_size_gib = postgres_timeline.latest_backup_size_in_gib
+    if backup_size_gib.nil? && (leader = postgres_timeline.leader)
+      backup_size_gib = leader.data_disk_usage.fdiv(1024 * 1024).ceil
+    end
+    backup_size_gib.to_i * BACKUP_DURATION_SECONDS_PER_GIB
   end
 
   label def start
