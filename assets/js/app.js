@@ -27,6 +27,29 @@ $(".toggle-mobile-menu").on("click", function (event) {
   }
 });
 
+// Switch the theme in place, because the page may be a form error rendered at a
+// URL that only accepts POST, which the redirect back can't load.
+$(".theme-switcher form").on("submit", function (event) {
+  // Charts pick their theme on page load.
+  if (window.echarts) {
+    return;
+  }
+
+  event.preventDefault();
+  const form = this;
+  fetch(form.action, {method: "POST", body: new URLSearchParams(new FormData(form)), redirect: "manual"})
+    .then(response => {
+      if (response.type !== "opaqueredirect") {
+        throw new Error(`Response status: ${response.status}`);
+      }
+
+      document.documentElement.className = `theme-${form.action.split("/").pop()}`;
+      $(".theme-switcher button").attr("aria-checked", "false");
+      $(form).find("button").attr("aria-checked", "true");
+    })
+    .catch(() => form.submit());
+});
+
 $(".cache-group-row").on("click", function (event) {
   let repository = $(this).data("repository");
   $(this).toggleClass("active");
@@ -645,6 +668,7 @@ let metricsZoomRange = null;
 // Metrics are sampled too sparsely to render windows narrower than the
 // smallest time-range preset (30 minutes) without gaps.
 const MIN_ZOOM_WINDOW_MS = 30 * 60 * 1000;
+const darkTheme = getComputedStyle(document.body).colorScheme === 'dark';
 const colorPalette = [
   '#5470c6',
   '#91cc75',
@@ -662,11 +686,12 @@ function setupBillingUsageChart() {
   }
 
   const data = JSON.parse(chartElement.dataset.usageChart);
-  const chart = echarts.init(chartElement);
+  const chart = echarts.init(chartElement, darkTheme ? 'dark' : null);
   const day = 24 * 3600 * 1000;
   const lastDay = new Date(data.month_end_ms - day).getUTCDate();
-  const lineColor = '#1f2937';
-  const mutedColor = '#6b7280';
+  const lineColor = darkTheme ? cssVariable('--text-emphasis') : '#1f2937';
+  const mutedColor = darkTheme ? cssVariable('--text-muted') : '#6b7280';
+  const surfaceColor = darkTheme ? cssVariable('--surface') : '#fff';
   const monthName = new Date(data.month_start_ms).toLocaleDateString('en-US', {month: 'long', timeZone: 'UTC'});
   const shortMonth = new Date(data.month_start_ms).toLocaleDateString('en-US', {month: 'short', timeZone: 'UTC'});
   const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', useGrouping: false, roundingMode: 'halfEven'}).format;
@@ -688,17 +713,19 @@ function setupBillingUsageChart() {
     position: 'top',
     align,
     distance: 6,
-    backgroundColor: '#fff',
+    backgroundColor: surfaceColor,
     padding: [2, 4],
     rich: {
       muted: {color: mutedColor, fontSize: 11, align},
-      strong: {color: '#111827', fontSize: 13, fontWeight: 'bold', align}
+      strong: {color: darkTheme ? cssVariable('--text-strong') : '#111827', fontSize: 13, fontWeight: 'bold', align}
     }
   });
 
   chart.setOption({
+    backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
+      ...tooltipColors(),
       formatter: function (params) {
         const [timestamp, value] = params[0].value;
         const projected = (timestamp > nowMs) ? ' <span class="projected">(projected)</span>' : '';
@@ -713,13 +740,13 @@ function setupBillingUsageChart() {
       splitLine: {show: false},
       axisTick: {customValues: weekTicks},
       axisLabel: {customValues: weekTicks, formatter: (timestamp) => `${shortMonth} ${new Date(timestamp).getUTCDate()}`, color: mutedColor},
-      axisLine: {lineStyle: {color: '#d1d5db'}}
+      axisLine: {lineStyle: {color: darkTheme ? cssVariable('--border-strong') : '#d1d5db'}}
     },
     yAxis: {
       type: 'value',
       min: 0,
       boundaryGap: [0, '20%'],
-      splitLine: {lineStyle: {color: '#f3f4f6'}},
+      splitLine: {lineStyle: {color: darkTheme ? cssVariable('--border') : '#f3f4f6'}},
       axisLabel: {formatter: (value) => `$${value}`, color: mutedColor}
     },
     grid: {containLabel: true, left: 0, right: 16, top: 40, bottom: 0},
@@ -734,7 +761,7 @@ function setupBillingUsageChart() {
         markPoint: {
           symbol: 'circle',
           symbolSize: 9,
-          itemStyle: {color: lineColor, borderColor: '#fff', borderWidth: 2},
+          itemStyle: {color: lineColor, borderColor: surfaceColor, borderWidth: 2},
           label: pointLabel('Today', lastActual[1], (nowMs - data.month_start_ms < 4 * day) ? 'left' : 'right'),
           data: [{coord: lastActual}]
         }
@@ -754,7 +781,7 @@ function setupBillingUsageChart() {
         markLine: (data.cap_ms == null) ? undefined : {
           silent: true,
           symbol: 'none',
-          lineStyle: {type: 'dashed', color: '#9ca3af', width: 1},
+          lineStyle: {type: 'dashed', color: darkTheme ? cssVariable('--text-subtle') : '#9ca3af', width: 1},
           label: {formatter: '672-hour cap', position: 'end', distance: 6, align: 'right', color: mutedColor, fontSize: 11},
           data: [{xAxis: data.cap_ms}]
         },
@@ -787,7 +814,7 @@ function setupMetricsCharts() {
       key: metricKey,
       unit: chart.getAttribute('data-metric-unit'),
       zoomable,
-      chart: echarts.init(chart)
+      chart: echarts.init(chart, darkTheme ? 'dark' : null)
     };
     metricsCharts.push(chartInstance);
     setupInitialChartOptions(chartInstance);
@@ -825,11 +852,25 @@ function setupMetricsCharts() {
   }, 5 * 60 * 1000);
 }
 
+function cssVariable(name) {
+  return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
+
+function tooltipColors() {
+  return darkTheme ? {
+    backgroundColor: cssVariable('--surface-hover'),
+    borderColor: cssVariable('--border-strong'),
+    textStyle: { color: cssVariable('--text-strong') }
+  } : {};
+}
+
 function setupInitialChartOptions(chartInstance) {
   const options = {
+    backgroundColor: 'transparent',
     color: colorPalette,
     tooltip: {
       trigger: 'axis',
+      ...tooltipColors(),
       formatter: function (params) {
         const isoDate = toLocalISOString(new Date(params[0].value[0]));
 
@@ -1036,6 +1077,10 @@ function queryAndUpdateChart(chartInstance, start_time, end_time) {
         type: 'scroll',
         data: chartSeries.map(series => series.name),
         right: '2%',
+        ...(darkTheme && {
+          pageIconColor: cssVariable('--text-strong'),
+          pageIconInactiveColor: cssVariable('--text-faint')
+        })
       };
       const legendSelection = metricsLegendSelection(legend.data);
       if (legendSelection) {
@@ -1074,7 +1119,7 @@ function queryAndUpdateChart(chartInstance, start_time, end_time) {
           style: {
             text: 'Failed to load data. Please refresh the charts to try again.',
             fontSize: 18,
-            fill: '#c00'
+            fill: darkTheme ? cssVariable('--danger') : '#c00'
           }
         }
       });
@@ -1109,7 +1154,7 @@ function updateMetricsCharts() {
   }
 
   for (const chartInstance of metricsCharts) {
-    chartInstance.chart.showLoading();
+    chartInstance.chart.showLoading(darkTheme ? { maskColor: 'rgba(0, 0, 0, 0.4)', textColor: cssVariable('--text-strong') } : {});
     queryAndUpdateChart(chartInstance, start_time, end_time);
   }
 }
