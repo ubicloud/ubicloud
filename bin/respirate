@@ -35,6 +35,7 @@ workers = [
   {ubid: "staws1nstanceterm1natezzzz", prog: "Vm::Aws::TerminateInstances"},
   Config.heartbeat_url ? {ubid: "stheartbeatheartbheartheaz", prog: "Heartbeat"} : nil,
   Config.github_app_id ? {ubid: "stredelivergith0bfail0reaz", prog: "RedeliverGithubFailures", stack: [{last_check_at: Time.now}]} : nil,
+  Config.github_runner_aws_location_id ? {ubid: "stdestr0yvnvsedawssvbnetsy", prog: "Github::DestroyUnusedAwsSubnets"} : nil,
 ]
 workers.compact!
 
