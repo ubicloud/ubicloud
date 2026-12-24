@@ -34,7 +34,7 @@ class PostgresResource < Sequel::Model
     :destroy, :refresh_certificates, :use_different_az, :check_disk_usage,
     :storage_auto_scale_action_performed_80, :storage_auto_scale_action_performed_85, :storage_auto_scale_action_performed_90,
     :storage_auto_scale_canceled, :storage_auto_scale_not_cancellable, :skip_strict_memory_overcommit,
-    :bypass_maintenance_window, :cert_renewed, :use_dual_nic, :use_single_nic
+    :bypass_maintenance_window, :cert_renewed, :use_dual_nic, :use_single_nic, :upgrade_client_roots
   include ObjectTag::Cleanup
 
   ServerExclusionFilters = Struct.new(:exclude_host_ids, :exclude_data_centers, :exclude_availability_zones, :availability_zone, :availability_zone_required)
@@ -431,14 +431,16 @@ class PostgresResource < Sequel::Model
   # before it expires.
   ROOT_RETIREMENT_LEAD = 60 * 60 * 24 * 30 * 5
 
+  # A client certificate must expire at least a month before its root
+  # leaves ca.crt.
+  CLIENT_SIGNING_LEAD = Validation::MAX_POSTGRES_CLIENT_CERT_DURATION + ROOT_RETIREMENT_LEAD + 60 * 60 * 24 * 30
+
   def signing_key
     active_signing_key(root_cert_1, root_cert_key_1, root_cert_2, root_cert_key_2, 60 * 60 * 24 * 365)
   end
 
   def client_signing_key
-    # A client certificate must expire at least a month before its root
-    # leaves ca.crt.
-    active_signing_key(client_root_cert_1, client_root_cert_key_1, client_root_cert_2, client_root_cert_key_2, Validation::MAX_POSTGRES_CLIENT_CERT_DURATION + ROOT_RETIREMENT_LEAD + 60 * 60 * 24 * 30)
+    active_signing_key(client_root_cert_1, client_root_cert_key_1, client_root_cert_2, client_root_cert_key_2, CLIENT_SIGNING_LEAD)
   end
 
   private def active_signing_key(cert_pem_1, key_pem_1, cert_pem_2, key_pem_2, signing_lead)
