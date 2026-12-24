@@ -7663,7 +7663,7 @@ dl.stats {
   }
 }
 
-/* Repository filter of workflow runs and analytics */
+/* Repository picker */
 #repository-picker {
   position: relative;
   display: inline-block;
@@ -8066,20 +8066,54 @@ dl.stats {
   grid-template-columns: repeat(1, minmax(0, 1fr));
   gap: 1.5rem;
 
-  .card > div:first-child:not(:last-child) {
-    padding: 0.75rem 1rem;
-    display: flex;
-    justify-content: flex-end;
-  }
-
   .card > div:last-child {
     padding: 0;
     overflow-x: auto;
   }
 }
 
+#cache-repository {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border-bottom: 1px solid var(--border);
+
+  @media (width >= 640px) {
+    padding-inline: 1.5rem;
+  }
+
+  > .cache-usage {
+    flex: 1 1 20rem;
+    max-width: 32rem;
+  }
+
+  > .cache-usage + div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  #caches:not(:has(#cache-entries :checked)) & #delete-selected-form,
+  #caches:has(#cache-entries :checked) & form:has(.delete-btn) {
+    display: none;
+  }
+}
+
+.cache-usage {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--text-strong);
+}
+
+#cache-repositories td:nth-child(2) {
+  width: 40%;
+  min-width: 18rem;
+}
+
 #cache-entries {
-  th,
   td {
     font-size: 0.875rem;
     line-height: 1.25rem;
@@ -8087,52 +8121,10 @@ dl.stats {
     white-space: normal;
   }
 
-  .cache-group-row {
-    cursor: pointer;
-
-    th {
-      padding: 0.875rem 0.75rem;
-      text-align: right;
-      font-weight: 600;
-      white-space: nowrap;
-
-      &:first-child {
-        padding-left: 1rem;
-        text-align: left;
-        width: 100%;
-        white-space: normal;
-
-        > div {
-          display: flex;
-        }
-
-        svg {
-          width: 1.25rem;
-          height: 1.25rem;
-        }
-      }
-
-      &:last-child {
-        padding-right: 1rem;
-        font-weight: 400;
-      }
-    }
-
-    &.active {
-      th {
-        background-color: var(--surface-subtle);
-      }
-
-      th:first-child svg {
-        transform: rotate(90deg);
-      }
-    }
-  }
-
-  tr.cache-group {
+  tr {
     position: relative;
 
-    label.cache-group-overlay {
+    label.cache-entry-overlay {
       position: absolute;
       top: 0;
       left: 0;
@@ -8149,9 +8141,14 @@ dl.stats {
     }
 
     td:nth-child(1) {
+      padding-left: 1rem;
       padding-right: 1rem;
       text-align: right;
       white-space: nowrap;
+
+      @media (width >= 640px) {
+        padding-left: 1.5rem;
+      }
 
       input {
         border-radius: 0.25rem;
@@ -8189,8 +8186,16 @@ dl.stats {
       }
     }
 
-    td:nth-child(n+4) {
+    td:nth-child(n+3) {
       white-space: nowrap;
+    }
+
+    td:last-child {
+      padding-right: 1rem;
+
+      @media (width >= 640px) {
+        padding-right: 1.5rem;
+      }
     }
 
     td:nth-child(4) > div {
@@ -8205,40 +8210,31 @@ dl.stats {
       color: var(--tag-text);
     }
   }
+}
 
-  /* No cache entries */
-  td[colspan="6"] {
-    padding: 1px;
-    text-align: start;
-    font-size: 1rem;
+#no-cache-entries {
+  padding: 1rem 2rem;
+  text-align: center;
+
+  @media (width >= 1024px) {
+    padding-inline: 8rem;
+  }
+
+  h3 {
+    margin-bottom: 0.75rem;
+    font-size: 1.25rem;
+    line-height: 2.5rem;
+    font-weight: 500;
+  }
+
+  p {
     line-height: 1.5rem;
-    color: inherit;
+    font-size: 1rem;
+  }
 
-    > div {
-      text-align: center;
-      padding: 1rem 2rem;
-
-      @media (width >= 1024px) {
-        padding-inline: 8rem;
-      }
-    }
-
-    h3 {
-      margin-bottom: 0.75rem;
-      font-size: 1.25rem;
-      line-height: 2.5rem;
-      font-weight: 500;
-    }
-
-    p {
-      line-height: 1.5rem;
-      font-size: 1rem;
-    }
-
-    a {
-      font-weight: 500;
-      color: var(--accent-light);
-    }
+  a {
+    font-weight: 500;
+    color: var(--accent-light);
   }
 }
 

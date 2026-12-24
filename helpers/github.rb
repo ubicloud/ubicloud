@@ -43,4 +43,9 @@ class Clover
       check_found_object(@repository)
     end
   end
+
+  def redirect_to_github_caches
+    repository_id = typecast_params.ubid_uuid("repository")
+    request.redirect @installation, "/cache#{"?repository=#{UBID.to_ubid(repository_id)}" if repository_id}"
+  end
 end

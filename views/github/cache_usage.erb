@@ -1,0 +1,10 @@
+<%# locals: (count:, size:, limit_gib:) %>
+
+<div class="progress cache-usage">
+  <div>
+    <span><%= count %> <%= (count == 1) ? "cache entry" : "cache entries" %></span>
+    <span><%= humanize_size(size) || "0 B" %> used of <%= limit_gib %> GB</span>
+  </div>
+
+  <meter min="0" max="<%= limit_gib * 1024**3 %>" value="<%= size %>"></meter>
+</div>
