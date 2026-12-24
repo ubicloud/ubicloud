@@ -174,25 +174,66 @@ RSpec.describe InvoiceGenerator do
     expect(invoices.count).to eq(0)
   end
 
-  it "caps combined duration across records sharing a (resource_id, slot) tag" do
-    billing_rate_id = BillingRate.from_resource_properties("VmVCpu", vm1.family, vm1.location.name, false, BILLING_RATE_ACTIVE_AT)["id"]
-    BillingRecord.create(
-      project_id: p1.id, resource_id: vm1.id, resource_name: vm1.name,
-      billing_rate_id:, amount: vm1.vcpus,
-      span: Sequel::Postgres::PGRange.new(begin_time, begin_time + 15 * day),
-      resource_tags: {"slot" => "primary-vcpu"},
-    )
-    BillingRecord.create(
-      project_id: p1.id, resource_id: vm1.id, resource_name: vm1.name,
-      billing_rate_id:, amount: vm1.vcpus,
-      span: Sequel::Postgres::PGRange.new(begin_time + 15 * day, begin_time + 30 * day),
-      resource_tags: {"slot" => "primary-vcpu"},
-    )
+  describe "records sharing a (resource_id, slot) tag" do
+    def create_slot_record(amount, from_day, to_day)
+      BillingRecord.create(
+        project_id: p1.id, resource_id: vm1.id, resource_name: vm1.name,
+        billing_rate_id: BillingRate.from_resource_properties("VmVCpu", vm1.family, vm1.location.name, false, BILLING_RATE_ACTIVE_AT)["id"],
+        amount:,
+        span: Sequel::Postgres::PGRange.new(begin_time + from_day * day, begin_time + to_day * day),
+        resource_tags: {"slot" => "primary-vcpu"},
+      )
+    end
 
-    invoices = described_class.new(begin_time, end_time).run
-    line_items = invoices.first.content["resources"].first["line_items"]
-    total_duration = line_items.sum { it["duration"] }
-    expect(total_duration).to eq(672 * 60)
+    def billed_days_by_amount
+      invoices = described_class.new(begin_time, end_time).run
+      line_items = invoices.first.content["resources"].first["line_items"]
+      line_items.to_h { [it["amount"], it["duration"].fdiv(24 * 60)] }
+    end
+
+    it "caps their combined duration, billing the earliest of equally priced records first" do
+      later = create_slot_record(2, 15, 30)
+      create_slot_record(2, 0, 15)
+
+      invoices = described_class.new(begin_time, end_time).run
+      line_items = invoices.first.content["resources"].first["line_items"]
+      expect(line_items.sum { it["duration"] }).to eq(672 * 60)
+      later_item = line_items.find { it["begin_time"] == later.span.begin.utc.to_s }
+      expect(later_item["duration"]).to eq(13 * 24 * 60)
+    end
+
+    it "keeps the bill flat past the cap after a scale down" do
+      create_slot_record(4, 0, 10)
+      create_slot_record(2, 10, 30)
+
+      expect(billed_days_by_amount).to eq(4.0 => 10.0, 2.0 => 18.0)
+    end
+
+    it "bills a scale up past the cap in place of cheaper usage" do
+      create_slot_record(2, 0, 28)
+      create_slot_record(4, 28, 30)
+
+      expect(billed_days_by_amount).to eq(4.0 => 2.0, 2.0 => 26.0)
+    end
+
+    it "does not bill a cheaper record once pricier ones fill the cap" do
+      create_slot_record(2, 0, 1)
+      create_slot_record(4, 1, 30)
+
+      invoices = described_class.new(begin_time, end_time).run
+      line_items = invoices.first.content["resources"].first["line_items"]
+      expect(line_items.to_h { [it["amount"], [it["duration"], it["cost"]]] }[2.0]).to eq([0, 0.0])
+      expect(line_items.sum { it["duration"] }).to eq(672 * 60)
+    end
+
+    it "never bills less for running longer" do
+      create_slot_record(4, 0, 10)
+      create_slot_record(2, 10, 30)
+
+      subtotals = (1..30).map { described_class.new(begin_time, begin_time + it * day).run.first.content["subtotal"] }
+      expect(subtotals).to eq(subtotals.sort)
+      expect(subtotals.last(3).uniq.length).to eq(1)
+    end
   end
 
   context "when project has billing info" do
