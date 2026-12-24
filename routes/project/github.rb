@@ -135,13 +135,20 @@ class Clover
       end
 
       r.get web?, "cache" do
-        @entries_by_repo = @installation
-          .cache_entries_dataset
-          .exclude(committed_at: nil)
-          .eager(repository: :installation)
-          .reverse(:created_at)
-          .all
-          .group_by(&:repository)
+        load_github_repository_filter
+        if @repository
+          @entries = @repository.cache_entries_dataset.exclude(committed_at: nil).reverse(:created_at).all
+        else
+          @repositories_with_cache = @installation.repositories_dataset
+            .join(:github_cache_entry, repository_id: :id)
+            .exclude(committed_at: nil)
+            .group(Sequel[:github_repository][:id])
+            .select_all(:github_repository)
+            .select_append { [count.function.*.as(:cache_entry_count), sum(:size).as(:cache_size)] }
+            .eager(:installation)
+            .reverse(:last_job_at)
+            .all
+        end
 
         view "github/cache"
       end
@@ -167,7 +174,7 @@ class Clover
           end
         end
 
-        r.redirect @installation, "/cache"
+        redirect_to_github_caches
       end
 
       r.get web?, "runs" do
@@ -349,7 +356,7 @@ class Clover
 
               if web?
                 flash["notice"] = notice
-                r.redirect @project, "/github/#{@installation.ubid}/cache"
+                redirect_to_github_caches
               else
                 204
               end

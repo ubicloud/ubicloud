@@ -394,28 +394,30 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
       allow(Config).to receive(:github_app_name).and_return("runner-app")
     end
 
-    it "expands and collapses cache entries for each repository" do
+    it "selects a repository on the caches page, and confirms deleting all of its cache entries" do
       repo1 = GithubRepository.create(name: "test-org/repo1", installation_id: installation.id)
       repo2 = GithubRepository.create(name: "test-org/repo2", installation_id: installation.id)
       entry1 = GithubCacheEntry.create(key: "key-1", version: "v1", scope: "main", repository_id: repo1.id, created_by: repo1.id, committed_at: Time.now, size: 1024)
       entry2 = GithubCacheEntry.create(key: "key-2", version: "v1", scope: "main", repository_id: repo2.id, created_by: repo2.id, committed_at: Time.now, size: 1024)
-      visit "#{project.path}/github/#{installation.ubid}/cache"
+      cache_path = "#{project.path}/github/#{installation.ubid}/cache"
+      visit cache_path
 
+      expect(page).to have_content("test-org/repo1")
+      expect(page).to have_content("test-org/repo2")
       expect(page).to have_no_content("key-1")
-      expect(page).to have_no_content("key-2")
 
-      find("tr.cache-group-row[data-repository=#{repo1.ubid}] th", match: :first).click
-      expect(page).to have_css("tr.cache-group-row.active[data-repository=#{repo1.ubid}]")
+      click_button "All repositories"
+      within("#repository-picker") { click_link "test-org/repo1" }
+      expect(page).to have_current_path("#{cache_path}?repository=#{repo1.ubid}")
       expect(page).to have_content("key-1")
       expect(page).to have_no_content("key-2")
 
-      find("tr.cache-group-row[data-repository=#{repo2.ubid}] th", match: :first).click
-      expect(page).to have_content("key-2")
-
-      find("tr.cache-group-row[data-repository=#{repo1.ubid}] th", match: :first).click
-      expect(page).to have_no_css("tr.cache-group-row.active[data-repository=#{repo1.ubid}]")
-      expect(page).to have_no_content("key-1")
-      expect(page).to have_content("key-2")
+      expect(page).to have_no_button("Delete Selected Cache Entries")
+      find("#entry-#{entry1.ubid}").click
+      expect(page).to have_button("Delete Selected Cache Entries")
+      expect(page).to have_no_button("delete-all-#{repo1.ubid}")
+      find("#entry-#{entry1.ubid}").click
+      expect(page).to have_no_button("Delete Selected Cache Entries")
 
       # Deleting all entries for a repository uses a custom confirmation message
       accept_alert("Could not confirm resource name") do
@@ -427,6 +429,7 @@ RSpec.describe "Web UI JavaScript" do # rubocop:disable RSpec/DescribeClass
 
       accept_prompt(with: "delete all") { click_button "delete-all-#{repo1.ubid}" }
       expect_flash_notice("Scheduled deletion of existing cache entries")
+      expect(page).to have_current_path("#{cache_path}?repository=#{repo1.ubid}")
       expect(Strand.where(prog: "Github::DeleteCacheEntries").count).to eq 1
       expect(entry1).to exist
       expect(entry2).to exist

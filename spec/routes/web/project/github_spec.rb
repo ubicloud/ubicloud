@@ -613,51 +613,92 @@ RSpec.describe Clover, "github" do
   end
 
   describe "cache" do
+    let(:cache_path) { "#{project.path}/github/#{installation.ubid}/cache" }
+    let(:repository_cache_path) { "#{cache_path}?repository=#{repository.ubid}" }
+
     def create_cache_entry(**)
       GithubCacheEntry.create(key: "k#{Random.rand}", version: "v1", scope: "main", repository_id: repository.id, created_by: "3c9a861c-ab14-8218-a175-875ebb652f7b", committed_at: Time.now, **)
     end
 
-    it "can list caches" do
-      create_cache_entry(size: nil, created_at: Time.now, last_accessed_at: nil)
-      create_cache_entry(size: 800, created_at: Time.now - 10 * 60, last_accessed_at: Time.now - 5 * 60)
-      entry = create_cache_entry(size: 20.6 * 1024, created_at: Time.now - 4 * 24 * 60 * 60, last_accessed_at: Time.now - 3 * 60 * 60)
-
-      visit "#{project.path}/github/#{installation.ubid}/cache"
-
-      expect(page.status_code).to eq(200)
-      expect(page).to have_content "3 cache entries"
-      expect(page).to have_content "21.4 KB used of 100 GB"
-      expect(page).to have_text :all, "created just now"
-      expect(page).to have_text :all, "Never used"
-      expect(page).to have_text :all, "800 B"
-      expect(page).to have_text :all, "created 10 minutes ago"
-      expect(page).to have_text :all, "5 minutes ago"
-      expect(page).to have_text :all, "20.6 KB"
-      expect(page).to have_text :all, "created 4 days ago"
-      expect(page).to have_text :all, "3 hours ago"
-      expect(page.find("span", text: "3 hours ago", visible: :all)[:title]).to eq entry.last_accessed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC")
+    def cache_usage(scope)
+      [scope.all(".cache-usage span").map(&:text), scope.find(".cache-usage meter").then { [it[:value], it[:max]] }]
     end
 
-    it "shows the cache storage limit of each repository" do
-      repository2 = GithubRepository.create(name: "test-user/test-repo2", installation_id: installation.id, extra_cache_storage_gib: 300)
+    it "lists the cache storage use of each repository with cache entries" do
+      repository2 = GithubRepository.create(name: "test-user/test-repo2", installation_id: installation.id, extra_cache_storage_gib: 300, last_job_at: Time.now - 600)
+      repository3 = GithubRepository.create(name: "test-user/test-repo3", installation_id: installation.id, last_job_at: Time.now - 1200)
+      create_cache_entry(size: nil)
       create_cache_entry(size: 800)
+      create_cache_entry(size: 20.6 * 1024)
       create_cache_entry(size: 900, repository_id: repository2.id)
+      create_cache_entry(size: 1000, repository_id: repository3.id, committed_at: nil)
 
-      visit "#{project.path}/github/#{installation.ubid}/cache"
+      visit cache_path
 
-      expect(page).to have_content "800 B used of 100 GB"
-      expect(page).to have_content "900 B used of 400 GB"
+      expect(page.status_code).to eq(200)
+      expect(page.find("#repository-picker button").text).to eq "All repositories"
+      expect(page.all("#repository-picker a").map { [it.text, it[:href]] }).to eq [
+        ["All repositories", cache_path],
+        [repository.name, repository_cache_path],
+        [repository2.name, "#{cache_path}?repository=#{repository2.ubid}"],
+        [repository3.name, "#{cache_path}?repository=#{repository3.ubid}"],
+      ]
+      expect(page.all("#cache-repositories tbody tr").map { [it.find("a").then { |a| [a.text, a[:href]] }, cache_usage(it)] }).to eq [
+        [[repository.name, repository_cache_path], [["3 cache entries", "21.4 KB used of 100 GB"], ["21894", (100 * 1024**3).to_s]]],
+        [[repository2.name, "#{cache_path}?repository=#{repository2.ubid}"], [["1 cache entry", "900 B used of 400 GB"], ["900", (400 * 1024**3).to_s]]],
+      ]
+      expect(page).to have_no_css "#cache-entries"
+      expect(page).to have_no_button "Delete Selected Cache Entries"
+    end
+
+    it "lists the cache entries of the repository selected with the picker" do
+      create_cache_entry(key: "cache-new", size: nil, created_at: Time.now, last_accessed_at: nil)
+      create_cache_entry(key: "cache-recent", size: 800, created_at: Time.now - 10 * 60, last_accessed_at: Time.now - 5 * 60)
+      entry = create_cache_entry(key: "cache-old", size: 20.6 * 1024, created_at: Time.now - 4 * 24 * 60 * 60, last_accessed_at: Time.now - 3 * 60 * 60)
+      repository2 = GithubRepository.create(name: "test-user/test-repo2", installation_id: installation.id, last_job_at: Time.now - 600)
+      other_entry = create_cache_entry(repository_id: repository2.id)
+
+      visit cache_path
+      within("#repository-picker") { click_link repository.name }
+
+      expect(page).to have_current_path(repository_cache_path)
+      expect(page.title).to eq "Ubicloud - Caches"
+      expect(page.find("#repository-picker button").text).to eq repository.name
+      expect(cache_usage(page.find_by_id("cache-repository"))).to eq [["3 cache entries", "21.4 KB used of 100 GB"], ["21894", (100 * 1024**3).to_s]]
+      expect(page.all("#cache-entries tr").map { it.all("td").map { |td| td.text(normalize_ws: true) } }).to eq [
+        ["", "cache-new created just now", "main", "", "Never used"],
+        ["", "cache-recent created 10 minutes ago", "main", "800 B", "Last used 5 minutes ago"],
+        ["", "cache-old created 4 days ago", "main", "20.6 KB", "Last used 3 hours ago"],
+      ]
+      expect(page.find("span", text: "3 hours ago")[:title]).to eq entry.last_accessed_at.getutc.strftime("%Y-%m-%d %H:%M:%S UTC")
+      expect(page).to have_no_css "#entry-#{other_entry.ubid}"
+      expect(page).to have_no_css "#cache-repositories"
+    end
+
+    it "shows that there are no cache entries" do
+      create_cache_entry(committed_at: nil)
+
+      visit cache_path
+      expect(page).to have_content "No cache entries"
+      expect(page).to have_no_css "#cache-repositories"
+
+      visit repository_cache_path
+      expect(page).to have_content "No cache entries"
+      expect(cache_usage(page.find_by_id("cache-repository"))).to eq [["0 cache entries", "0 B used of 100 GB"], ["0", (100 * 1024**3).to_s]]
+      expect(page).to have_no_button "Delete Selected Cache Entries"
+      expect(page).to have_no_button "Delete All"
     end
 
     it "can delete a cache entry" do
       entry = create_cache_entry(key: "new-cache")
-      visit "#{project.path}/github/#{installation.ubid}/cache"
-      find("#entry-#{entry.ubid} input[type=checkbox]", visible: :all).check
+      visit repository_cache_path
+      find("#entry-#{entry.ubid} input[type=checkbox]").check
       click_button "Delete Selected Cache Entries"
 
       expect(DB[:audit_log].where(action: "destroy").count).to eq(1)
       expect(page.title).to eq "Ubicloud - Caches"
       expect(page).to have_flash_notice("1 cache entry scheduled for deletion")
+      expect(page).to have_current_path(repository_cache_path)
       ds = Strand.where(prog: "Github::DeleteCacheEntries")
       expect(ds.count).to eq 1
       st = ds.first
@@ -666,49 +707,43 @@ RSpec.describe Clover, "github" do
     end
 
     it "can delete multiple cache entries" do
-      repository2 = GithubRepository.create(name: "test-user/test-repo2", installation_id: installation.id)
       entry1 = create_cache_entry(key: "cache-1")
-      entry2 = create_cache_entry(key: "cache-2", repository_id: repository2.id)
+      entry2 = create_cache_entry(key: "cache-2")
       create_cache_entry(key: "cache-3")
-      client = instance_double(Aws::S3::Client)
-      allow(Aws::S3::Client).to receive(:new).and_return(client)
-      allow(client).to receive(:delete_object)
 
-      visit "#{project.path}/github/#{installation.ubid}/cache"
-      find("#entry-#{entry1.ubid} input[type=checkbox]", visible: :all).check
-      find("#entry-#{entry2.ubid} input[type=checkbox]", visible: :all).check
+      visit repository_cache_path
+      find("#entry-#{entry1.ubid} input[type=checkbox]").check
+      find("#entry-#{entry2.ubid} input[type=checkbox]").check
       click_button "Delete Selected Cache Entries"
 
       expect(page.title).to eq "Ubicloud - Caches"
       expect(page).to have_flash_notice("2 cache entries scheduled for deletion")
       expect(DB[:audit_log].where(action: "destroy").count).to eq(1)
       data = Strand.where(prog: "Github::DeleteCacheEntries")
-        .map { it.stack[0].values_at("subject_id", "cache_entry_ids") }
-        .sort
-      expect(data).to eq({
-        repository.id => [entry1.id],
-        repository2.id => [entry2.id],
-      }.sort)
+        .map { [it.stack[0]["subject_id"], it.stack[0]["cache_entry_ids"].sort] }
+      expect(data).to eq [[repository.id, [entry1.id, entry2.id].sort]]
     end
 
     it "handles no cache entries selected for deletion" do
       create_cache_entry(key: "new-cache")
 
-      visit "#{project.path}/github/#{installation.ubid}/cache"
+      visit repository_cache_path
       click_button "Delete Selected Cache Entries"
       expect(page).to have_flash_notice("No cache entries selected for deletion")
       expect(page.title).to eq "Ubicloud - Caches"
+      expect(page).to have_current_path(repository_cache_path)
     end
 
     it "can delete all cache entries for a repository" do
       entry = create_cache_entry(key: "cache-1")
-      visit "#{project.path}/github/#{installation.ubid}/cache"
+      visit cache_path
 
       expect(page.status_code).to eq(200)
-      expect(page).to have_content "1 cache entries"
+      expect(page).to have_content "1 cache entry"
 
       find("#delete-all-#{repository.ubid}").click
       expect(page).to have_flash_notice("Scheduled deletion of existing cache entries")
+      expect(page).to have_current_path(cache_path)
 
       st = Strand.first(prog: "Github::DeleteCacheEntries")
       expect(st.label).to eq "delete_entries"
@@ -720,6 +755,15 @@ RSpec.describe Clover, "github" do
 
       st = Strand.first(prog: "Github::DeleteCacheEntries")
       expect(st).to be_nil
+    end
+
+    it "keeps the repository selected after deleting all of its cache entries" do
+      create_cache_entry(key: "cache-1")
+      visit repository_cache_path
+
+      find("#delete-all-#{repository.ubid}").click
+      expect(page).to have_flash_notice("Scheduled deletion of existing cache entries")
+      expect(page).to have_current_path(repository_cache_path)
     end
   end
 

@@ -1,0 +1,11 @@
+<%# locals: (repository:, hidden_inputs: {}.freeze) %>
+
+<%== part(
+  "components/delete_button",
+  url: "#{path(@installation)}/repository/#{repository.ubid}/cache",
+  text: "Delete All",
+  hidden_inputs:,
+  attributes: {id: "delete-all-#{repository.ubid}"},
+  confirmation: "delete all",
+  confirmation_message: "Are you sure you want to delete all cache entries for this repository?"
+) %>
