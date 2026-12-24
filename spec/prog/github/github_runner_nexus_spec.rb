@@ -909,9 +909,9 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
   describe "#transaction_around_run?" do
     it "is false only for the wait label" do
-      expect(nx.transaction_around_run?).to be true
-      runner.strand.update(label: "wait")
       expect(nx.transaction_around_run?).to be false
+      runner.strand.update(label: "notyetupdated")
+      expect(nx.transaction_around_run?).to be true
     end
   end
 
