@@ -16,14 +16,14 @@ RSpec.describe BillingUsage do
     BillingRate.from_resource_properties("GitHubRunnerMinutes", "standard-4", "global", false, BILLING_RATE_ACTIVE_AT)
   end
 
-  def create_vm_record(span, resource_id: Vm.generate_uuid, resource_tags: {})
+  def create_vm_record(span, resource_id: Vm.generate_uuid, resource_tags: {}, amount: 2)
     BillingRecord.create(
       project_id: project.id,
       resource_id:,
       resource_name: "vm",
       span:,
       billing_rate_id: vm_rate["id"],
-      amount: 2,
+      amount:,
       resource_tags:,
     )
   end
@@ -88,6 +88,21 @@ RSpec.describe BillingUsage do
 
       expect(result[:actual].last).to eq([ms(slot_now), project.current_invoice(end_time: slot_now).subtotal])
       expect(result[:projected].last).to eq([ms(month_end), project.projected_invoice(now: slot_now).subtotal])
+      expect(result[:cap_ms]).to eq(ms(Time.utc(2026, 11, 29)))
+    end
+
+    it "stays flat past the cap when a slot was scaled down" do
+      slot_tags = {"slot" => "primary-vcpu"}
+      resource_id = Vm.generate_uuid
+      create_vm_record(Sequel.pg_range(month_start...Time.utc(2026, 11, 10)), resource_id:, resource_tags: slot_tags, amount: 4)
+      create_vm_record(Sequel.pg_range(Time.utc(2026, 11, 10)..), resource_id:, resource_tags: slot_tags)
+
+      result = series(now)
+      subtotals = (result[:actual] + result[:projected]).map(&:last)
+      capped_cost = [4 * 9, 2 * 19].sum { (it * 1440 * vm_rate["unit_price"]).round(3) }.round(3)
+
+      expect(subtotals).to eq(subtotals.sort)
+      expect(result[:projected].last(3).map(&:last)).to eq([capped_cost] * 3)
       expect(result[:cap_ms]).to eq(ms(Time.utc(2026, 11, 29)))
     end
 
