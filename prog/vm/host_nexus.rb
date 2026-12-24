@@ -3,7 +3,7 @@
 class Prog::Vm::HostNexus < Prog::Base
   subject_is :sshable, :vm_host
   frame_reader :custom_kernel_version, :install_os
-  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot, :vhost_block_backend_version, :default_boot_images
+  frame_accessor :accepting_before_patch, :accepting_before_clock_source_reboot, :clock_source_reboot, :hardware_reset_after_reboot, :vhost_block_backend_version, :default_boot_images
 
   # Kernels from https://github.com/ubicloud/ubuntu-kernel-build, with the
   # SHA-256 digest of the tarball in the R2 images bucket.
@@ -349,7 +349,17 @@ class Prog::Vm::HostNexus < Prog::Base
       fail "BUG: VmHost not in draining state" unless vm_host.allocation_state == "draining"
 
       unless vm_host.patch_set?
-        vm_host.update(allocation_state: "accepting")
+        if clock_source_reboot
+          if clock_source_unhealthy?(raise_on_error: true)
+            Clog.emit("GitHub runner host still has an unhealthy clock source after reboot", {github_runner_host_clock_source: {vm_host_ubid: vm_host.ubid}})
+            decr_graceful_reboot
+            hop_unavailable
+          end
+          vm_host.update(allocation_state: "accepting") if accepting_before_clock_source_reboot
+          delete_from_stack("clock_source_reboot", "accepting_before_clock_source_reboot")
+        else
+          vm_host.update(allocation_state: "accepting")
+        end
         decr_graceful_reboot
       end
     end
@@ -371,6 +381,10 @@ class Prog::Vm::HostNexus < Prog::Base
       # nothing
     else
       fail "BUG: VmHost not in accepting or draining state"
+    end
+
+    if vm_host.patch_set?
+      hop_wait
     end
 
     if vm_host.vms_dataset.empty?
@@ -623,10 +637,18 @@ TIMER
     if available?
       decr_checkup
       check_boot_id
+      if clock_source_reboot && !vm_host.patch_set?
+        vm_host.update(allocation_state: "accepting") if accepting_before_clock_source_reboot && vm_host.allocation_state == "draining"
+        delete_from_stack("clock_source_reboot", "accepting_before_clock_source_reboot")
+      end
       # NICs that left a rekey pass while the host was down
       nic_ids = Nic.where(vm_id: vm_host.vms_dataset.select(:id)).select(:id)
       Nic.incr_repopulate(Semaphore.where(strand_id: nic_ids, name: "rekey_skipped").select(:strand_id))
       hop_wait
+    end
+
+    if handle_clock_source_failure
+      hop_prep_graceful_reboot
     end
 
     register_deadline("wait", 90, message: "become available")
@@ -669,7 +691,7 @@ TIMER
     end
 
     when_graceful_reboot_set? do
-      hop_prep_graceful_reboot
+      hop_prep_graceful_reboot unless vm_host.patch_set?
     end
 
     when_reboot_set? do
@@ -698,6 +720,31 @@ TIMER
     vm_host.perform_health_checks(session, test_file_suffix: "respirate")
   rescue
     false
+  end
+
+  def clock_source_unhealthy?(raise_on_error: false)
+    !vm_host.check_clock_source(sshable.connect)
+  rescue
+    raise if raise_on_error
+    false
+  end
+
+  def handle_clock_source_failure
+    return false if clock_source_reboot
+    return false unless vm_host.location_id == Location::GITHUB_RUNNERS_ID
+    return false if vm_host.patch_set?
+    return false unless clock_source_unhealthy?
+
+    Clog.emit("GitHub runner host has an unhealthy clock source; draining and gracefully rebooting", {github_runner_host_clock_source: {vm_host_ubid: vm_host.ubid}})
+    self.clock_source_reboot = true
+    unless vm_host.allocation_state == "draining"
+      self.accepting_before_clock_source_reboot = true
+      vm_host.update(allocation_state: "draining")
+    end
+    vm_host.provision_spare_runners
+    incr_graceful_reboot
+    decr_checkup
+    true
   end
 
   def self.custom_kernel_key(os_version, arch, version)

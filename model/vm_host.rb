@@ -436,6 +436,12 @@ class VmHost < Sequel::Model
     error_count.empty?
   end
 
+  def provision_spare_runners
+    DB.ignore_duplicate_queries do
+      GithubRunner.where(vm_id: vms_dataset.select(:id)).eager(:semaphores, installation: :project).all(&:provision_spare_runner)
+    end
+  end
+
   def check_clock_source(ssh_session)
     clock_source = ssh_session.exec!("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").strip
     clock_status = if arch == "arm64"
