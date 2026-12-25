@@ -43,6 +43,18 @@ RSpec.describe GithubInstallation do
     expect(installation.total_active_runner_vcpus).to eq(6)
   end
 
+  describe "#family_filter" do
+    it "returns the installation's family filter" do
+      installation.update(allocator_preferences: {"family_filter" => ["premium"]})
+      expect(installation.family_filter).to eq(["premium"])
+    end
+
+    it "returns standard if the installation has no family filter" do
+      installation.update(allocator_preferences: {})
+      expect(installation.family_filter).to eq(["standard"])
+    end
+  end
+
   describe "#cache_storage_gib" do
     it "returns effective quota if the premium is not enabled" do
       installation.update(allocator_preferences: {})

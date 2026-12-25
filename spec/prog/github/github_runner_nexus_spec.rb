@@ -1239,6 +1239,34 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       end
     end
 
+    context "when premium-only runner" do
+      before { installation.update(allocator_preferences: {"family_filter" => ["premium"]}) }
+
+      it "waits if premium utilization is high although standard utilization is low" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
+        expect { nx.wait_concurrency_limit }.to nap.and change { admissions("high_utilization") }.by(1)
+      end
+
+      it "spills over to alien runners if premium utilization is high although standard utilization is low" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpuAws", 0).and_return(true)
+        project.set_ff_spill_to_alien_runners(true)
+        runner.update(created_at: now - 40)
+        VmHost[arch: "x64", family: "standard"].update(used_cores: 8)
+        expect { nx.wait_concurrency_limit }.to hop("allocate_vm")
+        expect(runner.spill_over_set?).to be(true)
+      end
+
+      it "allocates with upgrade if premium utilization is above 50 during a free upgrade" do
+        expect(project).to receive(:quota_available?).with("GithubRunnerVCpu", 0).and_return(false)
+        project.set_ff_free_runner_upgrade_until(Time.now + 100)
+        VmHost[arch: "x64", family: "premium"].update(used_cores: 10)
+        expect { nx.wait_concurrency_limit }.to hop("wait_allocation_slot")
+        expect(runner.not_upgrade_premium_set?).to be(false)
+      end
+    end
+
     context "when explicit premium runner" do
       before { runner.update(label: "ubicloud-premium-4") }
 
