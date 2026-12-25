@@ -161,6 +161,16 @@ RSpec.describe GithubRunner do
     expect(github_runner.spare_runner_provisioned_set?(cached: false)).to be(true)
   end
 
+  it "provisions a spare runner using the runner's repository_id without looking up the repository" do
+    repository = GithubRepository.create(name: "test-repo", installation_id: github_runner.installation_id)
+    github_runner.update(repository_id: repository.id)
+    expect(Prog::Github::GithubRepositoryNexus).not_to receive(:repository_id)
+
+    spare_runner = github_runner.provision_spare_runner
+
+    expect(spare_runner.repository_id).to eq(repository.id)
+  end
+
   it "does not provision another spare runner once one has been provisioned" do
     Strand.create_with_id(github_runner, prog: "Github::GithubRunnerNexus", label: "start")
     github_runner.incr_spare_runner_provisioned
