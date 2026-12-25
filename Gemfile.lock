@@ -10,7 +10,7 @@ GIT
 GEM
   remote: https://rubygems.org/
   specs:
-    Ascii85 (2.0.2)
+    Ascii85 (3.0.0)
     acme-client (2.0.36)
       base64 (~> 0.2)
       faraday (>= 1.0, < 3.0.0)
@@ -380,8 +380,8 @@ GEM
       ast (~> 2.4.1)
       racc
     pdf-core (0.10.0)
-    pdf-reader (2.16.0)
-      Ascii85 (>= 1.0, < 3.0, != 2.0.0)
+    pdf-reader (2.17.0)
+      Ascii85 (>= 1.0, < 4.0, != 2.0.0)
       afm (>= 0.2.1, < 2)
       hashery (~> 2.0)
       ttfunk
