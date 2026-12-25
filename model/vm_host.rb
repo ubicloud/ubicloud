@@ -38,6 +38,10 @@ class VmHost < Sequel::Model
   PACKET_LOSS_PROBE_PEER_COUNT = 5
   PACKET_LOSS_PROBE_SAME_DATA_CENTER_PEER_COUNT = 3
 
+  def ember
+    @ember ||= VmHostEmber.new(self) if accepts_embers
+  end
+
   def active_vms_dataset
     vms_dataset.exclude(display_state: "deleting")
   end
@@ -737,6 +741,7 @@ end
 #  veth_gro_enabled           | boolean                  | NOT NULL DEFAULT false
 #  packet_loss_probe_peer_ids | uuid[]                   |
 #  ktls_guard                 | smallint                 | NOT NULL DEFAULT 0
+#  accepts_embers             | boolean                  | NOT NULL DEFAULT false
 # Indexes:
 #  vm_host_pkey             | PRIMARY KEY btree (id)
 #  vm_host_ip6_key          | UNIQUE btree (ip6)

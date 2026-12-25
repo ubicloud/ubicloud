@@ -82,6 +82,13 @@ RSpec.describe Prog::Vm::VmPool do
       expect { nx.wait }.to hop("create_new_vm")
     end
 
+    it "does not count idle cores on ember hosts" do
+      pool.update(size: 1)
+      VmHost.first.update(accepts_embers: true)
+
+      expect { nx.wait }.to nap(30)
+    end
+
     it "waits if there are not enough idle cores due to waiting github runners" do
       pool.update(size: 1)
       create_vm(vm_host: VmHost.first, location_id: Location::GITHUB_RUNNERS_ID, boot_image: "github-ubuntu-2204", arch: "x64", cores: 2, vcpus: 4, memory_gib: 8)
