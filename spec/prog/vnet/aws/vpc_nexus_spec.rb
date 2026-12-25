@@ -33,6 +33,16 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
     allow(Aws::EC2::Client).to receive(:new).with(credentials: aws_credentials, region: "us-west-2", retry_limit: 3).and_return(client)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the AWS API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[start wait_vpc_created create_route_table create_az_subnets associate_az_route_tables create_guardduty_endpoint])
+    end
+  end
+
   describe "#start" do
     before { aws_resource.update(vpc_id: nil) }
 
@@ -42,6 +52,7 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
       expect(client).to receive(:create_vpc).with({cidr_block: ps.net4.to_s, amazon_provided_ipv_6_cidr_block: true, tag_specifications: Util.aws_tag_specifications("vpc", ps.name, {"ubicloud_private_subnet_id" => ps.ubid})}).and_call_original
       expect { nx.start }.to hop("wait_vpc_created")
         .and change { aws_resource.reload.vpc_id }.from(nil).to("vpc-0123456789abcdefg")
+      expect(nx.strand.stack.first["deadline_target"]).to eq("wait")
     end
 
     it "recovers a vpc a prior attempt created, found by the subnet ubid tag, without creating one" do
@@ -153,6 +164,15 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
       client.stub_responses(:describe_vpcs, vpcs: [{state: "available", vpc_id: "vpc-0123456789abcdefg"}])
       client.stub_responses(:describe_security_groups, security_groups: [])
       expect { nx.wait_vpc_created }.to nap(1)
+      expect(aws_resource.reload.user_security_group_id).to eq("sg-single")
+    end
+
+    it "saves no security group ids when a later AWS call fails" do
+      client.stub_responses(:describe_vpcs, vpcs: [{state: "available", vpc_id: "vpc-0123456789abcdefg"}])
+      client.stub_responses(:authorize_security_group_ingress, Aws::EC2::Errors::UnauthorizedOperation.new(nil, "denied"))
+
+      expect { nx.wait_vpc_created }.to raise_error(Aws::EC2::Errors::UnauthorizedOperation)
+      expect(aws_resource.reload.user_security_group_id).to eq("sg-0123456789abcdefg")
     end
 
     it "strips rules from the default security group" do
@@ -302,6 +322,17 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
         .and change { aws_resource.reload.internet_gateway_id }.from(nil).to("igw-0123456789abcdefg")
         .and change { aws_resource.reload.route_table_id }.from(nil).to("rtb-0123456789abcdefg")
     end
+
+    it "saves nothing when attaching the internet gateway fails" do
+      client.stub_responses(:describe_route_tables, route_tables: [{route_table_id: "rtb-0123456789abcdefg", associations: []}])
+      client.stub_responses(:describe_internet_gateways, internet_gateways: [])
+      client.stub_responses(:create_internet_gateway, internet_gateway: {internet_gateway_id: "igw-0123456789abcdefg"})
+      client.stub_responses(:attach_internet_gateway, Aws::EC2::Errors::UnauthorizedOperation.new(nil, "denied"))
+
+      expect { nx.create_route_table }.to raise_error(Aws::EC2::Errors::UnauthorizedOperation)
+      expect(aws_resource.reload.internet_gateway_id).to be_nil
+      expect(aws_resource.route_table_id).to be_nil
+    end
   end
 
   describe "#create_az_subnets" do
@@ -372,6 +403,13 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
       client.stub_responses(:create_subnet, Aws::EC2::Errors::InvalidSubnetConflict.new(nil, "The CIDR conflicts"))
       client.stub_responses(:describe_subnets, subnets: [])
       expect { nx.create_az_subnets }.to raise_error(RuntimeError, /Subnet conflict but no matching subnet found/)
+    end
+
+    it "saves no subnet ids when a later AWS call fails" do
+      client.stub_responses(:modify_subnet_attribute, {}, Aws::EC2::Errors::UnauthorizedOperation.new(nil, "denied"))
+
+      expect { nx.create_az_subnets }.to raise_error(Aws::EC2::Errors::UnauthorizedOperation)
+      expect(AwsSubnet.where(private_subnet_aws_resource_id: aws_resource.id).select_map(:subnet_id)).to eq([nil, nil])
     end
   end
 
@@ -712,6 +750,66 @@ RSpec.describe Prog::Vnet::Aws::VpcNexus do
         expect { nx.finish }.to exit({"msg" => "vpc destroyed"})
         expect(ps.exists?).to be false
       end
+    end
+  end
+
+  describe "run-through" do
+    let(:transactions) { [] }
+    let(:recorded_calls) { [] }
+
+    before do
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transactions << true
+        m.call(**kwargs, &block)
+      end
+    end
+
+    def stub_and_record(operation, response)
+      client.stub_responses(operation, ->(_) {
+        recorded_calls << [operation, transactions.any?]
+        response
+      })
+    end
+
+    it "calls AWS in create_route_table before opening the transaction and writes inside it" do
+      aws_resource.update(internet_gateway_id: nil, route_table_id: nil)
+      st = ps.strand.update(label: "create_route_table")
+      stub_and_record(:describe_route_tables, {route_tables: [{route_table_id: "rtb-0123456789abcdefg", associations: []}]})
+      stub_and_record(:describe_internet_gateways, {internet_gateways: []})
+      stub_and_record(:create_internet_gateway, {internet_gateway: {internet_gateway_id: "igw-0123456789abcdefg"}})
+      stub_and_record(:attach_internet_gateway, {})
+      stub_and_record(:create_route, {})
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+      expect(recorded_calls.map(&:first)).to eq([:describe_route_tables, :describe_internet_gateways, :create_internet_gateway, :attach_internet_gateway, :create_route, :create_route])
+      expect(recorded_calls.map(&:last)).to eq([false, false, false, false, false, false])
+      expect(transactions).not_to be_empty
+      expect(aws_resource.reload.route_table_id).to eq("rtb-0123456789abcdefg")
+      expect(aws_resource.internet_gateway_id).to eq("igw-0123456789abcdefg")
+      expect(st.reload.label).to eq("create_az_subnets")
+    end
+
+    it "calls AWS in wait_vpc_created before opening the transaction and writes inside it" do
+      st = ps.strand.update(label: "wait_vpc_created")
+      stub_and_record(:describe_vpcs, {vpcs: [{state: "available", vpc_id: "vpc-0123456789abcdefg"}]})
+      stub_and_record(:modify_vpc_attribute, {})
+      stub_and_record(:create_security_group, {group_id: "sg-single"})
+      stub_and_record(:authorize_security_group_ingress, {})
+      stub_and_record(:describe_security_groups, {security_groups: [{
+        group_id: "sg-default",
+        group_name: "default",
+        ip_permissions: [{ip_protocol: "-1", user_id_group_pairs: [{group_id: "sg-default"}]}],
+        ip_permissions_egress: [{ip_protocol: "-1", ip_ranges: [{cidr_ip: "0.0.0.0/0"}]}],
+      }]})
+      stub_and_record(:revoke_security_group_ingress, {})
+      stub_and_record(:revoke_security_group_egress, {})
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+      expect(recorded_calls.map(&:first)).to include(:describe_vpcs, :modify_vpc_attribute, :create_security_group, :authorize_security_group_ingress, :describe_security_groups, :revoke_security_group_ingress, :revoke_security_group_egress)
+      expect(recorded_calls.map(&:last)).to all(be false)
+      expect(transactions).not_to be_empty
+      expect(aws_resource.reload.user_security_group_id).to eq("sg-single")
+      expect(st.reload.label).to eq("create_route_table")
     end
   end
 end
