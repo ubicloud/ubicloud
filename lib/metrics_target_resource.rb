@@ -55,7 +55,7 @@ class MetricsTargetResource
         end
         begin
           new_session = @resource.init_metrics_export_session
-        rescue *Sshable::SSH_CONNECTION_ERRORS
+        rescue Net::SSH::AuthenticationFailed, *Sshable::SSH_CONNECTION_ERRORS
           # Reconnect failed. Fall through to the failure handling below, which
           # drops the session so the next export cycle reinits via
           # open_resource_session.

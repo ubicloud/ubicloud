@@ -346,7 +346,7 @@ class Prog::Kubernetes::KubernetesClusterNexus < Prog::Base
       vm = kp[:vm]
       # The CSI driver can read the key at any time, so replace it by rename.
       vm.sshable.cmd("cd ~/.ssh && umask 077 && tee id_ecdsa.new > /dev/null && test -s id_ecdsa.new && sync id_ecdsa.new && mv id_ecdsa.new id_ecdsa && ln -sf id_ecdsa id_ed25519.new && mv id_ed25519.new id_ed25519", stdin: kp[:ssh_key].private_key)
-      all_keys_str = ([vm.sshable.keys.first.public_key] + public_keys).join("\n") + "\n"
+      all_keys_str = (vm.sshable.keys.map(&:public_key) + public_keys).join("\n") + "\n"
       vm.sshable.write_file("/home/ubi/.ssh/authorized_keys", all_keys_str, user: :current)
     end
 

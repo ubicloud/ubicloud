@@ -318,7 +318,7 @@ LOCK
     end
   end
 
-  def start_fresh_session(&block)
+  def start_fresh_session(keys: self.keys, &block)
     new_host_keys = []
     args = {**COMMON_SSH_ARGS, key_data: keys.map(&:private_key)}
     unless unix_user == "runneradmin"
