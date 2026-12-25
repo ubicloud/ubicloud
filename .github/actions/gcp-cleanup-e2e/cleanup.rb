@@ -17,21 +17,31 @@
 # between. 404s count as already-deleted. Anything still alive after the
 # last pass is reported loudly as LEAKED.
 #
+# The log has no line for an instance whose create was still in flight
+# when the control plane stopped. Every instance carries the label
+# ubicloud=<run id>, so this run's instances are also listed by that
+# label and deleted with the logged ones. No other run stamps this
+# run's id, so the label never selects another run's instance.
+#
 # The log-grep phase only sees this run's resources; a run whose
 # cleanup died leaks its names forever, since later runs grep only
 # their own logs. A second phase therefore sweeps the project for
-# ubicloud-flavored resources older than STALE_AFTER, oldest first,
-# capped per category so a backlog drains across runs.
+# ubicloud-flavored resources older than STALE_AFTER, or
+# STALE_INSTANCE_AFTER for instances, oldest first, capped per
+# category so a backlog drains across runs.
 #
 # Expects:
 #   ENV["GCP_PROJECT_ID"]      -- project to operate against
+#   ENV["GITHUB_RUN_ID"]       -- this run's id; instances carry it as the label "ubicloud"
 #   ENV["FOREMAN_LOG"]         -- path to foreman.log (default: foreman.log)
 #   gcloud is on PATH and already authenticated.
 
+require "json"
 require "open3"
 
 FOREMAN_LOG = ENV["FOREMAN_LOG"] || "foreman.log"
 PROJECT = ENV.fetch("GCP_PROJECT_ID")
+RUN_ID = ENV.fetch("GITHUB_RUN_ID")
 RETRY_PASSES = Integer(ENV["RETRY_PASSES"] || 3)
 RETRY_SLEEP = Integer(ENV["RETRY_SLEEP"] || 75)
 # The cleanup-gcp job times out at 20 minutes; stop the opportunistic
@@ -58,6 +68,15 @@ def run_gcloud(args)
   end
   puts "  WARN: gcloud #{args.join(" ")} failed: #{brief&.strip}"
   :failed
+end
+
+def gcloud_json(*args)
+  stdout, stderr, status = Open3.capture3("gcloud", *args, "--format=json")
+  return JSON.parse(stdout) if status.success?
+  puts "WARN: gcloud #{args.join(" ")} failed: #{stderr.strip}"
+  []
+rescue JSON::ParserError
+  []
 end
 
 # Execute jobs ({desc:, args:}) in order; retry failures across passes.
@@ -125,6 +144,7 @@ def section(label, names)
 end
 
 abort "set GCP_PROJECT_ID" if PROJECT.to_s.empty?
+abort "GITHUB_RUN_ID must be a GitHub run id" unless RUN_ID.match?(/\A[0-9]+\z/)
 
 puts "#{FOREMAN_LOG} not found; skipping log-grep phase" unless File.exist?(FOREMAN_LOG)
 
@@ -142,7 +162,10 @@ puts "#{FOREMAN_LOG} not found; skipping log-grep phase" unless File.exist?(FORE
 #  10. GCS buckets            (independent)
 jobs = []
 
-instances = extract_names("gcp_instance_created")
+labeled = gcloud_json("compute", "instances", "list", "--project=#{PROJECT}", "--filter=labels.ubicloud=#{RUN_ID}")
+  .map { |i| "#{i["name"]}@#{i["zone"].split("/").last}" }
+puts "#{labeled.size} instances carry the label ubicloud=#{RUN_ID}"
+instances = extract_names("gcp_instance_created") | labeled
 if section("GCE instances", instances)
   instances.each do |entry|
     parts = split_scoped(entry)
@@ -253,33 +276,29 @@ drain(jobs)
 # ---------------------------------------------------------------------
 # Stale sweep.
 STALE_AFTER = Integer(ENV["STALE_AFTER"] || 6 * 60 * 60)
+# Just above the GCP job's 110 min timeout-minutes in e2e.yml, so an
+# instance this old outlived its job.
+STALE_INSTANCE_AFTER = 2 * 60 * 60
 SWEEP_CAP = Integer(ENV["SWEEP_CAP"] || 150)
 TAG_CAP_WARN = 800
-UBID_NAME = /\A(?:vm|pv|nc)[0-9a-z]{20,}\z/
+# A GitHub runner VM is named for its runner (gr), not for the VM.
+UBID_NAME = /\A(?:vm|pv|nc|gr)[0-9a-z]{20,}\z/
 # A postgres timeline's GCS bucket is named for the timeline ubid, and so is
 # its service account once the pg-tl- names are retired.
 TIMELINE_UBID = /\Apt[0-9a-z]{20,}\z/
 # The VPC peering e2e names its customer network, subnet and client this way.
 PEERING_E2E_PREFIX = "vpc-peering-e2e-"
 
-require "json"
 require "time"
 
-def gcloud_json(*args)
-  stdout, _stderr, status = Open3.capture3("gcloud", *args, "--format=json")
-  status.success? ? JSON.parse(stdout) : []
-rescue JSON::ParserError
-  []
-end
-
-def stale?(ts)
-  ts && Time.new(ts) < Time.now - STALE_AFTER
+def stale?(ts, after: STALE_AFTER)
+  ts && Time.new(ts) < Time.now - after
 rescue ArgumentError, TypeError
   false
 end
 
-def pick_stale(items, time_key)
-  items.select { |i| stale?(i[time_key]) }.sort_by { |i| i[time_key] }.first(SWEEP_CAP)
+def pick_stale(items, time_key, after: STALE_AFTER)
+  items.select { |i| stale?(i[time_key], after:) }.sort_by { |i| i[time_key] }.first(SWEEP_CAP)
 end
 
 # A service account carries no creation time, so age it by its oldest
@@ -296,6 +315,7 @@ sweep = []
 pick_stale(
   gcloud_json("compute", "instances", "list", "--project=#{PROJECT}")
     .select { |i| i["name"].match?(UBID_NAME) || i["name"].start_with?(PEERING_E2E_PREFIX) }, "creationTimestamp",
+  after: STALE_INSTANCE_AFTER,
 ).each do |i|
   zone = i["zone"].split("/").last
   sweep << {desc: "Sweeping stale instance #{i["name"]} in #{zone}",
@@ -388,6 +408,8 @@ gcloud_json("iam", "service-accounts", "list", "--project=#{PROJECT}")
 if sweep.empty?
   puts "No stale resources to sweep"
 else
-  puts "Sweeping #{sweep.size} stale resources (older than #{STALE_AFTER / 60} min)"
+  puts "Sweeping #{sweep.size} stale resources " \
+    "(instances older than #{STALE_INSTANCE_AFTER / 60} min, " \
+    "others older than #{STALE_AFTER / 60} min)"
   drain(sweep, passes: 1, deadline: CLEANUP_DEADLINE)
 end
