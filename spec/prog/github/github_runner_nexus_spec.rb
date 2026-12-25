@@ -1561,6 +1561,14 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect(runner.destroy_set?(cached: false)).to be true
       end
 
+      it "does not replace a spare runner on a known kernel boot bug" do
+        runner.incr_spare_runner
+        expect(vm.vm_host.sshable).not_to receive(:_cmd)
+        expect { nx.wait_vm }.to nap(10)
+        expect(GithubRunner.count).to eq(1)
+        expect(runner.destroy_set?(cached: false)).to be false
+      end
+
       it "checks the host serial log only once and keeps waiting when it is not a known kernel boot bug" do
         expect(vm.vm_host.sshable).to receive(:_cmd).with(boot_bug_grep).once.and_return("")
         expect { nx.wait_vm }.to nap(10)
@@ -1581,6 +1589,58 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
         expect { nx.wait_vm }.to nap(10)
         expect(nx.boot_bug_checked).to be_nil
       end
+    end
+
+    it "replaces the runner when the vm does not become healthy in time" do
+      runner.update(encoded_jit_config: "AABBCC$")
+      vm.update(allocated_at: now - 8 * 60, provisioned_at: nil)
+      expect { nx.wait_vm }.to nap(0)
+      expect(GithubRunner.count).to eq(2)
+      expect(runner.reload.spare_runner_provisioned_set?(cached: false)).to be true
+      expect(runner.destroy_set?(cached: false)).to be true
+      expect(GithubRunner.exclude(id: runner.id).first.spare_runner_set?(cached: false)).to be true
+    end
+
+    it "replaces an unhealthy runner only once" do
+      runner.update(encoded_jit_config: "AABBCC$")
+      vm.update(allocated_at: now - 8 * 60, provisioned_at: nil)
+      expect { nx.wait_vm }.to nap(0)
+      expect { nx.wait_vm }.to nap(10)
+      expect(GithubRunner.count).to eq(2)
+    end
+
+    it "does not destroy an unhealthy runner when no spare can be provisioned" do
+      runner.update(encoded_jit_config: "AABBCC$")
+      project.update(cutoff_at: now)
+      vm.update(allocated_at: now - 8 * 60, provisioned_at: nil)
+      expect { nx.wait_vm }.to nap(10)
+      expect(GithubRunner.count).to eq(1)
+      expect(runner.destroy_set?(cached: false)).to be false
+    end
+
+    it "does not replace a runner that is already a spare" do
+      runner.update(encoded_jit_config: "AABBCC$")
+      runner.incr_spare_runner
+      vm.update(allocated_at: now - 8 * 60, provisioned_at: nil)
+      expect { nx.wait_vm }.to nap(10)
+      expect(GithubRunner.count).to eq(1)
+      expect(runner.destroy_set?(cached: false)).to be false
+    end
+
+    it "does not replace a runner that is already scheduled for destruction" do
+      runner.update(encoded_jit_config: "AABBCC$")
+      runner.incr_destroy
+      vm.update(allocated_at: now - 8 * 60, provisioned_at: nil)
+      expect { nx.wait_vm }.to nap(10)
+      expect(GithubRunner.count).to eq(1)
+    end
+
+    it "does not count time waiting for vm capacity as an unhealthy vm" do
+      runner.update(encoded_jit_config: "AABBCC$", allocated_at: now - 11 * 60)
+      vm.update(allocated_at: now - 2 * 60, provisioned_at: nil)
+      expect { nx.wait_vm }.to nap(10)
+      expect(GithubRunner.count).to eq(1)
+      expect(runner.destroy_set?(cached: false)).to be false
     end
 
     it "deregisters the runner and naps if the generate request fails due to 'already exists with the same name' error" do
@@ -2284,6 +2344,16 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
 
       expect { nx.wait }.to nap(0)
       expect(runner.destroy_set?).to be(true)
+    end
+
+    it "does not provision another spare if a spare runner-script fails" do
+      runner.incr_spare_runner
+      expect(vm.sshable).to receive(:_cmd).with(described_class::RUNNER_SCRIPT_SUBSTATE_COMMAND).and_return("failed")
+      expect(runner).not_to receive(:provision_spare_runner)
+
+      expect { nx.wait }.to nap(0)
+      expect(runner.destroy_set?).to be(true)
+      expect(GithubRunner.count).to eq(1)
     end
 
     it "naps for five minutes if the runner-script is running a job" do
