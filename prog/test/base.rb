@@ -6,6 +6,28 @@ class Prog::Test::Base < Prog::Base
     hop_failed
   end
 
+  def verify_vm_systemd_units(vm)
+    slice = vm.vm_host_slice&.inhost_name || "system.slice"
+    vm_service, dnsmasq_service = [vm.inhost_name, "#{vm.inhost_name}-dnsmasq"].map { "#{it}.service" }
+    expected_cgroups = {vm_service => "/#{slice}/#{vm_service}", dnsmasq_service => "/#{slice}/#{dnsmasq_service}"}
+    expected_cgroups[slice] = "/#{slice}" if vm.vm_host_slice
+
+    host = vm.vm_host.sshable
+    output = host.cmd("systemctl show -p LoadState -p ActiveState -p NeedDaemonReload -p ControlGroup -p MainPID :shelljoin_units", shelljoin_units: expected_cgroups.keys)
+    unit_properties = output.split("\n\n").map { |block| block.lines.to_h { |line| line.chomp.split("=", 2) } }
+    fail_test "Unexpected systemctl show output for VM #{vm.ubid}: #{output}" unless unit_properties.size == expected_cgroups.size
+
+    expected_cgroups.zip(unit_properties) do |(unit, cgroup), properties|
+      expected = {"LoadState" => "loaded", "ActiveState" => "active", "NeedDaemonReload" => "no", "ControlGroup" => cgroup}
+      actual = properties.slice(*expected.keys)
+      fail_test "systemd unit #{unit} of VM #{vm.ubid} has #{actual}, expected #{expected}" unless actual == expected
+    end
+
+    main_pid = unit_properties.first["MainPID"]
+    process_cgroup = host.cmd("cat /proc/:main_pid/cgroup", main_pid:).chomp
+    fail_test "Main process of VM #{vm.ubid} is in cgroup #{process_cgroup}, expected #{expected_cgroups[vm_service]}" unless process_cgroup == "0::#{expected_cgroups[vm_service]}"
+  end
+
   def firewall_rules_applied?(*subnets)
     subnets.none?(&:update_firewall_rules_set?) &&
       subnets.flat_map { it.vms_dataset.eager(:strand, :semaphores).all }.none? { |vm| vm.update_firewall_rules_set? || vm.strand.label != "wait" }
