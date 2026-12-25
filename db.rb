@@ -75,6 +75,11 @@ DB.extension :index_caching
 DB.load_schema_cache?("cache/schema.cache")
 DB.load_index_cache?("cache/index.cache")
 
+if (connection_validation_timeout = Config.clover_database_connection_validation_timeout) > 0
+  DB.extension :connection_validator
+  DB.pool.connection_validation_timeout = connection_validation_timeout
+end
+
 DB.extension :temporarily_release_connection if ENV["SHARED_CONNECTION"] == "1"
 DB.extension :query_blocker if Config.frozen_test?
 

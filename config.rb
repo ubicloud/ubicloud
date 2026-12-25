@@ -68,6 +68,8 @@ module Config
   optional :heartbeat_url, string
   optional :clover_database_root_certs, string
   override :clover_database_gcp_iam_auth_enabled, false, bool
+  # 0 (the default) disables validation; must be below any proxy idle timeout.
+  optional :clover_database_connection_validation_timeout, int
   optional :clover_database_gcp_clover_login_sa, string
   optional :clover_database_gcp_clover_password_login_sa, string
   override :max_health_monitor_threads, 32, int
