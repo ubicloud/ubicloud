@@ -29,6 +29,15 @@ RSpec.describe Prog::RemoveBootImage do
       VmStorageVolume.create(vm_id: vm.id, boot: true, size_gib: 20, disk_index: 0, boot_image_id: boot_image.id)
       expect { rbi.wait_volumes }.to nap(30)
     end
+
+    it "waits for the host's copies of ember templates made from it to be deleted" do
+      template = create_ember_template(data_image: "#{boot_image.name}-#{boot_image.version}")
+      other_host = create_vm_host
+      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: other_host.id)
+      expect { rbi.wait_volumes }.to hop("remove")
+      EmberTemplateHost.create(ember_template_id: template.id, vm_host_id: vm_host.id)
+      expect { rbi.wait_volumes }.to nap(30)
+    end
   end
 
   describe "#remove" do

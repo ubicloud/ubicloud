@@ -205,6 +205,16 @@ class Prog::DownloadBootImage < Prog::Base
         "20261221.1.0" => "f047e3a7e7faf79eabfaf450e177689ce1d5b76a10a9fd7a9a0f875b8c357ae9",
       },
     },
+    "postgres-cell-root-18" => {
+      "x64" => {
+        "20260925.1.0" => "bb3d9a3b287443b1e551a32a73afd3e7be447fb87d9e167a6429e9c75d733148",
+      },
+    },
+    "postgres-cell-pgdata-18" => {
+      "x64" => {
+        "20260925.1.0" => "62e029d981fd534811e0bf0cfed28a91dbc2f0c1e1612c4415c2aee24d4879a3",
+      },
+    },
     "ai-ubuntu-2404-nvidia" => {
       "x64" => {
         "20250505.1.0" => "8d438d372238d46739ace4337634f3489dc4f18496a970fda6b6e60226307eaa",
