@@ -163,13 +163,16 @@ class CloverAdmin < Roda
   Forme.register_config(:clover_admin, base: :default, labeler: :explicit)
   Forme.default_config = :clover_admin
 
-  def self.create_admin_account(login)
+  def self.create_admin_account(login, role: "admin")
     if Config.production? && defined?(Pry)
       raise "cannot create admin account in production via pry as it would log the password"
     end
 
     password = SecureRandom.urlsafe_base64(16)
-    rodauth.create_account(login:, password:)
+    DB.transaction do
+      rodauth.create_account(login:, password:)
+      DB[:admin_account].where(login:).update(role:)
+    end
     Clog.emit("Created admin account", {admin_account_created: login})
     password
   end
@@ -1903,14 +1906,16 @@ class CloverAdmin < Roda
     # The IdP is relied on for the second factor of OIDC logins.
     oidc_login = admin_oidc_provider_id && rodauth.authenticated_by.include?("omniauth")
     rodauth.require_two_factor_setup unless skip_webauthn_requirement || oidc_login
+    # simplecov:enable
 
-    if admin_oidc_provider_id && session["admin_viewer"] && r.post? && !r.path_info.start_with?(*VIEWER_ALLOWED_POST_PATHS)
+    if (session["admin_viewer"] || rodauth.account[:role] == "viewer") && r.post? && !r.path_info.start_with?(*VIEWER_ALLOWED_POST_PATHS)
       response.status = 403
       @page_title = "Your account has read-only access"
       response.write(view(content: ""))
       r.halt
     end
 
+    # simplecov:disable
     r.exception_page_assets if Config.development?
     # simplecov:enable
 
@@ -2399,7 +2404,7 @@ class CloverAdmin < Roda
     end
 
     r.get "admin-list" do
-      @admins = DB[:admin_account].select_order_map(:login)
+      @admins = DB[:admin_account].order(:login).select_map([:login, :role])
       view("admin_list")
     end
 
