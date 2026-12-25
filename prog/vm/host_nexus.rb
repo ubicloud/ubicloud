@@ -620,7 +620,7 @@ TIMER
   label def unavailable
     hardware_reset_and_reboot_checks
 
-    if available?
+    unless (reason = unavailable_reason)
       decr_checkup
       check_boot_id
       # NICs that left a rekey pass while the host was down
@@ -629,7 +629,7 @@ TIMER
       hop_wait
     end
 
-    register_deadline("wait", 90, message: "become available")
+    register_deadline("wait", 90, message: "become available (#{reason})")
     nap 30
   end
 
@@ -694,10 +694,14 @@ TIMER
   end
 
   def available?
+    !unavailable_reason
+  end
+
+  def unavailable_reason
     session = sshable.connect
-    vm_host.perform_health_checks(session, test_file_suffix: "respirate")
-  rescue
-    false
+    vm_host.health_check_failure(session, test_file_suffix: "respirate")
+  rescue => ex
+    "#{ex.class}: #{ex.message}"
   end
 
   def self.custom_kernel_key(os_version, arch, version)

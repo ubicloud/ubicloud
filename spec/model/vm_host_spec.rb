@@ -866,35 +866,113 @@ RSpec.describe VmHost do
     end
   end
 
+  describe "#health_check_failure" do
+    before do
+      expect(vm_host).to receive(:disk_device_names).with(ssh_session).and_return(["sda"])
+      expect(vm_host).to receive(:check_storage_smart).with(ssh_session, ["sda"]).and_return(nil)
+      expect(vm_host).to receive(:check_storage_read_write).with(ssh_session, ["sda"], test_file_suffix: "respirate").and_return(nil)
+    end
+
+    it "returns the failure of the first check that fails" do
+      expect(vm_host).to receive(:check_storage_kernel_logs).with(ssh_session, ["sda"]).and_return("kernel logs are not readable")
+      expect(vm_host).not_to receive(:check_clock_source)
+      expect(vm_host.health_check_failure(ssh_session, test_file_suffix: "respirate")).to eq("kernel logs are not readable")
+    end
+
+    it "returns nil if all checks pass" do
+      expect(vm_host).to receive(:check_storage_kernel_logs).with(ssh_session, ["sda"]).and_return(nil)
+      expect(vm_host).to receive(:check_clock_source).with(ssh_session).and_return(nil)
+      expect(vm_host).to receive(:check_systemd_responds).with(ssh_session).and_return(nil)
+      expect(vm_host.health_check_failure(ssh_session, test_file_suffix: "respirate")).to be_nil
+    end
+  end
+
+  describe "#check_storage_smart" do
+    def stub_nvme_smart_log(device_name, critical_warning)
+      payload = JSON.generate(critical_warning:, avail_spare: 100, spare_thresh: 10)
+      expect(ssh_session).to receive(:_exec!).with("sudo nvme smart-log -o json /dev/#{device_name}").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new(payload, 0))
+    end
+
+    it "returns the failures of all devices" do
+      expect(ssh_session).to receive(:_exec!).with("sudo smartctl -j -H /dev/sda -d scsi | jq .smart_status.passed").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("false\n", 0))
+      stub_nvme_smart_log("nvme0n1", 0)
+      stub_nvme_smart_log("nvme1n1", 4)
+      expect(vm_host.check_storage_smart(ssh_session, ["sda", "nvme0n1", "nvme1n1", "disk/by-id/wwn-random-id1"])).to eq(
+        "sda failed smartctl check, nvme1n1 failed nvme smart-log check (critical_warning: 4, avail_spare: 100, spare_thresh: 10), storage device wwn-random-id1 is missing",
+      )
+    end
+
+    it "returns nil if all devices pass" do
+      stub_nvme_smart_log("nvme0n1", 0)
+      expect(vm_host.check_storage_smart(ssh_session, ["nvme0n1"])).to be_nil
+    end
+  end
+
+  describe "#check_storage_read_write" do
+    it "returns the mount point that fails" do
+      expect(ssh_session).to receive(:_exec!).with("lsblk --json").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new('{"blockdevices": [{"name": "sda","type": "disk","mountpoints": [null],"children": [{"name": "sda1","type": "part","mountpoints": ["/"]}]}]}', 0))
+      expect(ssh_session).to receive(:_exec!).with("sudo bash -c head\\ -c\\ 1M\\ \\</dev/zero\\ \\>\\ /test-file-monitor").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("failed to write file", 1))
+      expect(ssh_session).to receive(:_exec!).with("sha256sum /test-file-monitor").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 1))
+      expect(ssh_session).to receive(:_exec!).with("sudo rm /test-file-monitor").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 1))
+      expect(vm_host.check_storage_read_write(ssh_session, ["sda"], test_file_suffix: "monitor")).to eq("write/read/delete failed on mountpoint /")
+    end
+
+    it "returns nil if there is no mount point" do
+      expect(ssh_session).to receive(:_exec!).with("lsblk --json").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new('{"blockdevices":[]}', 0))
+      expect(vm_host.check_storage_read_write(ssh_session, ["sda"], test_file_suffix: "monitor")).to be_nil
+    end
+  end
+
+  describe "#check_storage_kernel_logs" do
+    def stub_kernel_logs(logs, exitstatus)
+      expect(ssh_session).to receive(:_exec!).with("sudo journalctl -kS -1min --no-pager").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new(logs, exitstatus))
+    end
+
+    it "returns the devices that have I/O errors" do
+      stub_kernel_logs("kernel: Buffer I/O error on dev sda, logical block 1032\nkernel: Buffer I/O error on dev sdb, logical block 4\nkernel: Buffer I/O error on dev sda, logical block 1033", 0)
+      expect(vm_host.check_storage_kernel_logs(ssh_session, ["sda", "sdb"])).to eq("buffer I/O errors on sda, sdb in kernel logs")
+    end
+
+    it "fails if the kernel logs are not readable" do
+      stub_kernel_logs("exit code 1", 1)
+      expect(vm_host.check_storage_kernel_logs(ssh_session, ["sda"])).to eq("kernel logs are not readable")
+    end
+
+    it "returns nil if there is no I/O error" do
+      stub_kernel_logs("random ok logs", 0)
+      expect(vm_host.check_storage_kernel_logs(ssh_session, ["sda"])).to be_nil
+    end
+  end
+
   describe "#check_clock_source" do
     it "succeeds if arm64 machine uses arch_sys_counter" do
       vm_host.arch = "arm64"
       expect(ssh_session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("arch_sys_counter", 0))
-      expect(vm_host.check_clock_source(ssh_session)).to be true
+      expect(vm_host.check_clock_source(ssh_session)).to be_nil
     end
 
     it "succeeds if it uses tsc" do
       expect(ssh_session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("tsc hpet acpi_pm \n", 0))
-      expect(vm_host.check_clock_source(ssh_session)).to be true
+      expect(vm_host.check_clock_source(ssh_session)).to be_nil
     end
 
     it "fails if it uses hpet" do
       expect(ssh_session).to receive(:_exec!).with("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("hpet acpi_pm \n", 0))
       expect(Clog).to receive(:emit).with("unexpected clock source", Hash).and_call_original
-      expect(vm_host.check_clock_source(ssh_session)).to be false
+      expect(vm_host.check_clock_source(ssh_session)).to eq("unexpected clock source: hpet acpi_pm")
     end
   end
 
   describe "#check_systemd_responds" do
     it "succeeds if systemctl answers" do
       expect(ssh_session).to receive(:_exec!).with("timeout 10 sudo systemctl show --property=SystemState --value").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("running\n", 0))
-      expect(vm_host.check_systemd_responds(ssh_session)).to be true
+      expect(vm_host.check_systemd_responds(ssh_session)).to be_nil
     end
 
     it "fails if systemctl times out" do
       expect(ssh_session).to receive(:_exec!).with("timeout 10 sudo systemctl show --property=SystemState --value").and_return(Net::SSH::Connection::Session::StringWithExitstatus.new("", 124))
       expect(Clog).to receive(:emit).with("systemd does not respond", {systemd_not_responding: {vm_host_ubid: vm_host.ubid}}).and_call_original
-      expect(vm_host.check_systemd_responds(ssh_session)).to be false
+      expect(vm_host.check_systemd_responds(ssh_session)).to eq("systemd does not respond")
     end
   end
 
