@@ -11,7 +11,7 @@ module Option
   end
 
   def self.kubernetes_locations
-    Location.where(name: ["hetzner-fsn1", "leaseweb-wdc02"]).all
+    Location.where(name: Config.kubernetes_location_names).all
   end
 
   def self.kubernetes_versions
