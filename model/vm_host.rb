@@ -348,17 +348,19 @@ class VmHost < Sequel::Model
   end
 
   def check_storage_smart(ssh_session, devices)
-    devices.map { |device_name|
+    failures = devices.filter_map { |device_name|
       # readlink -f prints the path itself for a missing link
       if device_name.start_with?("disk/by-id/")
-        Clog.emit("Storage device is missing", {storage_device_missing: {vm_host_ubid: ubid, device_id: device_name.delete_prefix("disk/by-id/")}})
-        false
+        device_id = device_name.delete_prefix("disk/by-id/")
+        Clog.emit("Storage device is missing", {storage_device_missing: {vm_host_ubid: ubid, device_id:}})
+        "storage device #{device_id} is missing"
       elsif device_name.start_with?("nvme")
         check_nvme_smart(ssh_session, device_name)
       else
         check_non_nvme_smart(ssh_session, device_name)
       end
-    }.all?(true)
+    }
+    failures.join(", ") unless failures.empty?
   end
 
   def check_non_nvme_smart(ssh_session, device_name)
@@ -366,9 +368,10 @@ class VmHost < Sequel::Model
     command << "-d scsi" if device_name.start_with?("sd")
     command << "| jq .smart_status.passed"
     command = NetSsh.combine(*command)
-    passed = ssh_session.exec!(command, device_name:).strip == "true"
-    Clog.emit("Device #{device_name} failed smartctl check on VmHost #{ubid}", {}) unless passed
-    passed
+    return if ssh_session.exec!(command, device_name:).strip == "true"
+
+    Clog.emit("Device #{device_name} failed smartctl check on VmHost #{ubid}", {})
+    "#{device_name} failed smartctl check"
   end
 
   def check_nvme_smart(ssh_session, device_name)
@@ -387,9 +390,10 @@ class VmHost < Sequel::Model
       [0]
     end
 
-    passed = allowed_cw.include?(cw) && avail_spare > spare_thresh
-    Clog.emit("Device #{device_name} failed nvme smart-log check on VmHost #{ubid}", {critical_warning: cw, avail_spare:, spare_thresh:}) unless passed
-    passed
+    return if allowed_cw.include?(cw) && avail_spare > spare_thresh
+
+    Clog.emit("Device #{device_name} failed nvme smart-log check on VmHost #{ubid}", {critical_warning: cw, avail_spare:, spare_thresh:})
+    "#{device_name} failed nvme smart-log check (critical_warning: #{cw}, avail_spare: #{avail_spare}, spare_thresh: #{spare_thresh})"
   end
 
   def check_storage_read_write(ssh_session, devices, test_file_suffix:)
@@ -403,7 +407,7 @@ class VmHost < Sequel::Model
       end
     end
 
-    all_mount_points.uniq.all? do |mount_point|
+    all_mount_points.uniq.each do |mount_point|
       file_name = File.join(mount_point, "test-file-#{test_file_suffix}")
 
       command = NetSsh.command("head -c 1M </dev/zero > :file_name", file_name:)
@@ -421,19 +425,22 @@ class VmHost < Sequel::Model
         failure_reasons << "Delete failed (exitstatus=#{delete_result.exitstatus}, output=#{delete_result.strip})" unless delete_status
 
         Clog.emit("Failed to perform write/read/delete on mountpoint #{mount_point} on VmHost #{ubid}: #{failure_reasons.join("; ")}", {})
+        return "write/read/delete failed on mountpoint #{mount_point}"
       end
-
-      write_status && hash_status && delete_status
     end
+
+    nil
   end
 
   def check_storage_kernel_logs(ssh_session, devices)
     kernel_logs = ssh_session.exec!("sudo journalctl -kS -1min --no-pager")
-    return false unless kernel_logs.exitstatus == 0
+    return "kernel logs are not readable" unless kernel_logs.exitstatus == 0
 
     error_count = kernel_logs.scan(/Buffer I\/O error on dev (\w+)/).tally
-    Clog.emit("found error on kernel logs. devices with error_count: #{error_count} on VmHost #{ubid}", {}) unless error_count.empty?
-    error_count.empty?
+    return if error_count.empty?
+
+    Clog.emit("found error on kernel logs. devices with error_count: #{error_count} on VmHost #{ubid}", {})
+    "buffer I/O errors on #{error_count.keys.join(", ")} in kernel logs"
   end
 
   def check_clock_source(ssh_session)
@@ -444,8 +451,10 @@ class VmHost < Sequel::Model
       clock_source.start_with?("tsc")
     end
 
-    Clog.emit("unexpected clock source", {unexpected_clock_source: {vm_host_ubid: ubid, clock_source:}}) unless clock_status
-    clock_status
+    return if clock_status
+
+    Clog.emit("unexpected clock source", {unexpected_clock_source: {vm_host_ubid: ubid, clock_source:}})
+    "unexpected clock source: #{clock_source}"
   end
 
   # The reboot deadline pages if the host does not come back.
@@ -562,18 +571,23 @@ class VmHost < Sequel::Model
   end
 
   def perform_health_checks(ssh_session, test_file_suffix: "monitor")
+    !health_check_failure(ssh_session, test_file_suffix:)
+  end
+
+  def health_check_failure(ssh_session, test_file_suffix: "monitor")
     device_names = disk_device_names(ssh_session)
-    check_storage_smart(ssh_session, device_names) &&
-      check_storage_read_write(ssh_session, device_names, test_file_suffix:) &&
-      check_storage_kernel_logs(ssh_session, device_names) &&
-      check_clock_source(ssh_session) &&
+    check_storage_smart(ssh_session, device_names) ||
+      check_storage_read_write(ssh_session, device_names, test_file_suffix:) ||
+      check_storage_kernel_logs(ssh_session, device_names) ||
+      check_clock_source(ssh_session) ||
       check_systemd_responds(ssh_session)
   end
 
   def check_systemd_responds(ssh_session)
-    responds = ssh_session.exec!("timeout 10 sudo systemctl show --property=SystemState --value").exitstatus == 0
-    Clog.emit("systemd does not respond", {systemd_not_responding: {vm_host_ubid: ubid}}) unless responds
-    responds
+    return if ssh_session.exec!("timeout 10 sudo systemctl show --property=SystemState --value").exitstatus == 0
+
+    Clog.emit("systemd does not respond", {systemd_not_responding: {vm_host_ubid: ubid}})
+    "systemd does not respond"
   end
 
   # The same upstream resolvers the per-VM dnsmasq forwards to (see

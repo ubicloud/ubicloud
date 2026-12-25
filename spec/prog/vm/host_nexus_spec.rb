@@ -1040,15 +1040,15 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(nx.strand.stack.first).not_to have_key("deadline_notified")
     end
 
-    it "registers a short deadline if host is unavailable" do
-      expect(nx).to receive(:register_deadline).with("wait", 90, message: "become available")
-      expect(nx).to receive(:available?).and_return(false)
+    it "registers a short deadline with the reason if host is unavailable" do
+      expect(nx).to receive(:register_deadline).with("wait", 90, message: "become available (unexpected clock source: hpet)")
+      expect(nx).to receive(:unavailable_reason).and_return("unexpected clock source: hpet")
       expect { nx.unavailable }.to nap(30)
     end
 
     it "checks the boot_id, repopulates its vms' nics that skipped a rekey and hops to wait if an available host did not reboot" do
       nx.incr_checkup
-      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:unavailable_reason).and_return(nil)
       vm_host.update(last_boot_id: "boot-id")
       expect(nx).to receive(:get_boot_id).and_return("boot-id")
       ps = PrivateSubnet.create(name: "ps", location_id: Location::HETZNER_FSN1_ID, net6: "fd10:9b0b:6b4b:8fbb::/64", net4: "10.0.0.0/26", state: "waiting", project_id: Project.create(name: "test").id)
@@ -1067,7 +1067,7 @@ RSpec.describe Prog::Vm::HostNexus do
 
     it "restarts the VMs when an available host had an out-of-band reboot" do
       nx.incr_checkup
-      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:unavailable_reason).and_return(nil)
       vm_host.update(last_boot_id: "oldboot")
       expect(nx).to receive(:get_boot_id).and_return("newboot")
       expect { nx.unavailable }.to hop("start_slices")
@@ -1246,7 +1246,7 @@ RSpec.describe Prog::Vm::HostNexus do
 
       # A healthy host in unavailable whose boot_id changed rebooted out-of-band;
       # we jump straight to restarting the VMs, skipping the fresh-reboot verify checks.
-      expect(nx).to receive(:available?).and_return(true)
+      expect(nx).to receive(:unavailable_reason).and_return(nil)
       expect(nx).to receive(:get_boot_id).and_return("newboot")
       expect { nx.unavailable }.to hop("start_slices")
       expect(vm_host.reload.last_boot_id).to eq("newboot")
@@ -1553,21 +1553,24 @@ RSpec.describe Prog::Vm::HostNexus do
   end
 
   describe "#available?" do
-    it "returns the available status when disks are healthy" do
-      expect(sshable).to receive(:connect).and_return(nil)
-      expect(vm_host).to receive(:perform_health_checks).and_return(true)
+    it "is available when all health checks pass" do
+      expect(sshable).to receive(:connect).and_return(nil).twice
+      expect(vm_host).to receive(:health_check_failure).with(nil, test_file_suffix: "respirate").and_return(nil).twice
       expect(nx.available?).to be true
+      expect(nx.unavailable_reason).to be_nil
     end
 
-    it "returns the available status when disks are not healthy" do
-      expect(sshable).to receive(:connect).and_return(nil)
-      allow(vm_host).to receive(:perform_health_checks).and_return(false)
+    it "is unavailable because of the failed health check" do
+      expect(sshable).to receive(:connect).and_return(nil).twice
+      expect(vm_host).to receive(:health_check_failure).and_return("unexpected clock source: hpet").twice
       expect(nx.available?).to be false
+      expect(nx.unavailable_reason).to eq("unexpected clock source: hpet")
     end
 
-    it "returns an error trying to connect to VmHost" do
-      expect(sshable).to receive(:connect).and_raise Sshable::SshError.new("ssh failed", "", "", nil, nil)
+    it "is unavailable because of the error trying to connect to VmHost" do
+      expect(sshable).to receive(:connect).and_raise(Errno::ECONNREFUSED.new("connect(2) for 127.0.0.1:22")).twice
       expect(nx.available?).to be false
+      expect(nx.unavailable_reason).to eq("Errno::ECONNREFUSED: Connection refused - connect(2) for 127.0.0.1:22")
     end
   end
 
