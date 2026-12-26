@@ -394,14 +394,12 @@ class PostgresServer < Sequel::Model
   end
 
   def failover_target(mode: "unplanned")
-    candidates = resource.servers
-      .reject { it.is_representative }
-      .select { it.strand.label == "wait" }
+    standbys = resource.servers.reject { it.is_representative }
 
     candidates = if mode == "planned"
-      candidates.reject { it.needs_recycling? }
+      standbys.select { it.strand.label == "wait" && !it.needs_recycling? }
     else
-      candidates.select { it.image_family == image_family }
+      standbys.select { (it.strand.label == "wait" || (it.strand.label == "wait_synchronization" && it.synchronization_status == "ready")) && it.image_family == image_family }
     end
 
     if mode == "planned" && !read_replica?

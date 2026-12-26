@@ -1526,6 +1526,17 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       @standby_nx, @representative_sshable = create_standby_nexus(prime_sshable: true)
     end
 
+    it "leaves for a take over without asking the primary, which may be unreachable" do
+      standby_nx.incr_unplanned_take_over
+      expect(representative_sshable).not_to receive(:_cmd)
+      expect { standby_nx.wait_synchronization }.to hop("wait")
+    end
+
+    it "hops to wait if the primary cannot be reached, so that the standby can replace it" do
+      expect(representative_sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+      expect { standby_nx.wait_synchronization }.to hop("wait")
+    end
+
     it "hops to configure before checking replication after a failover" do
       standby_nx.postgres_server.update(synchronization_status: "catching_up")
       standby_nx.incr_configure

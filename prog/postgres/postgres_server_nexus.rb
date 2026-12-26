@@ -651,6 +651,8 @@ SQL
   end
 
   label def wait_synchronization
+    hop_wait if unplanned_take_over_set?
+
     register_deadline("wait", 5 * 60, message: "finish synchronization")
 
     if catching_up_standby?
@@ -661,7 +663,11 @@ SQL
     end
 
     query = DB["SELECT sync_state FROM pg_stat_replication WHERE application_name = :ubid", ubid: postgres_server.ubid]
-    sync_state = resource.representative_server.run_query(query).chomp
+    sync_state = begin
+      resource.representative_server.run_query(query).chomp
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS
+      hop_wait
+    end
     hop_wait if ["quorum", "sync"].include?(sync_state)
 
     if sync_state == "async"

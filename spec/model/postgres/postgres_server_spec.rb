@@ -737,6 +737,15 @@ RSpec.describe PostgresServer do
       expect(postgres_server.failover_target.ubid).to eq("pgubidstandby1")
     end
 
+    it "takes a ready standby that waits for the primary to confirm it, but only if the primary is down" do
+      standby = instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait_synchronization"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204")
+      allow(standby).to receive(:synchronization_status).and_return("ready", "catching_up")
+      allow(resource).to receive_messages(servers: [postgres_server, standby], ha_type: PostgresResource::HaType::SYNC)
+      expect(postgres_server.failover_target(mode: "planned")).to be_nil
+      expect(postgres_server.failover_target).to eq(standby)
+      expect(postgres_server.failover_target).to be_nil
+    end
+
     it "considers a standby needing recycling for unplanned failover" do
       allow(resource).to receive(:servers).and_return([
         postgres_server,
