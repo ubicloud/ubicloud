@@ -6,7 +6,8 @@ require "yaml"
 class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
-    :lockout_succeeded, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id
+    :lockout_succeeded, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id,
+    :pending_synchronous_standby_ids, :pending_synchronous_lsn
 
   extend Forwardable
 
@@ -538,6 +539,7 @@ TIMER
         postgres_server.update(physical_slot_ready_id: postgres_server.resource.representative_server.id)
         decr_use_physical_slot
       end
+      nap 0 if track_synchronous_standbys
       configure_hash = postgres_server.configure_hash
       vm.sshable.d_run("configure_postgres", "sudo", "postgres/bin/configure", postgres_server.version, stdin: JSON.generate(configure_hash))
     end
@@ -844,6 +846,12 @@ SQL
         postgres_server.incr_recycle_lagging_read_replica unless postgres_server.recycle_lagging_read_replica_set?
       end
       nap 60
+    end
+
+    if pending_synchronous_standby_ids
+      nap 5 unless confirm_synchronous_standbys
+    elsif synchronous_standbys_untracked?
+      hop_configure
     end
 
     nap 6 * 60 * 60
@@ -1187,6 +1195,39 @@ SQL
     resource.representative_server.incr_configure
   rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
     Clog.emit("Failed to check whether a standby has diverged", Util.exception_to_hash(ex, into: {postgres_server_id: standby.id}))
+  end
+
+  def track_synchronous_standbys
+    return false unless postgres_server.is_representative && postgres_server.primary?
+
+    ids = postgres_server.tracked_synchronous_standbys.map(&:id).sort
+    current_ids = postgres_server.synchronous_standby_ids
+    ids_during_change = (current_ids.to_a | ids).sort if current_ids && !ids.empty?
+    pending_ids = ids unless ids.empty? || ids == ids_during_change
+
+    changed = ids_during_change != current_ids&.sort || pending_ids != pending_synchronous_standby_ids
+    if changed
+      postgres_server.update(synchronous_standby_ids: ids_during_change && Sequel.pg_array(ids_during_change, :uuid))
+      self.pending_synchronous_standby_ids = pending_ids
+      self.pending_synchronous_lsn = nil
+    end
+    changed
+  end
+
+  def confirm_synchronous_standbys
+    self.pending_synchronous_lsn ||= postgres_server.run_query("SELECT pg_current_wal_lsn()")
+    return false unless postgres_server.synchronous_standby_flushed?(pending_synchronous_standby_ids, pending_synchronous_lsn)
+
+    postgres_server.update(synchronous_standby_ids: Sequel.pg_array(pending_synchronous_standby_ids, :uuid))
+    delete_from_stack("pending_synchronous_standby_ids", "pending_synchronous_lsn")
+    true
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to confirm synchronous standbys", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+    false
+  end
+
+  def synchronous_standbys_untracked?
+    postgres_server.is_representative && postgres_server.synchronous_standby_ids.nil? && postgres_server.tracked_synchronous_standbys.any?
   end
 
   CATCH_UP_DISK_PAGE_PERCENT = 95

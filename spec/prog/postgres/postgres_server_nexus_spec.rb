@@ -1246,6 +1246,111 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
   end
 
+  describe "tracking synchronous standbys" do
+    let(:standby1) { create_standby }
+    let(:standby2) { create_standby }
+
+    before do
+      enable_sync_replication
+      standby1
+    end
+
+    def expect_configure(state, synchronous_standby_names: nil)
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check configure_postgres").and_return(state)
+      return unless synchronous_standby_names
+
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 run configure_postgres sudo postgres/bin/configure 18", {log: true, stdin: /"synchronous_standby_names":"'ANY 1 \(#{synchronous_standby_names.map(&:ubid).join(",")}\)'"/})
+    end
+
+    def expect_flushed(standbys, lsn, result)
+      names = standbys.map(&:ubid).sort_by { UBID.to_uuid(it) }
+      expect(server).to receive(:_run_query).with(
+        "SELECT \"application_name\" FROM \"pg_stat_replication\" WHERE ((\"application_name\" IN (#{names.map { "'#{it}'" }.join(", ")})) AND (\"sync_state\" IN ('sync', 'quorum')) AND (\"flush_lsn\" >= '#{lsn}'))",
+        user: "postgres", dbname: "postgres",
+      ).and_return(result)
+    end
+
+    it "commits what may hold acknowledged commits before it changes synchronous_standby_names" do
+      server.update(synchronous_standby_ids: Sequel.pg_array([standby1.id], :uuid))
+      standby2
+
+      expect_configure("NotStarted")
+      expect { nx.configure }.to nap(0)
+      expect(server.synchronous_standby_ids).to contain_exactly(standby1.id, standby2.id)
+      expect(nx.pending_synchronous_standby_ids).to be_nil
+
+      expect_configure("NotStarted", synchronous_standby_names: resource_standbys)
+      expect { nx.configure }.to nap(5)
+    end
+
+    it "keeps counting a standby that leaves the set until another one has everything it may have acknowledged alone" do
+      server.update(synchronous_standby_ids: Sequel.pg_array([standby1.id, standby2.id], :uuid))
+      standby2.update(synchronization_status: "catching_up")
+
+      expect_configure("NotStarted")
+      expect { nx.configure }.to nap(0)
+      expect(server.synchronous_standby_ids).to contain_exactly(standby1.id, standby2.id)
+
+      expect(server).to receive(:_run_query).with("SELECT pg_current_wal_lsn()", user: "postgres", dbname: "postgres").and_return("0/5000000")
+      expect_flushed([standby1], "0/5000000", "")
+      expect { nx.wait }.to nap(5)
+      expect(server.synchronous_standby_ids).to contain_exactly(standby1.id, standby2.id)
+
+      expect_flushed([standby1], "0/5000000", standby1.ubid)
+      expect { nx.wait }.to nap(6 * 60 * 60)
+      expect(server.synchronous_standby_ids).to eq([standby1.id])
+      expect(nx.pending_synchronous_standby_ids).to be_nil
+    end
+
+    it "does not claim that a standby has the acknowledged commits before it has caught up with them" do
+      expect_configure("NotStarted")
+      expect { nx.configure }.to nap(0)
+      expect(server.synchronous_standby_ids).to be_nil
+      expect(nx.pending_synchronous_standby_ids).to eq([standby1.id])
+    end
+
+    it "forgets the standbys before commits stop waiting for them" do
+      server.update(synchronous_standby_ids: Sequel.pg_array([standby1.id], :uuid))
+      postgres_resource.update(ha_type: PostgresResource::HaType::ASYNC)
+
+      expect_configure("NotStarted")
+      expect { nx.configure }.to nap(0)
+      expect(server.synchronous_standby_ids).to be_nil
+      expect(nx.pending_synchronous_standby_ids).to be_nil
+    end
+
+    it "claims nothing if the customer sets synchronous_standby_names" do
+      server.update(synchronous_standby_ids: Sequel.pg_array([standby1.id], :uuid))
+      postgres_resource.update(user_config: {"synchronous_standby_names" => ""})
+
+      expect_configure("NotStarted")
+      expect { nx.configure }.to nap(0)
+      expect(server.synchronous_standby_ids).to be_nil
+    end
+
+    it "tracks nothing on a standby" do
+      standby_nx = described_class.new(standby1.strand)
+      expect(standby_nx.postgres_server.vm.sshable).to receive(:_cmd).and_return("NotStarted", "").twice
+      expect { standby_nx.configure }.to nap(5)
+      expect(standby_nx.pending_synchronous_standby_ids).to be_nil
+    end
+
+    it "retries the confirmation if the primary cannot be reached" do
+      nx.pending_synchronous_standby_ids = [standby1.id]
+      expect(server).to receive(:_run_query).and_raise(Errno::ECONNREFUSED)
+      expect { nx.wait }.to nap(5)
+      expect(server.synchronous_standby_ids).to be_nil
+    end
+
+    it "configures a primary whose synchronous standbys are not known yet" do
+      expect { nx.wait }.to hop("configure")
+    end
+
+    def resource_standbys
+      server.resource.servers.reject(&:is_representative)
+    end
+  end
+
   describe "#update_superuser_password" do
     def password_update_sql_matcher
       satisfy { |sql|

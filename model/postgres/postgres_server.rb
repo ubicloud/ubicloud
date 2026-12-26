@@ -138,8 +138,8 @@ class PostgresServer < Sequel::Model
 
       if primary?
         caught_up_standbys = resource.servers.select { it.standby? && it.synchronization_status == "ready" }
-        if resource.needs_sync_replication?
-          configs[:synchronous_standby_names] = "'ANY 1 (#{caught_up_standbys.map(&:ubid).join(",")})'" unless caught_up_standbys.empty?
+        unless synchronous_standbys.empty?
+          configs[:synchronous_standby_names] = "'ANY 1 (#{synchronous_standbys.map(&:ubid).join(",")})'"
         end
         if version.to_i >= 17
           configs[:synchronized_standby_slots] = "'#{caught_up_standbys.map(&:ubid).join(",")}'"
@@ -185,6 +185,24 @@ class PostgresServer < Sequel::Model
       strict_overcommit: !resource.skip_strict_memory_overcommit_set?,
       lockout: hold_lockout_set?,
     }
+  end
+
+  def synchronous_standbys
+    return [] unless primary? && timeline.blob_storage && resource.needs_sync_replication?
+
+    resource.servers.select { it.standby? && it.synchronization_status == "ready" }
+  end
+
+  def tracked_synchronous_standbys
+    resource.user_config.key?("synchronous_standby_names") ? [] : synchronous_standbys
+  end
+
+  def synchronous_standby_flushed?(standby_ids, lsn)
+    names = standby_ids.map { UBID.to_ubid(it) }
+    !run_query(DB[:pg_stat_replication]
+      .where(application_name: names, sync_state: %w[sync quorum])
+      .where { flush_lsn >= lsn }
+      .select(:application_name)).empty?
   end
 
   def user_config
