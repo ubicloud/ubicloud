@@ -725,7 +725,7 @@ RSpec.describe PostgresServer do
     end
 
     it "skips a standby needing recycling for planned failover" do
-      standby = instance_double(described_class, ubid: "pgubidrecycling", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: true, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm)
+      standby = instance_double(described_class, ubid: "pgubidrecycling", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: true, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, version: postgres_server.version)
       expect(resource).to receive(:servers).and_return([postgres_server, standby]).at_least(:once)
       expect(postgres_server.failover_target(mode: "planned")).to be_nil
     end

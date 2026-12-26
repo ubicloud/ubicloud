@@ -19,7 +19,7 @@ class PostgresServer < Sequel::Model
     :destroy, :recycle, :recycle_lagging_read_replica, :recycle_unavailable_server, :recycle_by_user_request,
     :promote_read_replica, :refresh_walg_credentials, :configure_s3_new_timeline, :lockout, :use_physical_slot,
     :configure_logs, :ignore_instance_size_mismatch, :install_rhizome, :unarchive, :send_failover_notification,
-    :switch_timeline_on_promote, :hold_lockout
+    :switch_timeline_on_promote, :hold_lockout, :upgrade_candidate
   include HealthMonitorMethods
   include MetricsTargetMethods
 
@@ -399,7 +399,10 @@ class PostgresServer < Sequel::Model
       .select { it.strand.label == "wait" }
 
     candidates = if mode == "planned"
-      candidates.reject { it.needs_recycling? }
+      # During a major upgrade, the standby on the new version is the only way
+      # back for the fenced primary. A pending resize must not exclude it; the
+      # next convergence recycles it after it takes over.
+      candidates.reject { it.needs_recycling? && (read_replica? || it.version == version) }
     else
       candidates.select { it.image_family == image_family }
     end
