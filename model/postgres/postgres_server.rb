@@ -866,6 +866,19 @@ class PostgresServer < Sequel::Model
     end
   end
 
+  def set_autostart(enabled)
+    vm.sshable.cmd("echo :mode | sudo tee /etc/postgresql/:version/main/start.conf > /dev/null && sudo sync /etc/postgresql/:version/main/start.conf",
+      mode: enabled ? "auto" : "disabled", version:, timeout: 15)
+  end
+
+  def postgres_stopped?
+    unit_state = vm.sshable.cmd("systemctl show --property ActiveState --value postgresql@:version-main", version:, timeout: 15).strip
+    ["inactive", "failed"].include?(unit_state)
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to check whether Postgres is stopped", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+    false
+  end
+
   LOCKOUT_LABELS = ["lockout", "wait_lockout_attempt", "wait_locked_out"].freeze
 
   def lockout_called_off?

@@ -6,7 +6,7 @@ require "yaml"
 class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
-    :lockout_succeeded, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id,
+    :lockout_succeeded, :fenced_by, :locked_out, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id,
     :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since
 
   extend Forwardable
@@ -949,6 +949,7 @@ SQL
 
     case vm.sshable.d_check("stop_postgres")
     when "Succeeded"
+      postgres_server.set_autostart(false)
       vm.sshable.d_clean("stop_postgres")
       hop_wait_in_fence
     when "Failed"
@@ -957,7 +958,8 @@ SQL
         vm.sshable.cmd("sudo pg_ctlcluster :version main status", version:)
       rescue Sshable::SshError => ex
         # exit_code = 3 => Postgres already stopped. proceed to the next step.
-        raise unless ex.exit_code == 3
+        raise unless ex.exit_code == 3 || ex.stderr.include?("Cluster is disabled")
+        postgres_server.set_autostart(false)
         hop_wait_in_fence
       end
     when "NotStarted"
@@ -969,6 +971,7 @@ SQL
 
   label def wait_in_fence
     when_unfence_set? do
+      postgres_server.set_autostart(true)
       decr_unfence
       postgres_server.incr_configure
       postgres_server.incr_restart
@@ -1086,6 +1089,7 @@ SQL
 
   label def lockout
     decr_lockout
+    self.locked_out = true
 
     resource.lockout_mechanisms.each do |mechanism|
       bud Prog::Postgres::PostgresLockout, {"mechanism" => mechanism, "abandonable" => lockout_abandonable}
@@ -1100,7 +1104,10 @@ SQL
     reaper = lambda do |child|
       case child.exitval["outcome"]
       when Prog::Postgres::PostgresLockout::FENCED
-        self.lockout_succeeded = true if HARD_LOCKOUT_MECHANISMS.include?(child.exitval["mechanism"])
+        if HARD_LOCKOUT_MECHANISMS.include?(child.exitval["mechanism"])
+          self.lockout_succeeded = true
+          self.fenced_by ||= child.exitval["mechanism"]
+        end
       when Prog::Postgres::PostgresLockout::AVAILABLE
         self.found_available = true
       end
@@ -1118,13 +1125,21 @@ SQL
   end
 
   def call_off_lockout
+    begin
+      postgres_server.set_autostart(true)
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Failed to call off the lockout", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+      delete_from_stack("found_available")
+      hop_lockout
+    end
+
     Clog.emit("Postgres lockout called off, because the primary answers again", {lockout_called_off: {resource_ubid: resource.ubid, server_ubid: postgres_server.ubid}})
     decr_lockout
     decr_fence
     decr_recycle_unavailable_server
     returning_ids = resource.servers.reject { it.id == postgres_server.id || it.destroy_set? || it.destroying_set? }.map(&:id)
     postgres_server.filter_fenced_standby_lsns { !returning_ids.include?(it) }
-    delete_from_stack("lockout_abandonable", "found_available")
+    delete_from_stack("locked_out", "lockout_abandonable", "found_available")
     postgres_server.incr_configure
     hop_wait
   end
@@ -1261,6 +1276,7 @@ SQL
     end
 
     decr_destroy
+    vm.incr_stop if vm.vm_host && locked_out && fenced_by != "pg_stop"
     Semaphore.incr(strand.children_dataset.exclude(prog: "Postgres::PostgresServerNexus").select(:id), "destroy")
     hop_wait_children_destroy
   end

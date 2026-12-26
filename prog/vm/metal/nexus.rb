@@ -707,6 +707,7 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     })
 
     host.sshable.cmd("sudo host/bin/setup-vm recreate-unpersisted :vm_name", vm_name:, stdin: secrets_json)
+    host.sshable.cmd("sudo ip link set vetho:vm_name down", vm_name:) if keep_link_down_set?
     vm.nics.each(&:incr_repopulate)
 
     vm.update(display_state: "running")

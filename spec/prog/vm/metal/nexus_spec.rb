@@ -2064,6 +2064,14 @@ RSpec.describe Prog::Vm::Metal::Nexus do
       expect(vm.reload.display_state).to eq("running")
     end
 
+    it "takes the link of a vm down again that is to stay cut off, before the vm has booted" do
+      vm.incr_keep_link_down
+      expect(sshable).to receive(:_cmd).with(/sudo host\/bin\/setup-vm recreate-unpersisted #{nx.vm_name}/, {stdin: '{"storage":{}}'}).ordered
+      expect(sshable).to receive(:_cmd).with("sudo ip link set vetho#{nx.vm_name} down").ordered
+      expect { nx.start_after_host_reboot }.to hop("wait")
+      expect(vm.keep_link_down_set?(cached: false)).to be true
+    end
+
     it "hops to restore_load_balancer if the vm is part of a load balancer" do
       create_load_balancer
       expect(sshable).to receive(:_cmd).with(/sudo host\/bin\/setup-vm recreate-unpersisted #{nx.vm_name}/, {stdin: '{"storage":{}}'})

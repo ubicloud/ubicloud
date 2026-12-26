@@ -23,8 +23,11 @@ RSpec.describe Prog::Postgres::PostgresLockout do
     )
   }
 
+  let(:autostart_off_cmd) { "echo disabled | sudo tee /etc/postgresql/18/main/start.conf > /dev/null && sudo sync /etc/postgresql/18/main/start.conf" }
+
   describe "#start" do
     it "reports which mechanism fenced the server" do
+      expect(sshable).to receive(:_cmd).with(autostart_off_cmd, timeout: 15).and_return("")
       expect(sshable).to receive(:_cmd).with("timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", timeout: 15).and_return("")
       expect(sshable).to receive(:_cmd).with("timeout 10 sudo postgres/bin/lockout-hba 18", timeout: 15).and_return("")
       ["pg_stop", "hba"].each do |mechanism|
@@ -35,17 +38,34 @@ RSpec.describe Prog::Postgres::PostgresLockout do
     end
 
     it "reports a failure for any error, so that the strand always exits" do
-      refresh_frame(nx, new_frame: {"mechanism" => "pg_stop"})
+      refresh_frame(nx, new_frame: {"mechanism" => "hba"})
       [
         Sshable::SshError.new("", "", "", 1, nil), Errno::ECONNREFUSED.new, Net::SSH::AuthenticationFailed.new("boom"),
         Seahorse::Client::NetworkingError.new(Errno::ECONNREFUSED.new), Aws::Errors::MissingCredentialsError.new,
         Google::Cloud::UnavailableError.new("boom"), Faraday::ConnectionFailed.new("boom"),
       ].each do |error|
         expect(sshable).to receive(:_cmd).and_raise(error)
-        expect(Clog).to receive(:emit).with("Postgres lockout attempt failed", hash_including(postgres_lockout_failed: {server_ubid: server.ubid, mechanism: "pg_stop"})).and_call_original
-        expect { nx.start }.to exit({"mechanism" => "pg_stop", "outcome" => "failed"})
+        expect(Clog).to receive(:emit).with("Postgres lockout attempt failed", hash_including(postgres_lockout_failed: {server_ubid: server.ubid, mechanism: "hba"})).and_call_original
+        expect { nx.start }.to exit({"mechanism" => "hba", "outcome" => "failed"})
       end
     end
+  end
+
+  it "counts a server that is down already, as it cannot start any more, but not one that is just starting" do
+    refresh_frame(nx, new_frame: {"mechanism" => "pg_stop"})
+    {"failed" => "fenced", "activating" => "failed", Errno::ECONNREFUSED.new => "failed"}.each do |state, outcome|
+      expect(sshable).to receive(:_cmd).with(autostart_off_cmd, timeout: 15).and_return("").ordered
+      expect(sshable).to receive(:_cmd).with("timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", timeout: 15).and_raise(Sshable::SshError.new("stop", "", "Cluster is not running.", 2, nil)).ordered
+      expectation = expect(sshable).to receive(:_cmd).with("systemctl show --property ActiveState --value postgresql@18-main", timeout: 15).ordered
+      state.is_a?(String) ? expectation.and_return("#{state}\n") : expectation.and_raise(state)
+      expect { nx.start }.to exit({"mechanism" => "pg_stop", "outcome" => outcome})
+    end
+  end
+
+  it "does not count a stop that a reboot would undo" do
+    expect(sshable).to receive(:_cmd).with(autostart_off_cmd, timeout: 15).and_raise(Sshable::SshError.new("tee", "", "Read-only file system", 1, nil)).ordered
+    expect(sshable).to receive(:_cmd).with("timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", timeout: 15).and_return("").ordered
+    expect(nx.lockout_with_pg_stop).to eq("failed")
   end
 
   describe "a lockout started by a failed health check" do
@@ -75,6 +95,7 @@ RSpec.describe Prog::Postgres::PostgresLockout do
         refresh_frame(nx, new_values: {"mechanism" => mechanism})
         expect_connected
         expect_look.and_raise(Sshable::SshTimeout.new("psql", "", "", nil, nil))
+        expect(sshable).to receive(:_cmd).with(autostart_off_cmd, timeout: 15).and_return("").ordered if mechanism == "pg_stop"
         expect(sshable).to receive(:_cmd).with(command, timeout: 15).and_return("").ordered
         expect { nx.start }.to exit({"mechanism" => mechanism, "outcome" => "fenced"})
       end
@@ -131,6 +152,20 @@ RSpec.describe Prog::Postgres::PostgresLockout do
         timeout: 15,
       ).and_return("")
       expect(nx.lockout_with_host_routing).to eq("fenced")
+      expect(server.vm.keep_link_down_set?(cached: false)).to be true
+    end
+
+    it "marks the VM only once, and not if the link could not be taken down" do
+      link_down = "timeout 10 sudo ip link set vetho#{server.vm.inhost_name} down"
+      server.vm.incr_keep_link_down
+      expect(vm_host_sshable).to receive(:_cmd).with(link_down, timeout: 15).and_return("")
+      expect(nx.lockout_with_host_routing).to eq("fenced")
+      expect(Semaphore.where(strand_id: server.vm.id, name: "keep_link_down").count).to eq(1)
+
+      server.vm.decr_keep_link_down
+      expect(vm_host_sshable).to receive(:_cmd).with(link_down, timeout: 15).and_raise(Errno::ECONNREFUSED)
+      expect { nx.lockout_with_host_routing }.to raise_error(Errno::ECONNREFUSED)
+      expect(server.vm.keep_link_down_set?(cached: false)).to be false
     end
 
     it "is not applicable to a VM without a host" do

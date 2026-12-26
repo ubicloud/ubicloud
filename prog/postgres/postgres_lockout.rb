@@ -49,12 +49,26 @@ class Prog::Postgres::PostgresLockout < Prog::Base
   def lockout_with_pg_stop
     return AVAILABLE if abandonable && answers_once_connected?
 
+    begin
+      postgres_server.set_autostart(false)
+    rescue Sshable::SshError => ex
+      Clog.emit("Failed to turn off autostart of locked out Postgres", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+      stop_postgres
+      return FAILED
+    end
+
+    stop_postgres
+    FENCED
+  end
+
+  def stop_postgres
     postgres_server.vm.sshable.cmd(
       "timeout 10 sudo pg_ctlcluster :version main stop -m immediate",
       version: postgres_server.version,
       timeout: 15,
     )
-    FENCED
+  rescue Sshable::SshError => ex
+    raise unless ex.exit_code == 2 && postgres_server.postgres_stopped?
   end
 
   def lockout_with_hba
@@ -80,6 +94,7 @@ class Prog::Postgres::PostgresLockout < Prog::Base
       "timeout 10 sudo ip link set :interface down", interface: "vetho#{postgres_server.vm.inhost_name}",
       timeout: 15,
     )
+    postgres_server.vm.incr_keep_link_down unless postgres_server.vm.keep_link_down_set?(cached: false)
     FENCED
   end
 

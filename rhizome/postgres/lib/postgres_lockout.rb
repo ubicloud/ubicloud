@@ -36,9 +36,11 @@ hostssl postgres        ubi_replication all                     cert map=standby
   end
 
   def write_lockout_pg_hba
-    safe_write_to_file("/etc/postgresql/#{@version}/main/pg_hba.conf", PostgresLockout.lockout_pg_hba)
+    config_dir = "/etc/postgresql/#{@version}/main"
+    safe_write_to_file("#{config_dir}/pg_hba.conf", PostgresLockout.lockout_pg_hba)
+    r "sync", "#{config_dir}/pg_hba.conf", config_dir
     @logger.info("Written lockout pg_hba.conf for PostgreSQL #{@version}")
-    r "sudo", "pg_ctlcluster", @version.to_s, "main", "reload"
+    r "sudo", "-u", "postgres", "/usr/lib/postgresql/#{@version}/bin/pg_ctl", "reload", "-D", "/dat/#{@version}/data"
     @logger.info("Reloaded PostgreSQL #{@version} configuration to apply lockout pg_hba.conf")
   end
 

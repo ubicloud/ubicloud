@@ -2169,6 +2169,10 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
   end
 
+  def expect_autostart(mode)
+    expect(sshable).to receive(:_cmd).with("echo #{mode} | sudo tee /etc/postgresql/18/main/start.conf > /dev/null && sudo sync /etc/postgresql/18/main/start.conf", timeout: 15).and_return("")
+  end
+
   describe "#wait_fence_stop" do
     let(:stop_cmd) { "common/bin/daemonizer2 run stop_postgres sudo pg_ctlcluster 18 main stop -m fast" }
 
@@ -2188,12 +2192,22 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
 
     it "hops to wait_in_fence once stopped" do
+      expect_autostart("disabled")
       expect_stop_state("Succeeded")
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean stop_postgres")
       expect { nx.wait_fence_stop }.to hop("wait_in_fence")
     end
 
+    it "hops to wait_in_fence when autostart was turned off by an earlier run" do
+      expect_autostart("disabled")
+      expect_stop_state("Failed")
+      expect(sshable).to receive(:_cmd).with("sudo pg_ctlcluster 18 main status").and_raise(Sshable::SshError.new("status", "", "Error: Cluster is disabled", 1, nil))
+      expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean stop_postgres")
+      expect { nx.wait_fence_stop }.to hop("wait_in_fence")
+    end
+
     it "hops to wait_in_fence when pg_ctl gave up but postgres has stopped" do
+      expect_autostart("disabled")
       expect_stop_state("Failed")
       expect(sshable).to receive(:_cmd).with("sudo pg_ctlcluster 18 main status").and_raise(Sshable::SshError.new("status", "", "", 3, nil))
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 clean stop_postgres")
@@ -2226,6 +2240,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
 
     it "hops to wait if unfence is set" do
+      expect_autostart("auto")
       nx.incr_unfence
       expect { nx.wait_in_fence }.to hop("wait")
       expect(Semaphore.where(strand_id: server.id, name: "unfence").count).to eq(0)
@@ -2555,10 +2570,12 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       add_lockout_child("host_routing")
       child = add_lockout_child("pg_stop")
       child_nx = Prog::Postgres::PostgresLockout.new(child)
+      expect(child_nx.postgres_server.vm.sshable).to receive(:_cmd).with(/echo disabled/, timeout: 15).and_return("")
       expect(child_nx.postgres_server.vm.sshable).to receive(:_cmd).with("timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", timeout: 15).and_return("")
       expect { child_nx.start }.to exit({"mechanism" => "pg_stop", "outcome" => "fenced"})
       child.update(exitval: Sequel.pg_jsonb_wrap({"mechanism" => "pg_stop", "outcome" => "fenced"}))
       expect { nx.wait_lockout_attempt }.to hop("wait_locked_out")
+      expect(nx.fenced_by).to eq("pg_stop")
       expect(Strand.where(parent_id: st.id).select_map(:exitval)).to eq([nil])
     end
 
@@ -2585,6 +2602,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect { nx.wait_lockout_attempt }.to nap(0.5)
 
       running.update(exitval: Sequel.pg_jsonb_wrap({"mechanism" => "host_routing", "outcome" => "failed"}))
+      expect_autostart("auto")
       expect { nx.wait_lockout_attempt }.to hop("wait")
       expect([nx.lockout_set?, nx.fence_set?, nx.found_available, nx.lockout_abandonable]).to eq([false, false, nil, nil])
       expect(server.configure_set?(cached: false)).to be true
@@ -2596,8 +2614,16 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       deleted.incr_destroy
       gone_id = PostgresServer.generate_uuid
       server.update(fenced_standby_lsns: Sequel.pg_jsonb_wrap({deleted.id => "00000001/1/2", gone_id => "00000001/1/3", following.id => "00000001/1/5"}))
+      expect_autostart("auto")
       expect { nx.call_off_lockout }.to hop("wait")
       expect(server.fenced_standby_lsns).to eq({deleted.id => "00000001/1/2", gone_id => "00000001/1/3"})
+    end
+
+    it "locks the primary out again if it cannot be reached any more to call the lockout off" do
+      refresh_frame(nx, new_frame: {"found_available" => true, "lockout_abandonable" => true})
+      expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+      expect { nx.call_off_lockout }.to hop("lockout")
+      expect([nx.found_available, nx.lockout_abandonable]).to eq([nil, true])
     end
 
     it "keeps a primary fenced that answered one mechanism if another one has succeeded" do
@@ -2951,6 +2977,16 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
   end
 
   describe "#destroy" do
+    it "stops the VM of an old primary whose fence would not survive a host reboot" do
+      server.vm.update(vm_host_id: create_vm_host(location_id:).id)
+      {{} => false, {"locked_out" => true, "fenced_by" => "pg_stop"} => false, {"locked_out" => true, "fenced_by" => "host_routing"} => true, {"locked_out" => true} => true}.each do |frame, stop|
+        refresh_frame(nx, new_frame: frame)
+        expect { nx.destroy }.to hop("wait_children_destroy")
+        expect(server.vm.stop_set?(cached: false)).to be stop
+        server.vm.decr_stop
+      end
+    end
+
     it "deletes resources and exits" do
       child = st.add_child(prog: "BootstrapRhizome", label: "start")
       pg_server_child = st.add_child(prog: "Postgres::PostgresServerNexus", label: "restart")
