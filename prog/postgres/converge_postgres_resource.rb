@@ -83,15 +83,22 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       # Verify logical failover slots are synced to the upgrade candidate before
       # fencing. Once the primary is stopped we can no longer query its slot
       # list, so failover_target's planned-mode sync check becomes a no-op.
-      missing = postgres_resource.representative_server.unsynced_logical_failover_slots(upgrade_candidate)
+      primary = postgres_resource.representative_server
+      nap 30 unless primary.ready_for_planned_failover?
+      missing = primary.unsynced_logical_failover_slots(upgrade_candidate)
       # Slots can become invalid after the upgrade request, including copies
       # retained on the standby. Reject them before stopping the primary.
-      check_invalidated_logical_slots([postgres_resource.representative_server, upgrade_candidate])
+      check_invalidated_logical_slots([primary, upgrade_candidate])
       unless missing.empty?
         Clog.emit("Upgrade waiting for logical slot sync", {resource_id: postgres_resource.id, missing_slots: missing})
         nap 30
       end
-      postgres_resource.representative_server.incr_fence
+      unless primary.follows_closely?(upgrade_candidate)
+        Clog.emit("Upgrade waiting for a streaming candidate", {resource_id: postgres_resource.id, candidate: upgrade_candidate.ubid})
+        nap 30
+      end
+      primary.incr_fence
+      register_deadline("upgrade_standby", 10 * 60, message: "fence the primary for the upgrade")
       hop_wait_fence_primary
     end
 
@@ -101,13 +108,30 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   label def wait_fence_primary
     primary = postgres_resource.representative_server
     fence_requested = primary.fence_set?(cached: false)
-    hop_upgrade_standby if primary.strand.label == "wait_in_fence"
+    reason = "#{primary.ubid} was not fenced in time"
+
+    if primary.strand.label == "wait_in_fence"
+      complete, reason = upgrade_candidate.received_all_wal?(primary)
+      hop_upgrade_standby if complete
+      abort_upgrade_fence(primary, reason) if complete == false
+    end
+
+    abort_upgrade_fence(primary, reason) if deadline_at && Time.now > Time.new(deadline_at.to_s)
 
     unless fence_requested || primary.fenced_or_locked_out? || primary.strand.label == "unavailable" || postgres_resource.ongoing_failover?
+      unregister_deadline("upgrade_standby")
       hop_wait_for_maintenance_window
     end
 
     nap 5
+  end
+
+  def abort_upgrade_fence(primary, reason)
+    Clog.emit("Postgres upgrade aborted before it started", {postgres_upgrade_aborted: {resource_ubid: postgres_resource.ubid, primary_ubid: primary.ubid, candidate_ubid: upgrade_candidate.ubid, reason:}})
+    postgres_resource.page_planned_failover_aborted(reason)
+    primary.incr_unfence
+    unregister_deadline("upgrade_standby")
+    hop_wait_for_maintenance_window
   end
 
   label def upgrade_standby

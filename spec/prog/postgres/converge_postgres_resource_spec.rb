@@ -585,8 +585,24 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       server = create_server(is_representative: true, version: "16")
       candidate = create_server(version: "16", upgrade_candidate: true)
       expect(nx.postgres_resource.representative_server).to receive(:unsynced_logical_failover_slots).with(candidate).and_return([])
+      expect_streaming_candidate
       expect { nx.wait_for_maintenance_window }.to hop("wait_fence_primary")
       expect(server.fence_set?(cached: false)).to be true
+      expect(nx.deadline_target).to eq("upgrade_standby")
+    end
+
+    it "naps without fencing when the primary is still busy, or does not stream to the upgrade candidate" do
+      server = create_server(is_representative: true, version: "16")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      server.incr_configure
+      expect { nx.wait_for_maintenance_window }.to nap(30)
+
+      server.decr_configure
+      nx.postgres_resource.reload
+      expect(nx.postgres_resource.representative_server).to receive(:unsynced_logical_failover_slots).with(candidate).and_return([])
+      expect_streaming_candidate("\n")
+      expect { nx.wait_for_maintenance_window }.to nap(30)
+      expect(server.fence_set?(cached: false)).to be false
     end
 
     it "naps without fencing when upgrade candidate has unsynced logical failover slots" do
@@ -638,6 +654,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
           expect(representative).to receive(:unsynced_logical_failover_slots).with(candidate).and_return([])
           expect(representative).to receive(:invalidated_logical_slots).and_return({})
           expect(candidate).to receive(:invalidated_logical_slots).and_return({})
+          expect_streaming_candidate
 
           expect { nx.wait_for_maintenance_window }.to hop("wait_fence_primary")
           expect(primary.fence_set?(cached: false)).to be true
@@ -706,10 +723,50 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       strand.update(label: "wait_fence_primary")
     end
 
-    it "hops to upgrade_standby when primary is fenced" do
-      server = create_server(is_representative: true)
-      server.strand.update(label: "wait_in_fence")
-      expect { nx.wait_fence_primary }.to hop("upgrade_standby")
+    describe "when the primary is fenced" do
+      let(:primary) { create_server(is_representative: true, version: "16") }
+      let(:aborted_page) { Page.from_tag_parts("PGPlannedFailoverAborted", pg.id) }
+
+      before do
+        primary.strand.update(label: "wait_in_fence")
+        create_server(version: "16", upgrade_candidate: true)
+      end
+
+      def expect_position(lsn)
+        expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd).with(/pg_controldata/, timeout: 15)
+          .and_return("Database cluster state:               shut down\nLatest checkpoint location:           1/5000028\n")
+        expect(nx.upgrade_candidate.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5).and_return("t,#{lsn},#{lsn},00000001\n")
+      end
+
+      it "hops to upgrade_standby if the candidate has all WAL" do
+        expect_position("1/50000A0")
+        expect { nx.wait_fence_primary }.to hop("upgrade_standby")
+      end
+
+      it "brings the primary back if the candidate lacks some" do
+        expect_position("1/5000000")
+        expect { nx.wait_fence_primary }.to hop("wait_for_maintenance_window")
+        expect(primary.unfence_set?(cached: false)).to be true
+        expect(aborted_page.summary).to include("received WAL up to 1/5000000")
+      end
+
+      it "asks again until the deadline if that is not known" do
+        expect_position("")
+        expect { nx.wait_fence_primary }.to nap(5)
+        refresh_frame(nx, new_values: {"deadline_at" => (Time.now - 1).to_s, "deadline_target" => "upgrade_standby"})
+        expect_position("")
+        expect { nx.wait_fence_primary }.to hop("wait_for_maintenance_window")
+        expect(aborted_page.summary).to include("cannot read the position of")
+      end
+    end
+
+    it "brings the primary back if it is not fenced in time" do
+      server = create_server(is_representative: true, version: "16")
+      create_server(version: "16", upgrade_candidate: true)
+      server.strand.update(label: "wait_fence_stop")
+      refresh_frame(nx, new_values: {"deadline_at" => (Time.now - 1).to_s, "deadline_target" => "upgrade_standby"})
+      expect { nx.wait_fence_primary }.to hop("wait_for_maintenance_window")
+      expect(server.unfence_set?(cached: false)).to be true
     end
 
     it "waits when primary is not yet fenced" do
