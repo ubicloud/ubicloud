@@ -72,6 +72,7 @@ module Config
   optional :clover_database_gcp_clover_password_login_sa, string
   override :max_health_monitor_threads, 32, int
   override :max_metrics_export_threads, 32, int
+  override :max_scrape_fetch_count, 4, int
   optional :omniauth_github_id, string, clear: true
   optional :omniauth_github_secret, string, clear: true
   optional :omniauth_google_id, string, clear: true
