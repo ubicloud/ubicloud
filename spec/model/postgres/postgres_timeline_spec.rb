@@ -764,6 +764,41 @@ PGDATA=/dat/17/data
     expect(postgres_timeline.earliest_restore_time.to_i).to be_within(5 * 60).of(Time.now.to_i - 60 * 60 * 24 * 5 + 5 * 60)
   end
 
+  describe "#latest_restore_time" do
+    it "is now if the archive has not been observed" do
+      expect(postgres_timeline.latest_restore_time).to be_within(5).of(Time.now)
+      expect(postgres_timeline.latest_accepted_restore_time).to be_within(5).of(Time.now)
+    end
+
+    it "is before all commits of the oldest segment that is not archived, but accepts targets up to now while the archive keeps up" do
+      archived_until = Time.now - 2 * 60
+      postgres_timeline.update_archived_until(archived_until)
+      expect(postgres_timeline.latest_restore_time).to be_within(1).of(archived_until - 65)
+      expect(postgres_timeline.latest_accepted_restore_time).to be_within(5).of(Time.now)
+    end
+
+    it "accepts nothing later than what it shows once the archive falls behind" do
+      archived_until = Time.now - 60 * 60
+      postgres_timeline.update_archived_until(archived_until)
+      expect(postgres_timeline.latest_restore_time).to be_within(1).of(archived_until - 65)
+      expect(postgres_timeline.latest_accepted_restore_time).to eq(postgres_timeline.latest_restore_time)
+    end
+
+    it "does not move back" do
+      archived_until = Time.now - 60
+      postgres_timeline.update_archived_until(archived_until - 60 * 60)
+      postgres_timeline.update_archived_until(archived_until)
+      postgres_timeline.update_archived_until(archived_until - 30 * 60)
+      expect(postgres_timeline.latest_restore_time).to be_within(1).of(archived_until - 65)
+    end
+
+    it "forgets the archive state when the timeline is destroyed" do
+      postgres_timeline.update_archived_until(Time.now)
+      postgres_timeline.destroy
+      expect(postgres_timeline.wal_archive_monitor_ds).to be_empty
+    end
+  end
+
   describe "aws" do
     let(:s3_client) { Aws::S3::Client.new(stub_responses: true) }
 

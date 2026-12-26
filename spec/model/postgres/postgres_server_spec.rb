@@ -1726,6 +1726,7 @@ RSpec.describe PostgresServer do
       session[:export_count] = 12
       allow(postgres_server).to receive(:scrape_endpoints).and_return([])
       expect(postgres_server).to receive(:observe_archival_backlog).with(session)
+      expect(postgres_server).to receive(:observe_wal_archive).with(session)
       expect(postgres_server).to receive(:observe_metrics_backlog).with(session)
       expect(postgres_server).to receive(:observe_data_disk_usage).with(session)
       expect(postgres_server).to receive(:observe_root_disk_usage).with(session)
@@ -1740,6 +1741,7 @@ RSpec.describe PostgresServer do
       expect(postgres_server).to receive(:scrape_endpoints).with(session).and_return([scrape])
       expect(tsdb_client).to receive(:import_prometheus).with(scrape, postgres_server.metrics_config[:additional_labels]).and_raise(VictoriaMetrics::ClientError, "Broken pipe")
       expect(postgres_server).to receive(:observe_archival_backlog).with(session)
+      expect(postgres_server).to receive(:observe_wal_archive).with(session)
       expect(postgres_server).to receive(:observe_metrics_backlog).with(session)
       expect(postgres_server).to receive(:observe_data_disk_usage).with(session)
       expect(postgres_server).to receive(:observe_root_disk_usage).with(session)
@@ -1754,6 +1756,7 @@ RSpec.describe PostgresServer do
       session[:export_count] = 2
       allow(postgres_server).to receive(:scrape_endpoints).and_return([])
       expect(postgres_server).not_to receive(:observe_archival_backlog)
+      expect(postgres_server).not_to receive(:observe_wal_archive)
       expect(postgres_server).not_to receive(:observe_metrics_backlog)
       expect(postgres_server).not_to receive(:observe_data_disk_usage)
       expect(postgres_server).not_to receive(:observe_root_disk_usage)
@@ -1765,6 +1768,7 @@ RSpec.describe PostgresServer do
 
     it "increments export_count in session" do
       allow(postgres_server).to receive(:observe_archival_backlog).with(session)
+      allow(postgres_server).to receive(:observe_wal_archive).with(session)
       allow(postgres_server).to receive(:observe_metrics_backlog).with(session)
       allow(postgres_server).to receive(:observe_data_disk_usage).with(session)
       allow(postgres_server).to receive(:observe_root_disk_usage).with(session)
@@ -2504,6 +2508,56 @@ RSpec.describe PostgresServer do
       expect(session[:ssh_session]).to receive(:_exec!).and_raise(Net::SSH::Exception.new("SSH error"))
       expect(Clog).to receive(:emit).with("Failed to observe root disk usage", instance_of(Hash)).and_call_original
       postgres_server.observe_root_disk_usage(session)
+    end
+  end
+
+  describe "#observe_wal_archive" do
+    let(:session) {
+      {ssh_session: Net::SSH::Connection::Session.allocate}
+    }
+    let(:command) { "sudo find /dat/16/data/pg_wal/archive_status -name '*.ready' -printf '%T@\\n' | sort -n | head -n 1; date +%s" }
+    let(:archived_until) { timeline.wal_archive_monitor_ds.get(:archived_until) }
+
+    before do
+      MinioCluster.create(project_id: Config.postgres_service_project_id, location_id: timeline.location_id, name: "pgminio", admin_user: "root", admin_password: "root")
+    end
+
+    it "records the time of the VM if no segment waits for the archiver" do
+      vm_now = Time.now.to_i - 30
+      expect(session[:ssh_session]).to receive(:_exec!).with(command).and_return("#{vm_now}\n")
+      postgres_server.observe_wal_archive(session)
+      expect(archived_until).to eq(Time.at(vm_now))
+    end
+
+    it "records when the oldest waiting segment was completed, whatever the VM takes for now" do
+      ready_at = Time.at(Time.now.to_i - 3600, 228972, :usec)
+      expect(session[:ssh_session]).to receive(:_exec!).with(command).and_return("#{ready_at.to_i}.2289721030\n#{ready_at.to_i + 7200}\n")
+      postgres_server.observe_wal_archive(session)
+      expect(archived_until).to be_within(0.001).of(ready_at)
+    end
+
+    it "does not record a time in the future if the clock of the VM is ahead" do
+      expect(session[:ssh_session]).to receive(:_exec!).with(command).and_return("#{Time.now.to_i + 3600}\n")
+      postgres_server.observe_wal_archive(session)
+      expect(archived_until).to be_within(5).of(Time.now)
+    end
+
+    it "records nothing if the segments cannot be listed" do
+      expect(session[:ssh_session]).to receive(:_exec!).with(command).and_return("find: Permission denied\n4600\n")
+      expect(Clog).to receive(:emit).with("Failed to observe WAL archive", hash_including(postgres_server_id: postgres_server.id))
+      postgres_server.observe_wal_archive(session)
+      expect(archived_until).to be_nil
+    end
+
+    it "does nothing on a server that does not archive" do
+      expect(session[:ssh_session]).not_to receive(:_exec!)
+      postgres_server.update(timeline_access: "fetch")
+      postgres_server.observe_wal_archive(session)
+
+      postgres_server.update(timeline_access: "push")
+      MinioCluster.dataset.destroy
+      postgres_server.observe_wal_archive(session)
+      expect(archived_until).to be_nil
     end
   end
 

@@ -1,5 +1,6 @@
 <% min_date = @pg.timeline.earliest_restore_time
-max_date = @pg.timeline.latest_restore_time
+archived_until = @pg.timeline.archived_until
+max_date = @pg.timeline.latest_restore_time(archived_until)
 backups = @pg.timeline.known_backups %>
 
 <section id="pg-fork">
@@ -16,7 +17,7 @@ backups = @pg.timeline.known_backups %>
         </div>
 
         <div>
-          <%== part("components/form/datepicker", label: "Target Time (UTC)", name: "restore_target", default_date: max_date, max_date:, min_date:) %>
+          <%== part("components/form/datepicker", label: "Target Time (UTC)", name: "restore_target", default_date: max_date, max_date: @pg.timeline.latest_accepted_restore_time(archived_until), min_date:) %>
         </div>
 
         <div>

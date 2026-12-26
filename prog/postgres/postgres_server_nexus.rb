@@ -6,8 +6,9 @@ require "yaml"
 class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
-    :lockout_succeeded, :fenced_by, :locked_out, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id,
-    :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since
+    :lockout_succeeded, :fenced_by, :locked_out, :lockout_abandonable, :found_available, :lsn, :take_over_mode,
+    :streamed_from_id, :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since,
+    :recovery_ended_lsn, :recovery_ended_since, :archive_silent_since
 
   extend Forwardable
 
@@ -514,7 +515,7 @@ TIMER
   end
 
   label def configure
-    case vm.sshable.d_check("configure_postgres")
+    case state = vm.sshable.d_check("configure_postgres")
     when "Succeeded"
       vm.sshable.d_clean("configure_postgres")
 
@@ -535,6 +536,11 @@ TIMER
 
       hop_wait
     when "Failed", "NotStarted"
+      if state == "Failed" && stopped_at_end_of_recovery?
+        vm.sshable.d_clean("configure_postgres")
+        hop_wait_recovery_completion
+      end
+
       if postgres_server.use_physical_slot_set?
         postgres_server.update(physical_slot_ready_id: postgres_server.resource.representative_server.id)
         decr_use_physical_slot
@@ -696,11 +702,13 @@ SQL
   label def wait_recovery_completion
     is_in_recovery = begin
       postgres_server.run_query("SELECT pg_is_in_recovery()").chomp == "t"
-    rescue => ex
-      raise ex unless ex.stderr.include?("Consistent recovery state has not been yet reached.")
-
-      nap 5
+    rescue Sshable::SshError => ex
+      nap 5 if ex.stderr.include?("Consistent recovery state has not been yet reached.")
+      restart_ended_recovery if ex.stderr.include?("Is the server running")
+      raise
     end
+
+    nap 5 if recovery_ended_since && vm.sshable.d_check("postgres_restart") == "InProgress"
 
     if is_in_recovery
       pause_state, current_lsn = postgres_server.run_query("SELECT pg_get_wal_replay_pause_state(), pg_last_wal_replay_lsn()").split(",")
@@ -717,6 +725,12 @@ SQL
     end
 
     if !is_in_recovery
+      if recovery_ended_since
+        vm.sshable.d_clean("postgres_restart")
+        vm.sshable.cmd("sudo rm -f :path", path: recovery_end_config_path)
+        resolve_silent_archive_page
+        delete_from_stack("recovery_ended_lsn", "recovery_ended_since", "archive_silent_since")
+      end
       delete_from_stack("previous_lsn")
       postgres_server.switch_to_new_timeline
       decr_initial_provisioning
@@ -1324,6 +1338,109 @@ SQL
     resource&.remove_unneeded_internal_ssh_rules
 
     pop "postgres server is deleted"
+  end
+
+  RECOVERY_WAL_WAIT_SECONDS = 10 * 60
+  RECOVERY_ENDED_EARLY = "recovery ended before configured recovery target was reached"
+  RECOVERY_NOT_CONSISTENT = [
+    "WAL ends before end of online backup",
+    "WAL ends before consistent recovery point",
+    "requested recovery stop point is before consistent recovery point",
+    "could not locate required checkpoint record",
+    "could not find redo location",
+  ].freeze
+  RECOVERY_ERROR_RE = Regexp.union(RECOVERY_ENDED_EARLY, *RECOVERY_NOT_CONSISTENT)
+
+  def restart_ended_recovery
+    begin
+      vm.sshable.cmd("sudo pg_ctlcluster :version main status", version:)
+      return
+    rescue Sshable::SshError => ex
+      raise unless ex.exit_code == 3
+    end
+
+    case vm.sshable.d_check("postgres_restart")
+    when "InProgress"
+      nap 5
+    when "Succeeded", "Failed"
+      vm.sshable.d_clean("postgres_restart")
+    end
+
+    log = recovery_log
+    return unless (error = log.scan(RECOVERY_ERROR_RE).last)
+
+    ended_lsn = log.scan(/redo done at (\h+\/\h+)/).last&.first
+    archive_answers = archive_answers?(log.scan(/restored log file "(\h{24})" from archive/).last&.first)
+    if recovery_ended_since.nil? || ended_lsn != recovery_ended_lsn || !archive_answers
+      self.recovery_ended_lsn = ended_lsn
+      self.recovery_ended_since = Time.now.to_i
+    end
+
+    retry_in = 30
+    if !archive_answers
+      self.archive_silent_since ||= Time.now.to_i
+      if Time.now.to_i - archive_silent_since >= RECOVERY_WAL_WAIT_SECONDS
+        Prog::PageNexus.assemble("#{postgres_server.ubid} cannot read the WAL archive it is restored from",
+          ["PGRestoreArchiveSilent", postgres_server.id], postgres_server.ubid, resource_id: postgres_server.id, extra_data: {restore_target: resource.restore_target, ended_lsn:})
+      end
+    elsif archive_silent_since
+      resolve_silent_archive_page
+      delete_from_stack("archive_silent_since")
+    end
+
+    if Time.now.to_i - recovery_ended_since >= RECOVERY_WAL_WAIT_SECONDS
+      extra_data = {
+        restore_target: resource.restore_target,
+        recovery_error: error,
+        ended_lsn:,
+        last_transaction_at: log.scan(/last completed transaction was at log time (.+)$/).last&.first,
+      }
+      if error == RECOVERY_ENDED_EARLY && ended_lsn
+        Prog::PageNexus.assemble("#{postgres_server.ubid} restored to the end of the WAL archive, short of the restore target",
+          ["PGRestoreEndedEarly", postgres_server.id], postgres_server.ubid, resource_id: postgres_server.id, severity: "warning", extra_data:)
+        vm.sshable.write_file(recovery_end_config_path, "recovery_target_time = ''\nrecovery_target_lsn = '#{ended_lsn}'\n")
+      else
+        Prog::PageNexus.assemble("#{postgres_server.ubid} cannot be restored, WAL is missing from the archive",
+          ["PGRestoreFailed", postgres_server.id], postgres_server.ubid, resource_id: postgres_server.id, extra_data:)
+        retry_in = 60 * 60
+      end
+    end
+
+    vm.sshable.d_run("postgres_restart", "sudo", "postgres/bin/restart", version)
+    nap retry_in
+  end
+
+  def recovery_log
+    vm.sshable.cmd("sudo find /dat/:version/data/pg_log/ -name 'postgresql-*.log' -printf '%T@ %p\\n' | sort -n | tail -n 1 | cut -d ' ' -f 2 | xargs -r sudo tail -n 200", version:)
+  end
+
+  def stopped_at_end_of_recovery?
+    return false unless initial_provisioning_set?
+    return false if postgres_server.primary? || postgres_server.standby? || postgres_server.read_replica?
+
+    postgres_server.postgres_stopped? && recovery_log.match?(RECOVERY_ERROR_RE)
+  end
+
+  def archive_answers?(last_restored_segment)
+    return postgres_server.walg_credentials_ready? unless last_restored_segment
+
+    number = last_restored_segment[8, 8].hex * 256 + last_restored_segment[16, 8].hex + 1
+    segment = last_restored_segment[0, 8] + format("%08X%08X", *number.divmod(256))
+    path = "/tmp/next-wal-#{segment}"
+    begin
+      vm.sshable.cmd("sudo -u postgres wal-g wal-fetch :segment :path --config /etc/postgresql/wal-g.env 2>&1 && sudo rm -f :path", segment:, path:)
+      true
+    rescue Sshable::SshError => ex
+      ex.stdout.include?("Archive '#{segment}' does not exist")
+    end
+  end
+
+  def resolve_silent_archive_page
+    Page.from_tag_parts("PGRestoreArchiveSilent", postgres_server.id)&.incr_resolve
+  end
+
+  def recovery_end_config_path
+    "/etc/postgresql/#{version}/main/conf.d/200-recovery-end.conf"
   end
 
   # Only these return to wait_catch_up after configure.

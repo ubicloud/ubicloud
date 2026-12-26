@@ -18,8 +18,16 @@ class PostgresTimeline < Sequel::Model
   SENTINEL_MAX_BYTES = 64 * 1024
   BACKUP_PERIOD_HOURS_OPTIONS = [6, 8, 12, 24, 48, 72, 168].freeze
   DOWNLOAD_CREDENTIALS_DURATION_SECONDS = 60 * 60 * 36
+  WAL_ARCHIVE_TIMEOUT_SECONDS = 60
+  WAL_ARCHIVE_MARGIN_SECONDS = 5
+  WAL_ARCHIVE_LAG_TOLERANCE_SECONDS = 3 * 60
   BLOB_STORAGE_SETUP_LABELS = %w[start setup_bucket].freeze
   RECOVERABLE_LISTING_ERRORS = ["Access Key Id you provided does not exist in our records.", "The specified bucket does not exist", "AccessDenied", "No route to host", "Connection refused"].freeze
+
+  def before_destroy
+    super
+    wal_archive_monitor_ds.delete
+  end
 
   def bucket_name
     ubid
@@ -234,8 +242,27 @@ class PostgresTimeline < Sequel::Model
     end
   end
 
-  def latest_restore_time
-    Time.now
+  def latest_restore_time(archived_until = self.archived_until)
+    archived_until ? archived_until - WAL_ARCHIVE_TIMEOUT_SECONDS - WAL_ARCHIVE_MARGIN_SECONDS : Time.now
+  end
+
+  def latest_accepted_restore_time(archived_until = self.archived_until)
+    now = Time.now
+    (archived_until && archived_until <= now - WAL_ARCHIVE_LAG_TOLERANCE_SECONDS) ? latest_restore_time(archived_until) : now
+  end
+
+  def archived_until
+    wal_archive_monitor_ds.get(:archived_until)
+  end
+
+  def wal_archive_monitor_ds
+    DB[:postgres_wal_archive_monitor].where(postgres_timeline_id: id)
+  end
+
+  def update_archived_until(archived_until)
+    DB[:postgres_wal_archive_monitor]
+      .insert_conflict(target: :postgres_timeline_id, update: {archived_until: Sequel.function(:greatest, Sequel[:postgres_wal_archive_monitor][:archived_until], Sequel[:excluded][:archived_until])})
+      .insert(postgres_timeline_id: id, archived_until:)
   end
 
   def aws?

@@ -754,6 +754,18 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "No backups available for this PostgreSQL database."
       end
 
+      it "suggests the end of the restore window, but lets a later time be chosen while the archive keeps up" do
+        pg.timeline.update(cached_earliest_backup_at: Time.now - 3 * 60 * 60)
+        [[60, 0], [60 * 60, 61 * 60]].each do |behind, max_age|
+          pg.timeline.wal_archive_monitor_ds.delete
+          pg.timeline.update_archived_until(Time.now - behind)
+          visit "#{project.path}#{pg.path}/backup-restore"
+          field = find_field("restore_target", visible: :all)
+          expect(Time.parse(field["data-defaultdate"])).to be_within(30).of(Time.now - behind - 60)
+          expect(Time.parse(field["data-maxdate"])).to be_within(30).of(Time.now - max_age)
+        end
+      end
+
       it "does not claim that there are no backups when they cannot be listed" do
         create_minio_cluster_for_blob_storage
         client = instance_double(Minio::Client)

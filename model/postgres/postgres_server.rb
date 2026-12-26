@@ -133,7 +133,7 @@ class PostgresServer < Sequel::Model
     caught_up_standbys = nil
     if timeline.blob_storage
       configs[:archive_mode] = "on"
-      configs[:archive_timeout] = "60"
+      configs[:archive_timeout] = PostgresTimeline::WAL_ARCHIVE_TIMEOUT_SECONDS.to_s
       configs[:archive_command] = doing_pitr? ? "''" : "'/usr/bin/walg-daemon-client /tmp/wal-g wal-push %f'"
 
       if primary?
@@ -815,6 +815,7 @@ class PostgresServer < Sequel::Model
       observe_data_disk_usage(session)
       observe_root_disk_usage(session)
       observe_archival_backlog(session)
+      observe_wal_archive(session)
       observe_io_throttle(session)
       observe_metrics_backlog(session)
       observe_replica_lag(session)
@@ -1012,6 +1013,18 @@ class PostgresServer < Sequel::Model
     end
   rescue => ex
     Clog.emit("Failed to observe archival backlog", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+  end
+
+  def observe_wal_archive(session)
+    return unless reload.primary? && timeline.blob_storage
+
+    archived_until = session[:ssh_session].exec!(
+      "sudo find /dat/:version/data/pg_wal/archive_status -name '*.ready' -printf '%T@\\n' | sort -n | head -n 1; date +%s",
+      version:,
+    ).split.first
+    timeline.update_archived_until([Time.at(Float(archived_until)), Time.now].min)
+  rescue => ex
+    Clog.emit("Failed to observe WAL archive", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
   end
 
   def should_page_for_archival_backlog?(archival_backlog, current_oldest_pending_wal, previous_oldest_pending_wal, now, previous_time)

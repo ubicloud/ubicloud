@@ -176,6 +176,20 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect { described_class.validate_restore_target(Time.now - 25 * 60 * 60, timeline) }.to raise_error(Validation::ValidationFailed) { |ex| expect(ex.details[:restore_target]).to start_with("Restore target must be between ") }
     end
 
+    it "rejects a restore_target that the WAL archive has not reached" do
+      parent = create_postgres_resource(project: customer_project, location_id:)
+      timeline = create_postgres_server(resource: parent).timeline
+      timeline.update(cached_earliest_backup_at: Time.now - 24 * 60 * 60)
+      archived_until = Time.now - 60 * 60
+      timeline.update_archived_until(archived_until)
+      restore = ->(restore_target) {
+        described_class.assemble(project_id: customer_project.id, location_id:, name: "pg-restored", target_vm_size: "standard-2", target_storage_size_gib: 128, parent_id: parent.id, restore_target:)
+      }
+
+      expect { restore.call(archived_until) }.to raise_error(Validation::ValidationFailed) { |ex| expect(ex.details[:restore_target]).to start_with("Restore target must be between ") }
+      expect(restore.call(archived_until - 2 * 60).subject.restore_target).to be_within(1).of(archived_until - 2 * 60)
+    end
+
     it "says that no backup is known if there is no restore window" do
       timeline = create_postgres_timeline(location_id:)
       expect { described_class.validate_restore_target(Time.now, timeline) }.to raise_error(Validation::ValidationFailed) { |ex| expect(ex.details).to eq({restore_target: "No restorable backup is known at the moment"}) }

@@ -1151,6 +1151,48 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect { nx.configure }.to nap(5)
     end
 
+    it "leaves a recovery that ended while Postgres was started to wait_recovery_completion" do
+      pitr_resource = create_postgres_resource(project:, location_id:)
+      pitr_resource.update(restore_target: Time.now)
+      pitr_server = create_postgres_server(resource: pitr_resource, timeline: postgres_timeline, timeline_access: "fetch", is_representative: true)
+      pitr_nx = described_class.new(pitr_server.strand)
+      pitr_nx.incr_initial_provisioning
+      log = "LOG:  database system is ready to accept read-only connections\n"
+      stopped = false
+      commands = []
+      allow(pitr_nx.postgres_server).to receive(:configure_hash).and_return({})
+      allow(pitr_nx.postgres_server).to receive(:postgres_stopped?) { stopped }
+      allow(pitr_nx.vm.sshable).to receive(:_cmd) do |command, **|
+        commands << command
+        case command
+        when "common/bin/daemonizer2 check configure_postgres" then "Failed"
+        when /pg_log/ then log
+        else ""
+        end
+      end
+
+      expect { pitr_nx.configure }.to nap(5)
+      stopped = true
+      expect { pitr_nx.configure }.to nap(5)
+      expect(commands.grep(/run configure_postgres/).count).to eq(2)
+
+      log += "FATAL:  recovery ended before configured recovery target was reached\n"
+      expect { pitr_nx.configure }.to hop("wait_recovery_completion")
+      expect(commands.last).to eq("common/bin/daemonizer2 clean configure_postgres")
+    end
+
+    it "configures a standby again however its recovery ended" do
+      server
+      standby = create_postgres_server(resource: postgres_resource, timeline: postgres_timeline, is_representative: false)
+      standby_nx = described_class.new(standby.strand)
+      standby_nx.incr_initial_provisioning
+      expect(standby_nx.postgres_server).to receive(:configure_hash).and_return({})
+      expect(standby_nx.postgres_server).not_to receive(:postgres_stopped?)
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with("common/bin/daemonizer2 check configure_postgres").and_return("Failed")
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with(/run configure_postgres/, anything)
+      expect { standby_nx.configure }.to nap(5)
+    end
+
     it "handles use_physical_slot semaphore" do
       expect(server).to receive(:configure_hash).and_return("dummy-configure-hash")
       expect(sshable).to receive(:_cmd).with("common/bin/daemonizer2 check configure_postgres").and_return("NotStarted")
@@ -1797,6 +1839,170 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "raises error if it cannot connect to database due a problem other than to continueing recovery" do
       expect(server).to receive(:_run_query).with("SELECT pg_is_in_recovery()", user: "postgres", dbname: "postgres").and_raise(Sshable::SshError.new("", nil, "Bogus", nil, nil))
       expect { nx.wait_recovery_completion }.to raise_error(Sshable::SshError)
+    end
+
+    describe "when PostgreSQL stopped" do
+      let(:log_command) { "sudo find /dat/18/data/pg_log/ -name 'postgresql-*.log' -printf '%T@ %p\\n' | sort -n | tail -n 1 | cut -d ' ' -f 2 | xargs -r sudo tail -n 200" }
+      let(:config_path) { "/etc/postgresql/18/main/conf.d/200-recovery-end.conf" }
+      let(:commands) { [] }
+      let(:unit_state) { ["NotStarted"] }
+      let(:log) { [ended_early_log("0/30170A0")] }
+      let(:page) { Page.first(resource_id: server.id) }
+      let(:fetch_command) { "sudo -u postgres wal-g wal-fetch 000000020000000400000000 /tmp/next-wal-000000020000000400000000 --config /etc/postgresql/wal-g.env 2>&1 && sudo rm -f /tmp/next-wal-000000020000000400000000" }
+      let(:fetch_output) { ["ERROR: 2026/12/26 09:02:58.100000 Archive '000000020000000400000000' does not exist.\n"] }
+
+      def ended_early_log(lsn)
+        <<~LOG
+          2026-12-26 09:02:29.000 UTC [27:4] LOG:  restored log file "0000000200000003000000FE" from archive
+          2026-12-26 09:02:29.050 UTC [27:4] LOG:  restored log file "0000000200000003000000FF" from archive
+          2026-12-26 09:02:29.100 UTC [27:5] LOG:  redo done at #{lsn} system usage: CPU: user: 0.00 s, system: 0.00 s, elapsed: 0.08 s
+          2026-12-26 09:02:29.100 UTC [27:6] LOG:  last completed transaction was at log time 2026-12-26 09:02:26.278569+00
+          2026-12-26 09:02:29.101 UTC [27:7] FATAL:  recovery ended before configured recovery target was reached
+          2026-12-26 09:02:29.122 UTC [20:9] LOG:  database system is shut down
+        LOG
+      end
+
+      before do
+        server.update(version: "18", timeline_access: "fetch")
+        allow(server).to receive(:_run_query).with("SELECT pg_is_in_recovery()", user: "postgres", dbname: "postgres")
+          .and_raise(Sshable::SshError.new("", nil, "psql: error: connection to server on socket failed: No such file or directory\n\tIs the server running locally and accepting connections on that socket?", 2, nil))
+        allow(sshable).to receive(:_cmd) do |command, stdin: nil, **|
+          commands << [command, stdin].compact.join(" < ")
+          case command
+          when "sudo pg_ctlcluster 18 main status" then raise Sshable::SshError.new("", "", "", 3, nil)
+          when "common/bin/daemonizer2 check postgres_restart" then unit_state.first
+          when log_command then log.first
+          when fetch_command then fetch_output.first ? raise(Sshable::SshError.new("wal-g", fetch_output.first, "", 1, nil)) : ""
+          else ""
+          end
+        end
+      end
+
+      def expect_restart
+        expect(commands.last).to eq("common/bin/daemonizer2 run postgres_restart sudo postgres/bin/restart 18")
+      end
+
+      it "raises if PostgreSQL is running" do
+        expect(sshable).to receive(:_cmd).with("sudo pg_ctlcluster 18 main status").and_return("")
+        expect { nx.wait_recovery_completion }.to raise_error(Sshable::SshError) { expect(it.stderr).to include("Is the server running") }
+      end
+
+      it "raises if the status cannot be determined" do
+        expect(sshable).to receive(:_cmd).with("sudo pg_ctlcluster 18 main status").and_raise(Sshable::SshError.new("status", "", "", 1, nil))
+        expect { nx.wait_recovery_completion }.to raise_error(Sshable::SshError) { expect(it.exit_code).to eq(1) }
+      end
+
+      it "raises if it stopped for a reason other than missing WAL" do
+        log.replace(["FATAL:  could not write to file: No space left on device\n"])
+        expect { nx.wait_recovery_completion }.to raise_error(Sshable::SshError) { expect(it.stderr).to include("Is the server running") }
+        expect(nx.recovery_ended_since).to be_nil
+      end
+
+      it "waits for a restart in progress" do
+        unit_state.replace(["InProgress"])
+        expect { nx.wait_recovery_completion }.to nap(5)
+        expect(commands.last).to eq("common/bin/daemonizer2 check postgres_restart")
+      end
+
+      it "restarts recovery with the same target while the missing WAL may still arrive" do
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect_restart
+        expect(nx.recovery_ended_lsn).to eq("0/30170A0")
+        expect(nx.recovery_ended_since).to be_within(5).of(Time.now.to_i)
+
+        unit_state.replace(["Failed"])
+        since = Time.now.to_i - 9 * 60
+        nx.recovery_ended_since = since
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect(commands).to include("common/bin/daemonizer2 clean postgres_restart")
+        expect(commands.grep(/200-recovery-end/)).to be_empty
+        expect(nx.recovery_ended_since).to eq(since)
+        expect(Page.count).to eq(0)
+      end
+
+      it "keeps waiting when more WAL arrived since the last attempt" do
+        refresh_frame(nx, new_values: {"recovery_ended_lsn" => "0/2000000", "recovery_ended_since" => Time.now.to_i - 11 * 60})
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect(nx.recovery_ended_lsn).to eq("0/30170A0")
+        expect(nx.recovery_ended_since).to be_within(5).of(Time.now.to_i)
+      end
+
+      it "settles for the end of the archive and reports the shortfall when no more WAL arrives" do
+        restore_target = Time.utc(2026, 12, 26, 9, 30)
+        server.resource.update(restore_target:)
+        refresh_frame(nx, new_values: {"recovery_ended_lsn" => "0/30170A0", "recovery_ended_since" => Time.now.to_i - 11 * 60})
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect(commands).to include("sudo tee #{config_path} > /dev/null < recovery_target_time = ''\nrecovery_target_lsn = '0/30170A0'\n")
+        expect_restart
+        expect(page.severity).to eq("warning")
+        expect(page.summary).to eq("#{server.ubid} restored to the end of the WAL archive, short of the restore target")
+        expect(page.details.to_h).to include("ended_lsn" => "0/30170A0", "last_transaction_at" => "2026-12-26 09:02:26.278569+00")
+      end
+
+      it "does not take an archive that cannot be read for its end, however long that lasts" do
+        fetch_output.replace(["ERROR: 2026/12/26 09:02:58.100000 dial tcp 10.0.0.1:9000: connect: connection refused\n"])
+        refresh_frame(nx, new_values: {"recovery_ended_lsn" => "0/30170A0", "recovery_ended_since" => Time.now.to_i - 11 * 60})
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect_restart
+        expect(nx.recovery_ended_since).to be_within(5).of(Time.now.to_i)
+        expect(Page.count).to eq(0)
+
+        nx.archive_silent_since -= 11 * 60
+        nx.recovery_ended_since -= 11 * 60
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect(commands.grep(/200-recovery-end/)).to be_empty
+        expect(page.summary).to eq("#{server.ubid} cannot read the WAL archive it is restored from")
+
+        fetch_output.clear
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect(nx.archive_silent_since).to be_nil
+        expect(page.resolve_set?).to be true
+        expect(nx.recovery_ended_since).to be_within(5).of(Time.now.to_i)
+        expect(commands.grep(/200-recovery-end/)).to be_empty
+      end
+
+      it "asks the store itself if no segment was restored" do
+        log.replace(["FATAL:  could not locate required checkpoint record\n"])
+        refresh_frame(nx, new_values: {"recovery_ended_since" => Time.now.to_i - 11 * 60})
+        expect(server).to receive(:walg_credentials_ready?).and_return(false)
+        expect { nx.wait_recovery_completion }.to nap(30)
+        expect(nx.archive_silent_since).to be_within(5).of(Time.now.to_i)
+        expect(Page.count).to eq(0)
+      end
+
+      it "pages and retries hourly when the backup cannot even become consistent" do
+        log.replace(["FATAL:  WAL ends before consistent recovery point\n"])
+        expect { nx.wait_recovery_completion }.to nap(30)
+        nx.recovery_ended_since -= 11 * 60
+        expect { nx.wait_recovery_completion }.to nap(60 * 60)
+        expect(commands.grep(/200-recovery-end/)).to be_empty
+        expect_restart
+        expect(page.severity).to eq("error")
+        expect(page.summary).to eq("#{server.ubid} cannot be restored, WAL is missing from the archive")
+      end
+
+      it "pages instead of guessing if the end of the WAL is unknown" do
+        log.replace(["FATAL:  recovery ended before configured recovery target was reached\n"])
+        refresh_frame(nx, new_values: {"recovery_ended_since" => Time.now.to_i - 11 * 60})
+        expect { nx.wait_recovery_completion }.to nap(60 * 60)
+        expect(commands.grep(/200-recovery-end/)).to be_empty
+        expect(page.severity).to eq("error")
+      end
+
+      it "cleans up after recovery completes, once the restart finished" do
+        refresh_frame(nx, new_values: {"recovery_ended_lsn" => "0/30170A0", "recovery_ended_since" => Time.now.to_i - 11 * 60, "archive_silent_since" => Time.now.to_i - 60})
+        expect(server).to receive(:_run_query).with("SELECT pg_is_in_recovery()", user: "postgres", dbname: "postgres").and_return("f").twice
+        unit_state.replace(["InProgress"])
+        expect { nx.wait_recovery_completion }.to nap(5)
+
+        unit_state.replace(["Succeeded"])
+        expect(server).to receive(:switch_to_new_timeline)
+        expect { nx.wait_recovery_completion }.to hop("configure")
+        expect(commands.last(2)).to eq(["common/bin/daemonizer2 clean postgres_restart", "sudo rm -f #{config_path}"])
+        expect(nx.recovery_ended_since).to be_nil
+        expect(nx.recovery_ended_lsn).to be_nil
+        expect(nx.archive_silent_since).to be_nil
+      end
     end
 
     it "stops wal replay and switches to new timeline if it is still in recovery but wal replay is paused" do
