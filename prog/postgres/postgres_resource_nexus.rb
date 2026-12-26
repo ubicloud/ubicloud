@@ -8,7 +8,8 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
   subject_is :postgres_resource
 
   frame_reader :initial_cert_id
-  frame_accessor :refresh_cert_id, :current_cert_id, :dns_checked_at
+  frame_accessor :refresh_cert_id, :current_cert_id, :dns_checked_at,
+    :last_wal_to_archive, :unarchived_wal_count, :wal_server_answered_at
 
   extend Forwardable
 
@@ -255,7 +256,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
         # child strand budded from parent strand #start, exit to
         # avoid two strands in #destroy
         pop "exiting early due to destroy semaphore"
-      when "destroy", "wait_children_destroyed"
+      when "destroy", "archive_remaining_wal", "wait_children_destroyed"
         # nothing
       else
         postgres_resource.active_billing_records.each(&:finalize)
@@ -518,7 +519,61 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     private_link_service&.incr_destroy
 
     PostgresResource.incr_destroy(strand.children_dataset.select(:id))
+    hop_archive_remaining_wal
+  end
+
+  WAL_ARCHIVE_PAGE_SECONDS = 15 * 60
+  WAL_SERVER_PATIENCE_SECONDS = 2 * 60
+
+  label def archive_remaining_wal
+    primary = representative_server
+    hop_wait_children_destroyed unless primary&.primary? && primary.timeline.blob_storage && primary.timeline.latest_backup_started_at
+
+    when_destroy_without_archiving_set? do
+      finish_archiving
+    end
+
+    unless wal_server_answered_at
+      self.wal_server_answered_at = Time.now.to_i
+      register_archive_deadline
+    end
+
+    begin
+      self.last_wal_to_archive ||= primary.run_query("SELECT pg_walfile_name(pg_switch_wal())").chomp
+      count = Integer(primary.run_query(DB[<<~SQL, last: "#{last_wal_to_archive}.ready"]), 10)
+        SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready' AND name COLLATE "C" <= :last
+      SQL
+      finish_archiving if count.zero?
+
+      self.wal_server_answered_at = Time.now.to_i
+      register_archive_deadline if count != unarchived_wal_count
+      self.unarchived_wal_count = count
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Could not archive the remaining WAL", Util.exception_to_hash(ex, into: {ubid: postgres_resource.ubid}))
+      delete_from_stack("last_wal_to_archive") if last_wal_to_archive
+    end
+
+    give_up_archiving if Time.now.to_i - wal_server_answered_at >= WAL_SERVER_PATIENCE_SECONDS
+
+    nap 5
+  end
+
+  def register_archive_deadline
+    register_deadline(nil, WAL_ARCHIVE_PAGE_SECONDS, allow_extension: true, message: "archive the remaining WAL before the deletion")
+  end
+
+  def give_up_archiving
+    Clog.emit("Deleting a postgres resource with WAL that is not archived", {ubid: postgres_resource.ubid, unarchived_wal_count:})
+    finish_archiving
+  end
+
+  def finish_archiving
+    register_destroy_deadline
     hop_wait_children_destroyed
+  end
+
+  def register_destroy_deadline
+    register_deadline(nil, postgres_resource.private_link_service ? 20 * 60 : 5 * 60, allow_extension: true, message: "finish destroying")
   end
 
   label def wait_children_destroyed

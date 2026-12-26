@@ -559,6 +559,13 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect { nx.before_run }.not_to hop("destroy")
     end
 
+    it "does not hop to destroy if already in the archive_remaining_wal state" do
+      postgres_server
+      nx.incr_destroy
+      st.update(label: "archive_remaining_wal")
+      expect { nx.before_run }.not_to hop("destroy")
+    end
+
     it "does not hop to destroy if already in the wait_children_destroyed state" do
       postgres_server
       nx.incr_destroy
@@ -1300,12 +1307,12 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
   end
 
   describe "#destroy" do
-    it "adds destroy semaphore to children and hops to wait_children_destroyed" do
+    it "adds destroy semaphore to children and hops to archive_remaining_wal" do
       postgres_server
       st.update(label: "destroy")
       child_st = Strand.create(prog: "Postgres::ConvergePostgresResource", label: "start", parent: st)
       nx.incr_destroy
-      expect { nx.destroy }.to hop("wait_children_destroyed")
+      expect { nx.destroy }.to hop("archive_remaining_wal")
       expect(Semaphore.where(name: "destroy").select_order_map(:strand_id)).to eq [child_st.id]
     end
 
@@ -1317,9 +1324,96 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       st.update(label: "destroy")
       nx.incr_destroy
       expect(nx).to receive(:register_deadline).with(nil, 20 * 60, message: "finish destroying")
-      expect { nx.destroy }.to hop("wait_children_destroyed")
+      expect { nx.destroy }.to hop("archive_remaining_wal")
       expect(pls.destroy_set?).to be true
       expect(pls.reload.postgres_resource_id).to eq postgres_resource.id
+    end
+  end
+
+  describe "#archive_remaining_wal" do
+    let(:sshable) { nx.representative_server.vm.sshable }
+    let(:switch_query) { "SELECT pg_walfile_name(pg_switch_wal())" }
+    let(:segment) { "000000020000000000000007" }
+
+    def expect_waiting_segments(count)
+      expect(sshable).to receive(:_cmd).with(/psql/, hash_including(stdin: /pg_ls_archive_statusdir\(\).*<= '#{segment}\.ready'/m)).and_return("#{count}\n")
+    end
+
+    before do
+      MinioCluster.create(project_id: postgres_project.id, location_id:, name: "minio", admin_user: "admin", admin_password: "pw", root_cert_1: "ca")
+      postgres_server.timeline.update(latest_backup_started_at: Time.now - 60 * 60)
+    end
+
+    it "completes the current segment and goes on once nothing waits for the archiver" do
+      expect(sshable).to receive(:_cmd).with(/psql/, hash_including(stdin: switch_query)).and_return("#{segment}\n")
+      expect_waiting_segments(0)
+      expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+    end
+
+    it "waits as long as the server answers, and puts the page off while the archiver makes progress" do
+      refresh_frame(nx, new_values: {"last_wal_to_archive" => segment, "unarchived_wal_count" => 3, "wal_server_answered_at" => Time.now.to_i - 60 * 60, "deadline_at" => (Time.now + 60).to_s, "deadline_target" => nil})
+      expect_waiting_segments(2)
+      expect { nx.archive_remaining_wal }.to nap(5)
+      expect(nx.unarchived_wal_count).to eq(2)
+      expect(nx.wal_server_answered_at).to be_within(5).of(Time.now.to_i)
+      deadline_at = nx.deadline_at
+      expect(Time.new(deadline_at)).to be_within(5).of(Time.now + 15 * 60)
+
+      nx.wal_server_answered_at -= 60 * 60
+      expect_waiting_segments(2)
+      expect { nx.archive_remaining_wal }.to nap(5)
+      expect(nx.deadline_at).to eq(deadline_at)
+      expect(nx.wal_server_answered_at).to be_within(5).of(Time.now.to_i)
+    end
+
+    it "stops waiting when an operator says so" do
+      refresh_frame(nx, new_values: {"last_wal_to_archive" => segment, "wal_server_answered_at" => Time.now.to_i})
+      nx.incr_destroy_without_archiving
+      expect(sshable).not_to receive(:_cmd)
+      expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+      expect(Time.new(nx.deadline_at)).to be_within(5).of(Time.now + 5 * 60)
+    end
+
+    it "leaves more time for the teardown of a private link service" do
+      postgres_resource.update(private_subnet_id: private_subnet.id)
+      PrivateLinkService.create(name: "pl", project_id: postgres_resource.project_id, location_id: private_subnet.location_id, private_subnet_id: private_subnet.id, postgres_resource_id: postgres_resource.id)
+      nx.incr_destroy_without_archiving
+      expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+      expect(Time.new(nx.deadline_at)).to be_within(5).of(Time.now + 20 * 60)
+    end
+
+    [Sshable::SshError.new("psql", "", "connection to server failed", 2, nil), Errno::ECONNREFUSED.new].each do |error|
+      it "asks for a new segment after #{error.class}, as another server may have taken over" do
+        refresh_frame(nx, new_values: {"last_wal_to_archive" => segment})
+        expect(sshable).to receive(:_cmd).and_raise(error).twice
+        expect(Clog).to receive(:emit).with("Could not archive the remaining WAL", hash_including(ubid: postgres_resource.ubid)).twice
+        expect { nx.archive_remaining_wal }.to nap(5)
+        expect(nx.last_wal_to_archive).to be_nil
+        expect { nx.archive_remaining_wal }.to nap(5)
+      end
+    end
+
+    it "gives up on a primary that has not answered for 2 minutes, also if a standby does" do
+      create_postgres_server(resource: postgres_resource, timeline: postgres_server.timeline, is_representative: false, timeline_access: "fetch")
+      refresh_frame(nx, new_values: {"unarchived_wal_count" => 3, "wal_server_answered_at" => Time.now.to_i - 110})
+      expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED.new).twice
+      expect { nx.archive_remaining_wal }.to nap(5)
+
+      nx.wal_server_answered_at -= 10
+      expect(Clog).to receive(:emit).with("Could not archive the remaining WAL", hash_including(ubid: postgres_resource.ubid))
+      expect(Clog).to receive(:emit).with("Deleting a postgres resource with WAL that is not archived", {ubid: postgres_resource.ubid, unarchived_wal_count: 3})
+      expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+    end
+
+    it "goes on at once if there is nothing to archive or to restore from" do
+      postgres_server.timeline.update(latest_backup_started_at: nil)
+      expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+      MinioCluster.dataset.destroy
+      expect { described_class.new(st).archive_remaining_wal }.to hop("wait_children_destroyed")
+      postgres_server.update(timeline_access: "fetch")
+      expect { described_class.new(st).archive_remaining_wal }.to hop("wait_children_destroyed")
+      postgres_server.destroy
+      expect { described_class.new(st.reload).archive_remaining_wal }.to hop("wait_children_destroyed")
     end
   end
 
