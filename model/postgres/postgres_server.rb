@@ -19,7 +19,7 @@ class PostgresServer < Sequel::Model
     :destroy, :recycle, :recycle_lagging_read_replica, :recycle_unavailable_server, :recycle_by_user_request,
     :promote_read_replica, :refresh_walg_credentials, :configure_s3_new_timeline, :lockout, :use_physical_slot,
     :configure_logs, :ignore_instance_size_mismatch, :install_rhizome, :unarchive, :send_failover_notification,
-    :switch_timeline_on_promote, :hold_lockout, :force_take_over, :old_primary_blocked
+    :switch_timeline_on_promote, :hold_lockout, :force_take_over, :old_primary_blocked, :upgrade_failed
   include HealthMonitorMethods
   include MetricsTargetMethods
 
@@ -998,6 +998,10 @@ class PostgresServer < Sequel::Model
     eui.insert(3, 0xff, 0xfe)
     eui[0] ^= 0x02
     "fe80::#{eui.each_slice(2).map { |pair| pair.map { format("%02x", it) }.join }.join(":")}"
+  end
+
+  def stop_all_versions
+    vm.sshable.cmd("echo disabled | sudo tee /etc/postgresql/*/main/start.conf > /dev/null && sudo sync /etc/postgresql/*/main/start.conf && sudo systemctl stop 'postgresql@*'", timeout: 60)
   end
 
   def set_autostart(enabled)

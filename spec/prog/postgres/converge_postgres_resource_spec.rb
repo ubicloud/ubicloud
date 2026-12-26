@@ -1029,6 +1029,22 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(primary.unfence_set?(cached: false)).to be true
     end
 
+    it "does not count the candidate as a standby any more, because it may have been promoted" do
+      pg.update(ha_type: PostgresResource::HaType::SYNC)
+      MinioCluster.create(project_id: postgres_service_project.id, location_id: pg.location_id, name: "pgminio", admin_user: "root", admin_password: "root")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      standby = create_server(version: "16")
+      nx.instance_variable_set(:@upgrade_candidate, candidate)
+      expect(PostgresServer[primary.id].configure_hash[:configs][:synchronous_standby_names]).to include(candidate.ubid)
+      expect(candidate.vm.sshable).to receive(:_cmd).with("sudo journalctl -u upgrade_postgres").and_return("")
+
+      expect { nx.upgrade_failed }.to nap(6 * 60 * 60)
+      hash = PostgresServer[primary.id].configure_hash
+      expect(hash[:configs][:synchronous_standby_names]).to eq("'ANY 1 (#{standby.ubid})'")
+      expect(hash[:physical_slots]).to eq([standby.ubid])
+      expect(candidate.upgrade_failed_set?(cached: false)).to be true
+    end
+
     it "unfences primary if it is fenced" do
       candidate = create_server(version: "16", upgrade_candidate: true)
       nx.instance_variable_set(:@upgrade_candidate, candidate)

@@ -639,7 +639,7 @@ SQL
     # after we can check if the lsn is caught up.
     decr_initial_provisioning
 
-    hop_wait if unplanned_take_over_set? || force_take_over_set?
+    hop_wait if unplanned_take_over_set? || force_take_over_set? || upgrade_failed_set?
 
     if catching_up_standby?
       when_configure_set? do
@@ -764,6 +764,11 @@ SQL
 
   label def wait
     decr_initial_provisioning
+
+    when_upgrade_failed_set? do
+      postgres_server.stop_all_versions
+      hop_wait_locked_out
+    end
 
     when_unfence_set? do
       return_from_fence

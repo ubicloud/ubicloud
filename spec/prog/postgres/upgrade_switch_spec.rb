@@ -102,4 +102,12 @@ RSpec.describe "Switch to an upgraded Postgres server" do # rubocop:disable RSpe
     run_strands { candidate.reload.is_representative }
     expect(postgres_server.unfence_set?(cached: false)).to be false
   end
+
+  it "goes back to the old primary if the upgrade fails" do
+    units[[candidate.vm.sshable.id, "upgrade_postgres"]] = "Failed"
+    run_strands { Strand[converge.id].label == "upgrade_failed" && Strand[candidate.id].label == "wait_locked_out" }
+    expect(candidate.reload).to have_attributes(is_representative: false, version: "17", synchronization_status: "catching_up")
+    expect(postgres_server.reload.is_representative).to be true
+    expect(postgres_server.failover_target(mode: "planned")).to be_nil
+  end
 end

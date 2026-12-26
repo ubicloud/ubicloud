@@ -2050,6 +2050,19 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(Semaphore.where(strand_id: st.id, name: "send_failover_notification").all).to be_empty
     end
 
+    it "keeps a server whose upgrade failed out of service, but does not delete it" do
+      standby = create_standby(label: "wait_catch_up", synchronization_status: "catching_up")
+      standby_nx = described_class.new(standby.strand)
+      standby_nx.incr_upgrade_failed
+      expect { standby_nx.wait_catch_up }.to hop("wait")
+      standby.strand.update(label: "wait")
+      expect(standby.reload.can_take_over_unplanned?).to be false
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with("echo disabled | sudo tee /etc/postgresql/*/main/start.conf > /dev/null && sudo sync /etc/postgresql/*/main/start.conf && sudo systemctl stop 'postgresql@*'", timeout: 60).and_return("")
+      expect { standby_nx.wait }.to hop("wait_locked_out")
+      standby.strand.update(label: "wait_locked_out")
+      expect(postgres_server.failover_target).to be_nil
+    end
+
     it "hops to prepare_for_unplanned_take_over if take_over is set" do
       nx.incr_unplanned_take_over
       expect(nx).to receive(:register_deadline).with("backfill_wal_archive", 5 * 60, message: "finish preparing for unplanned take over")
