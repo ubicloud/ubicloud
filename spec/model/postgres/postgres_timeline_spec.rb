@@ -27,6 +27,16 @@ RSpec.describe PostgresTimeline do
     MinioCluster.create(project_id: project.id, location_id: postgres_timeline.location_id, name: "test-mc", admin_user: "admin", admin_password: "pw", root_cert_1: "ca-bundle")
   end
 
+  it "prefers the representative server as leader, but accepts one that is yet to take over" do
+    resource = create_postgres_resource(project: Project.create(name: "pg"), location_id: postgres_timeline.location_id)
+    other = create_postgres_server(resource:, timeline: postgres_timeline, is_representative: false, timeline_access: "push")
+    representative = create_postgres_server(resource:, timeline: postgres_timeline)
+    expect(postgres_timeline.leader).to eq(representative)
+
+    representative.destroy
+    expect(postgres_timeline.reload.leader).to eq(other)
+  end
+
   it "returns ubid as bucket name" do
     expect(postgres_timeline.bucket_name).to eq(postgres_timeline.ubid)
   end

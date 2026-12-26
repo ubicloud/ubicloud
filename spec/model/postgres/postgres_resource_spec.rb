@@ -34,6 +34,17 @@ RSpec.describe PostgresResource do
     )
   }
 
+  it "#timeline is the timeline of the representative server" do
+    candidate = create_postgres_server(resource: postgres_resource, is_representative: false, timeline_access: "push")
+    representative = create_postgres_server(resource: postgres_resource, timeline:)
+    expect(postgres_resource.timeline).to eq(timeline)
+    expect(described_class.where(id: postgres_resource.id).eager(:timeline).all.first.associations[:timeline]).to eq(timeline)
+
+    representative.update(is_representative: false)
+    candidate.update(is_representative: true)
+    expect(postgres_resource.reload.timeline).to eq(candidate.timeline)
+  end
+
   it "#uses_publicly_signed_certificates? is only true if all conditions are met" do
     expect(postgres_resource.uses_publicly_signed_certificates?).to be false
 

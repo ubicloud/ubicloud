@@ -2828,11 +2828,14 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
       postgres_server.reload
       expect(Semaphore.where(strand_id: postgres_server.id, name: "destroy").count).to eq(1)
+      expect(postgres_server.timeline_access).to eq("fetch")
+      expect(postgres_server.synchronization_status).to eq("catching_up")
 
       standby.reload
       expect(standby.timeline_access).to eq("push")
       expect(standby.is_representative).to be true
       expect(standby.synchronization_status).to eq("ready")
+      expect(postgres_timeline.reload.leader).to eq(standby)
 
       expect(Semaphore.where(strand_id: postgres_resource.id, name: "refresh_dns_record").count).to eq(1)
 

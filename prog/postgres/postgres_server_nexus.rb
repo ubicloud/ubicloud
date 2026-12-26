@@ -1207,7 +1207,7 @@ SQL
     when "Succeeded"
       resource.lock!
       upgraded = postgres_server.version != resource.version
-      resource.representative_server.update(is_representative: false)
+      resource.representative_server.update(is_representative: false, timeline_access: "fetch")
       resource.representative_server.incr_destroy
       postgres_server.update(timeline_access: "push", is_representative: true, synchronization_status: "ready")
       resource.incr_refresh_dns_record
