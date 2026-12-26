@@ -87,8 +87,9 @@ RSpec.describe "Switch to an upgraded Postgres server" do # rubocop:disable RSpe
   end
 
   [PostgresResource::HaType::NONE, PostgresResource::HaType::ASYNC, PostgresResource::HaType::SYNC].each do |ha_type|
-    it "takes the upgraded server into service with ha_type #{ha_type}" do
+    it "takes the upgraded server into service with ha_type #{ha_type}, however long the upgrade took" do
       postgres_resource.update(ha_type:)
+      postgres_server.lsn_monitor_ds.update(observed_at: Time.now - 30 * 60)
       expect_switch
     end
   end

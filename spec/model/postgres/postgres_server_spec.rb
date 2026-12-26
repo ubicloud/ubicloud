@@ -908,21 +908,50 @@ RSpec.describe PostgresServer do
     describe "with async replication" do
       before { resource.update(ha_type: PostgresResource::HaType::ASYNC) }
 
-      it "returns nil when last_known_lsn is unknown" do
-        add_standby("s1", "1/10,1/10")
-        expect(failover_target).to be_nil
+      def observe_primary(lsn, seconds_ago)
+        postgres_server.update_last_known_lsn(lsn)
+        postgres_server.lsn_monitor_ds.update(observed_at: Time.now - seconds_ago)
       end
 
-      it "returns nil if the lsn difference is too high" do
+      it "returns nil and pages when the position of the primary, or its age, is unknown" do
         add_standby("s1", "1/10,1/10")
-        DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "2/0")
         expect(failover_target).to be_nil
+        DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "1/11")
+        expect(failover_target).to be_nil
+        expect(blocked_page.summary).to include("the last position of #{postgres_server.ubid} is not known")
+      end
+
+      it "returns nil and pages if the lsn difference is too high" do
+        standby = add_standby("s1", "1/10,1/10")
+        observe_primary("2/0", 5)
+        expect(failover_target).to be_nil
+        expect(blocked_page.summary).to include("the best standby is 4095 MB behind #{postgres_server.ubid}, set force_take_over on #{standby.ubid}")
+      end
+
+      it "returns nil if the position was already old when the outage was detected" do
+        add_standby("s1", "1/10,1/10")
+        observe_primary("1/11", 100)
+        expect(failover_target).to be_nil
+        expect(blocked_page.summary).to include("was read 100 seconds before the outage was detected")
+      end
+
+      it "does not count the time since the outage was detected" do
+        standby = add_standby("s1", "1/10,1/10")
+        observe_primary("1/11", 600)
+        Semaphore.create(name: "checkup", strand_id: postgres_server.id) { it.id = UBID.generate_from_time(UBID::TYPE_SEMAPHORE, Time.now - 560).to_uuid }
+        expect(failover_target.id).to eq(standby.id)
+      end
+
+      it "does not page for a planned failover that has to wait" do
+        add_standby("s1", "1/10,1/10")
+        expect(failover_target(mode: "planned")).to be_nil
+        expect(blocked_page).to be_nil
       end
 
       it "returns the standby with the highest lsn if the lsn difference is not high" do
         add_standby("s1", "1/5,1/5")
         ahead = add_standby("s2", "1/10,1/10")
-        DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "1/11")
+        observe_primary("1/11", 40)
         expect(failover_target.id).to eq(ahead.id)
       end
     end
@@ -961,6 +990,7 @@ RSpec.describe PostgresServer do
         resource.update(target_version: "17", ha_type: PostgresResource::HaType::ASYNC)
         postgres_server.strand.update(label: "wait_in_fence")
         postgres_server.update_last_known_lsn("1/5")
+        postgres_server.lsn_monitor_ds.update(observed_at: Time.now - 30 * 60)
         upgraded
       end
 
@@ -1459,6 +1489,16 @@ RSpec.describe PostgresServer do
       pulse_twice
       expect(session[:lsn_catch_up_in_progress]).to be(false)
       expect(postgres_server.last_known_lsn).to eq("1/5")
+    end
+
+    it "persists every pulse of a primary that has a standby to fail over to, together with the time" do
+      Strand.create_with_id(standby, prog: "Postgres::PostgresServerNexus", label: "wait")
+      expect(postgres_server.lsn_bounds_failover_loss?).to be false
+      resource.update(ha_type: PostgresResource::HaType::ASYNC)
+      expect(standby.lsn_bounds_failover_loss?).to be false
+      pulse_twice
+      expect(postgres_server.last_known_lsn).to eq("1/6")
+      expect(postgres_server.lsn_monitor_ds.get(:observed_at)).to be_within(60).of(Time.now)
     end
 
     it "does not count servers of unrelated resources" do

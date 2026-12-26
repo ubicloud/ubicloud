@@ -473,7 +473,10 @@ class PostgresServer < Sequel::Model
     return if target.nil?
 
     if resource.ha_type == PostgresResource::HaType::ASYNC
-      return if (lsn = last_known_lsn).nil? || lsn_diff(lsn, lsns[target.id].split("/", 2).last) > 80 * 1024 * 1024 # 80 MB or ~5 WAL files
+      if (reason = excessive_loss_reason(lsns[target.id]))
+        resource.page_failover_blocked("#{reason}, set force_take_over on #{target.ubid} to promote it with what it has") if mode == "unplanned"
+        return
+      end
     end
 
     if mode == "planned"
@@ -502,6 +505,22 @@ class PostgresServer < Sequel::Model
 
   def can_take_over_unplanned?
     ["wait", "wait_synchronization"].include?(strand.label) && (read_replica? || synchronization_status == "ready")
+  end
+
+  MAX_ASYNC_FAILOVER_LOSS_BYTES = 80 * 1024 * 1024 # ~5 WAL files
+
+  MAX_LSN_AGE_AT_OUTAGE_SECONDS = 90
+
+  def excessive_loss_reason(position)
+    primary_lsn, observed_at = lsn_monitor_ds.get([:last_known_lsn, :observed_at])
+    return "the last position of #{ubid} is not known" unless primary_lsn && observed_at
+
+    outage_detected_at = semaphores_dataset.where(name: "checkup").all.map(&:set_at).min || Time.now
+    age = (outage_detected_at - observed_at).to_i
+    return "the last position of #{ubid} was read #{age} seconds before the outage was detected" if age > MAX_LSN_AGE_AT_OUTAGE_SECONDS
+
+    lag = lsn_diff(primary_lsn, position.split("/", 2).last)
+    "the best standby is #{lag / (1024 * 1024)} MB behind #{ubid}" if lag > MAX_ASYNC_FAILOVER_LOSS_BYTES
   end
 
   SYNCHRONOUS_QUORUM = 1
@@ -669,8 +688,11 @@ class PostgresServer < Sequel::Model
     # abort it.
     if pulse[:reading] == "up"
       minute_tick = pulse[:reading_rpt] % 12 == 1
-      session[:lsn_catch_up_in_progress] = lsn_catch_up_in_progress? if minute_tick
-      if minute_tick || session[:lsn_catch_up_in_progress]
+      if minute_tick
+        session[:lsn_catch_up_in_progress] = lsn_catch_up_in_progress?
+        session[:lsn_bounds_failover_loss] = lsn_bounds_failover_loss?
+      end
+      if minute_tick || session[:lsn_catch_up_in_progress] || session[:lsn_bounds_failover_loss]
         begin
           update_last_known_lsn(last_known_lsn)
         rescue Sequel::Error => ex
@@ -709,10 +731,14 @@ class PostgresServer < Sequel::Model
     !resource.servers_dataset.join(:strand, id: :id).where(label: "wait_catch_up").empty?
   end
 
+  def lsn_bounds_failover_loss?
+    !this.where(is_representative: true, resource_id: PostgresResource.exclude(ha_type: PostgresResource::HaType::NONE).select(:id)).empty?
+  end
+
   def update_last_known_lsn(last_known_lsn)
     DB[:postgres_lsn_monitor]
-      .insert_conflict(target: :postgres_server_id, update: {last_known_lsn:})
-      .insert(postgres_server_id: id, last_known_lsn:)
+      .insert_conflict(target: :postgres_server_id, update: {last_known_lsn:, observed_at: Sequel::CURRENT_TIMESTAMP})
+      .insert(postgres_server_id: id, last_known_lsn:, observed_at: Sequel::CURRENT_TIMESTAMP)
   end
 
   def needs_event_loop_for_pulse_check?
