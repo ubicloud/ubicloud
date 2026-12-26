@@ -34,11 +34,12 @@ RSpec.describe Prog::Postgres::PostgresLockout do
       end
     end
 
-    it "reports a failure if the server cannot be reached or an attempt is refused" do
+    it "reports a failure for any error, so that the strand always exits" do
       refresh_frame(nx, new_frame: {"mechanism" => "pg_stop"})
       [
-        Sshable::SshError.new("", "", "", 1, nil), Errno::ECONNREFUSED.new,
-        Aws::EC2::Errors::ServiceError.new(nil, "boom"), Google::Cloud::UnavailableError.new("boom"),
+        Sshable::SshError.new("", "", "", 1, nil), Errno::ECONNREFUSED.new, Net::SSH::AuthenticationFailed.new("boom"),
+        Seahorse::Client::NetworkingError.new(Errno::ECONNREFUSED.new), Aws::Errors::MissingCredentialsError.new,
+        Google::Cloud::UnavailableError.new("boom"), Faraday::ConnectionFailed.new("boom"),
       ].each do |error|
         expect(sshable).to receive(:_cmd).and_raise(error)
         expect(Clog).to receive(:emit).with("Postgres lockout attempt failed", hash_including(postgres_lockout_failed: {server_ubid: server.ubid, mechanism: "pg_stop"})).and_call_original
@@ -62,6 +63,12 @@ RSpec.describe Prog::Postgres::PostgresLockout do
         timeout: 15,
       ).and_return("")
       expect(nx.lockout_with_host_routing).to eq("fenced")
+    end
+
+    it "is not applicable to a VM without a host" do
+      allow(server.vm).to receive(:vm_host).and_call_original
+      server.vm.update(vm_host_id: nil)
+      expect(nx.lockout_with_host_routing).to eq("not_applicable")
     end
   end
 
@@ -106,6 +113,17 @@ RSpec.describe Prog::Postgres::PostgresLockout do
         expect(ec2_client).not_to receive(:detach_network_interface)
         expect { aws_nx.start }.to exit({"mechanism" => "detach_nic", "outcome" => "failed"})
       end
+    end
+
+    it "reports a failure if the AWS API cannot be reached" do
+      refresh_frame(aws_nx, new_frame: {"mechanism" => "detach_nic"})
+      ec2_client.stub_responses(:describe_network_interfaces, Seahorse::Client::NetworkingError.new(Errno::ECONNREFUSED.new))
+      expect { aws_nx.start }.to exit({"mechanism" => "detach_nic", "outcome" => "failed"})
+    end
+
+    it "is not applicable to a server whose ENI was never created" do
+      aws_server.vm.nics.first.nic_aws_resource.destroy
+      expect(described_class.new(aws_server.strand.reload).lockout_with_detach_nic).to eq("not_applicable")
     end
 
     it "reports the server fenced without detaching an already detached ENI" do

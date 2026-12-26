@@ -7,11 +7,12 @@ class Prog::Postgres::PostgresLockout < Prog::Base
 
   FENCED = "fenced"
   FAILED = "failed"
+  NOT_APPLICABLE = "not_applicable"
 
   label def start
     outcome = begin
       send("lockout_with_#{mechanism}")
-    rescue *Sshable::SSH_CONNECTION_ERRORS, Sshable::SshError, Aws::EC2::Errors::ServiceError, Google::Cloud::Error => ex
+    rescue => ex
       Clog.emit("Postgres lockout attempt failed", Util.exception_to_hash(ex, into: {postgres_lockout_failed: {server_ubid: postgres_server.ubid, mechanism:}}))
       FAILED
     end
@@ -42,7 +43,9 @@ class Prog::Postgres::PostgresLockout < Prog::Base
   end
 
   def lockout_with_host_routing
-    postgres_server.vm.vm_host.sshable.cmd(
+    return NOT_APPLICABLE unless (vm_host = postgres_server.vm.vm_host)
+
+    vm_host.sshable.cmd(
       "timeout 10 sudo ip link set :interface down", interface: "vetho#{postgres_server.vm.inhost_name}",
       timeout: 15,
     )
@@ -50,8 +53,10 @@ class Prog::Postgres::PostgresLockout < Prog::Base
   end
 
   def lockout_with_detach_nic
+    return NOT_APPLICABLE unless (network_interface_id = postgres_server.vm.user_nic.nic_aws_resource&.network_interface_id)
+
     client = postgres_server.vm.location.location_credential_aws.client
-    attachment = client.describe_network_interfaces(network_interface_ids: [postgres_server.vm.user_nic.nic_aws_resource.network_interface_id]).network_interfaces.first.attachment
+    attachment = client.describe_network_interfaces(network_interface_ids: [network_interface_id]).network_interfaces.first.attachment
     return FENCED if attachment.nil? || attachment.status == "detached"
     return FAILED unless await_nic_removal?
 
