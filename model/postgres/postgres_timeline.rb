@@ -18,6 +18,7 @@ class PostgresTimeline < Sequel::Model
   SENTINEL_MAX_BYTES = 64 * 1024
   BACKUP_PERIOD_HOURS_OPTIONS = [6, 8, 12, 24, 48, 72, 168].freeze
   DOWNLOAD_CREDENTIALS_DURATION_SECONDS = 60 * 60 * 36
+  RESTORE_MARGIN_SECONDS = 12 * 60 * 60
   WAL_ARCHIVE_TIMEOUT_SECONDS = 60
   WAL_ARCHIVE_MARGIN_SECONDS = 5
   WAL_ARCHIVE_LAG_TOLERANCE_SECONDS = 3 * 60
@@ -224,8 +225,8 @@ class PostgresTimeline < Sequel::Model
 
   def earliest_restore_time
     # Check if we have cached earliest backup time, if not, calculate it.
-    # The cached time is valid if its within the bucket expiration days.
-    time_limit = Time.now - backup_bucket_expiration_days * 24 * 60 * 60
+    # The cached time is valid if its within the bucket expiration days, less the restore margin.
+    time_limit = Time.now - backup_bucket_expiration_days * 24 * 60 * 60 + RESTORE_MARGIN_SECONDS
 
     if cached_earliest_backup_at.nil? || cached_earliest_backup_at <= time_limit
       return unless (listed_backups = known_backups)

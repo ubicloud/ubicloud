@@ -174,7 +174,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     earliest = timeline.earliest_restore_time
     latest = timeline.latest_restore_time
     fail Validation::ValidationFailed.new({restore_target: "No restorable backup is known at the moment"}) unless earliest
-    unless restore_target.between?(earliest, timeline.latest_accepted_restore_time)
+    unless restore_target.between?(earliest.floor, timeline.latest_accepted_restore_time)
       fail Validation::ValidationFailed.new({restore_target: "Restore target must be between #{earliest} and #{latest}"})
     end
     restore_target

@@ -764,6 +764,17 @@ PGDATA=/dat/17/data
     expect(postgres_timeline.earliest_restore_time.to_i).to be_within(5 * 60).of(Time.now.to_i - 60 * 60 * 24 * 5 + 5 * 60)
   end
 
+  it "offers only backups that outlive a restore started now" do
+    create_minio_cluster
+    sentinel = ->(name, age) { instance_double(Minio::Client::Blob, key: "basebackups_005/#{name}_backup_stop_sentinel.json", last_modified: Time.now - age) }
+    minio_client = instance_double(Minio::Client)
+    expect(minio_client).to receive(:list_objects).and_return([sentinel.call("0001", (8 * 24 - 11) * 60 * 60), sentinel.call("0002", (7 * 24 - 11) * 60 * 60)])
+    expect(Minio::Client).to receive(:new).and_return(minio_client)
+    postgres_timeline.update(cached_earliest_backup_at: Time.now - (8 * 24 - 11) * 60 * 60)
+
+    expect(postgres_timeline.earliest_restore_time).to be_within(60).of(Time.now - (7 * 24 - 11) * 60 * 60 + 5 * 60)
+  end
+
   describe "#latest_restore_time" do
     it "is now if the archive has not been observed" do
       expect(postgres_timeline.latest_restore_time).to be_within(5).of(Time.now)

@@ -190,6 +190,15 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect(restore.call(archived_until - 2 * 60).subject.restore_target).to be_within(1).of(archived_until - 2 * 60)
     end
 
+    it "accepts the earliest restore time as it is displayed" do
+      parent = create_postgres_resource(project: customer_project, location_id:)
+      timeline = create_postgres_server(resource: parent).timeline
+      timeline.update(cached_earliest_backup_at: Time.at(Time.now.to_i - 24 * 60 * 60, 700, :millisecond))
+
+      displayed = timeline.earliest_restore_time.utc.iso8601
+      expect(described_class.validate_restore_target(displayed, timeline)).to eq(Time.new(displayed))
+    end
+
     it "says that no backup is known if there is no restore window" do
       timeline = create_postgres_timeline(location_id:)
       expect { described_class.validate_restore_target(Time.now, timeline) }.to raise_error(Validation::ValidationFailed) { |ex| expect(ex.details).to eq({restore_target: "No restorable backup is known at the moment"}) }
