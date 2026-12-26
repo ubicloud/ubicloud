@@ -125,6 +125,7 @@ class UBID
   # TYPE_POSTGRES_WAL_LISTENER = "w1"
   # TYPE_POSTGRES_VPC_ENDPOINT = "ve"
   TYPE_VPC_PEERING = "px"
+  TYPE_POSTGRES_RESOURCE_POOL = "pp"
 
   # Common entropy-based type for everything else
   TYPE_ETC = "et"
@@ -212,6 +213,7 @@ class UBID
     InferenceEndpoint: 1e
     InferenceApiKey: 1t
     Postgres: pg
+    PostgresPool: pp
     SubjectTag: ts
     ActionTag: ta
     ObjectTag: t0

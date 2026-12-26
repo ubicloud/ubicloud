@@ -1,0 +1,48 @@
+<% @page_title = "PostgreSQL Pools"
+pools = @project.postgres_resource_pools_dataset.eager(:location, :live_resources, :ready_resources).order(:created_at).all %>
+
+<%== part(
+  "components/page_header",
+  breadcrumbs: [
+    %w[Projects /project].freeze,
+    [@project.name, @project.path],
+    ["PostgreSQL Databases", "#{@project.path}/postgres"],
+    %w[Pools #].freeze
+  ],
+  right_items: (!pools.empty? && has_project_permission("PostgresPool:create")) ? [
+    part("components/button", text: "Create PostgreSQL Pool", link: "#{@project.path}/postgres-pool/create")
+  ] : []
+) %>
+
+<%== render("postgres/tabbar") %>
+
+<div class="stack">
+  <%== part(
+    "components/table_card",
+    headers: ["Location", "Compute", "Version", "Databases", "Pool size", "Created", ""],
+    rows: pools.map do |pool|
+      ready_count = pool.ready_resources.size
+      [
+        [
+          [pool.display_location],
+          [pool.vm_size],
+          [pool.version],
+          ["#{ready_count} ready, #{pool.live_resources.size - ready_count} provisioning", {link: "#{@project.path}/postgres?pool=#{pool.ubid}"}],
+          has_project_permission("PostgresPool:edit") ? ["pg_pool_size_form", {component: {action: "#{path(pool)}/patch", size: pool.size}}] : [pool.size],
+          [pool.created_at.utc.strftime("%b %d, %Y")],
+          has_project_permission("PostgresPool:delete") ? ["delete_button", {component: {url: path(pool), confirmation: "delete pool"}, extra_class: "actions"}] : [""]
+        ],
+        {id: "pool-#{pool.ubid}"}
+      ]
+    end,
+    empty_state: {
+      icon: "hero-circle-stack",
+      title: "No PostgreSQL pools",
+      description: "You don't have permission to create PostgreSQL pools."
+    }.merge(has_project_permission("PostgresPool:create") ? {
+      description: "A pool keeps ready databases, so a new database of the same size and version is available in seconds.",
+      button_link: "#{@project.path}/postgres-pool/create",
+      button_title: "Create PostgreSQL Pool"
+    } : {})
+  ) %>
+</div>

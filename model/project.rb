@@ -19,6 +19,7 @@ class Project < Sequel::Model
   one_to_many :private_subnets, read_only: true
   one_to_many :private_link_services, read_only: true
   one_to_many :postgres_resources, read_only: true
+  one_to_many :postgres_resource_pools, read_only: true
   one_to_many :firewalls, read_only: true
   one_to_many :load_balancers, read_only: true
   one_to_many :inference_endpoints, read_only: true
@@ -27,7 +28,7 @@ class Project < Sequel::Model
   one_to_many :machine_image_stores, read_only: true
   one_to_many :ssh_public_keys, order: :name, remover: nil, clearer: nil
 
-  RESOURCE_ASSOCIATIONS = %i[vms minio_clusters private_subnets postgres_resources firewalls load_balancers kubernetes_clusters github_runners github_installations]
+  RESOURCE_ASSOCIATIONS = %i[vms minio_clusters private_subnets postgres_resources postgres_resource_pools firewalls load_balancers kubernetes_clusters github_runners github_installations]
 
   SERVICE_PROJECT_ID_CONFIGS = %i[
     api_metrics_service_project_id
@@ -363,6 +364,7 @@ class Project < Sequel::Model
     :postgres_hostname_override,
     :postgres_init_script,
     :postgres_maintenance_window_platform_only,
+    :postgres_warm_pool,
     :private_locations,
     :require_mfa_or_omniauth,
     :skip_runner_pool,
@@ -428,6 +430,7 @@ end
 #  minio_cluster             | minio_cluster_project_id_fkey             | (project_id) REFERENCES project(id)
 #  object_tag                | object_tag_project_id_fkey                | (project_id) REFERENCES project(id)
 #  parseable_resource        | parseable_resource_project_id_fkey        | (project_id) REFERENCES project(id)
+#  postgres_resource_pool    | postgres_resource_pool_project_id_fkey    | (project_id) REFERENCES project(id)
 #  private_subnet            | private_subnet_project_id_fkey            | (project_id) REFERENCES project(id)
 #  project_discount_code     | project_discount_code_project_id_fkey     | (project_id) REFERENCES project(id)
 #  project_invitation        | project_invitation_project_id_fkey        | (project_id) REFERENCES project(id)
