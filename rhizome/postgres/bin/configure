@@ -72,6 +72,17 @@ cert_auth_users = configure_hash["cert_auth_users"].map {
   "hostssl all             #{_1}           all                     cert"
 }.join("\n")
 
+tls_only_reject = if configure_hash["tls_only"]
+  <<-TLS_ONLY.chomp
+
+# Reject non-TLS TCP connections that did not match the loopback entries above.
+hostnossl all             all             all                     reject
+hostnossl replication     all             all                     reject
+  TLS_ONLY
+else
+  ""
+end
+
 pg_hba_entries = <<-PG_HBA
 # PostgreSQL Client Authentication Configuration File
 # ===================================================
@@ -109,7 +120,7 @@ host    all             all             ::1/128                 scram-sha-256
 # replication privilege.
 local   replication     all                                     peer
 host    replication     all             127.0.0.1/32            scram-sha-256
-host    replication     all             ::1/128                 scram-sha-256
+host    replication     all             ::1/128                 scram-sha-256#{tls_only_reject}
 
 # Allow replication connection using special replication user for
 # HA standbys

@@ -251,6 +251,17 @@ RSpec.describe PostgresServer do
       expect(postgres_server.configure_hash[:strict_overcommit]).to be false
     end
 
+    it "sets tls_only when the postgres_tls_only flag is true" do
+      expect(postgres_server.configure_hash[:tls_only]).to be false
+      resource.project.set_ff_postgres_tls_only(true)
+      expect(postgres_server.configure_hash[:tls_only]).to be true
+    end
+
+    it "sets tls_only when the resource has the tls_only semaphore" do
+      resource.incr_tls_only
+      expect(postgres_server.configure_hash[:tls_only]).to be true
+    end
+
     it "passes ubicloud.shared_memory_percent through to the guest config" do
       allow(postgres_server.vm).to receive(:memory_gib).and_return(32)
       resource.update(user_config: {"ubicloud.shared_memory_percent" => "50", "work_mem" => "32MB"})
