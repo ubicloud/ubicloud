@@ -234,7 +234,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-              name: vpc_name, attachment_target: vpc_target,
+              name: vpc_name, attachment_target: "https://www.googleapis.com/compute/v1/#{vpc_target}",
             ),
           ]),
       )
@@ -281,7 +281,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
     end
 
     it "naps when add_association raises AlreadyExistsError but our VPC is not associated" do
-      other_target = "projects/test-gcp-project/global/networks/some-other-vpc"
+      other_target = "https://www.googleapis.com/compute/v1/projects/other-project/global/networks/#{vpc_name}"
       expect(nfp_client).to receive(:get).and_return(
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name),
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
@@ -304,7 +304,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-              name: vpc_name, attachment_target: vpc_target,
+              name: vpc_name, attachment_target: "https://www.googleapis.com/compute/v1/#{vpc_target}",
             ),
           ]),
       )
@@ -480,7 +480,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
               name: vpc_name,
-              attachment_target: vpc_target,
+              attachment_target: "https://www.googleapis.com/compute/v1/#{vpc_target}",
             ),
           ],
         ),
