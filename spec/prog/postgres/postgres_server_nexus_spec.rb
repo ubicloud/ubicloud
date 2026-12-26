@@ -3144,27 +3144,14 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       @standby_nx = create_standby_nexus
     end
 
-    it "hops to prepare_taking_over when representative server is in wait_in_fence state" do
+    it "hops to verify_planned_take_over when representative server is in wait_in_fence state" do
       postgres_server.strand.update(label: "wait_in_fence")
-      expect { @standby_nx.wait_fencing_of_old_primary }.to hop("prepare_taking_over")
+      expect { @standby_nx.wait_fencing_of_old_primary }.to hop("verify_planned_take_over")
     end
 
     it "naps when representative server is not in wait_in_fence state" do
       postgres_server.strand.update(label: "fence")
       expect { @standby_nx.wait_fencing_of_old_primary }.to nap(1)
-    end
-
-    it "falls back to unplanned failover when deadline has passed" do
-      postgres_server.strand.update(label: "fence")
-      refresh_frame(@standby_nx, new_values: {"deadline_at" => (Time.now - 1).to_s, "deadline_target" => "wait"})
-      expect { @standby_nx.wait_fencing_of_old_primary }.to hop("wait_representative_lockout")
-      expect(Semaphore.where(strand_id: postgres_server.id, name: "lockout").count).to eq(1)
-    end
-
-    it "falls back to unplanned failover at once when the primary is down" do
-      postgres_server.strand.update(label: "unavailable")
-      expect { @standby_nx.wait_fencing_of_old_primary }.to hop("wait_representative_lockout")
-      expect(Semaphore.where(strand_id: postgres_server.id, name: "lockout").count).to eq(1)
     end
   end
 

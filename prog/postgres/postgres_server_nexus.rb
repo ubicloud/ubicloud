@@ -148,6 +148,26 @@ class Prog::Postgres::PostgresServerNexus < Prog::Base
     end
   end
 
+  def leave_if_down
+    yield
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS
+    incr_checkup
+    leave_label_for_outage
+    raise
+  end
+
+  def return_from_fence
+    postgres_server.set_autostart(true)
+    decr_unfence
+    decr_fence
+    incr_configure
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS
+    raise if vm.sshable.available?
+
+    register_deadline("wait", 5 * 60, message: "become available")
+    hop_unavailable
+  end
+
   label def start
     incr_initial_provisioning unless initial_provisioning_set?
     nap 60 unless vm.provisioned_at
@@ -745,6 +765,10 @@ SQL
   label def wait
     decr_initial_provisioning
 
+    when_unfence_set? do
+      return_from_fence
+    end
+
     when_fence_set? do
       hop_fence
     end
@@ -931,6 +955,13 @@ SQL
       hop_lockout
     end
 
+    when_unfence_set? do
+      leave_if_down { vm.sshable.cmd("sudo systemctl start postgres-metrics.timer") }
+      decr_unfence
+      incr_configure
+      hop_wait
+    end
+
     # Use multiple checkpoints so the final shutdown checkpoint is
     # brief.
     #
@@ -950,9 +981,11 @@ SQL
     # smaller incremental WAL record. This short-term slowdown (a few
     # minutes at worst) and increased WAL volume are accepted in order
     # to avoid stopping all workloads for a long shutdown checkpoint.
-    postgres_server.run_query("CHECKPOINT; CHECKPOINT; CHECKPOINT;")
-    postgres_server.vm.sshable.cmd("sudo postgres/bin/lockout :version", version:)
-    postgres_server.vm.sshable.cmd("sudo systemctl stop postgres-metrics.timer")
+    leave_if_down do
+      postgres_server.run_query("CHECKPOINT; CHECKPOINT; CHECKPOINT;")
+      postgres_server.vm.sshable.cmd("sudo postgres/bin/lockout :version", version:)
+      postgres_server.vm.sshable.cmd("sudo systemctl stop postgres-metrics.timer")
+    end
 
     hop_wait_fence_stop
   end
@@ -962,7 +995,7 @@ SQL
       hop_lockout
     end
 
-    case vm.sshable.d_check("stop_postgres")
+    case leave_if_down { vm.sshable.d_check("stop_postgres") }
     when "Succeeded"
       postgres_server.set_autostart(false)
       vm.sshable.d_clean("stop_postgres")
@@ -993,9 +1026,7 @@ SQL
     end
 
     when_unfence_set? do
-      postgres_server.set_autostart(true)
-      decr_unfence
-      postgres_server.incr_configure
+      return_from_fence
       postgres_server.incr_restart
       hop_wait
     end
@@ -1081,7 +1112,7 @@ SQL
       resource.page_failover_blocked("#{postgres_server.ubid} is forced to take over, but has to wait for #{rival.ubid}, which is taking over already, to succeed or to be given up")
       nap 1
     end
-    hop_wait_representative_lockout unless old_primary.strand.this.get(:label) == "wait_locked_out"
+    hop_wait_representative_lockout unless ["wait_in_fence", "wait_locked_out"].include?(old_primary.strand.this.get(:label))
 
     decr_force_take_over
     delete_from_stack("take_over_blocked_since")
@@ -1125,6 +1156,7 @@ SQL
 
   label def lockout
     decr_lockout
+    decr_unfence
     self.locked_out = true
 
     resource.lockout_mechanisms.each do |mechanism|
@@ -1249,14 +1281,33 @@ SQL
 
   label def wait_fencing_of_old_primary
     representative_server = resource.representative_server
-    hop_prepare_taking_over if representative_server.strand.label == "wait_in_fence"
+    hop_verify_planned_take_over if representative_server.strand.label == "wait_in_fence"
 
-    if representative_server.strand.label == "unavailable" || (deadline_at && Time.now > Time.new(deadline_at.to_s))
-      representative_server.incr_lockout
-      hop_wait_representative_lockout
-    end
+    abort_planned_take_over("#{representative_server.ubid} became unavailable") if representative_server.strand.label == "unavailable"
+    abort_planned_take_over("#{representative_server.ubid} was not fenced in time") if deadline_at && Time.now > Time.new(deadline_at.to_s)
 
     nap 1
+  end
+
+  VERIFICATION_PATIENCE = 15
+
+  label def verify_planned_take_over
+    commit_take_over if postgres_server.read_replica? || postgres_server.version != resource.version
+
+    complete, reason = postgres_server.received_all_wal?(resource.representative_server)
+    commit_take_over if complete
+    self.take_over_blocked_since ||= Time.now.to_i
+    abort_planned_take_over(reason) if complete == false || Time.now.to_i - take_over_blocked_since > VERIFICATION_PATIENCE
+
+    nap 1
+  end
+
+  def abort_planned_take_over(reason)
+    old_primary = resource.representative_server
+    Clog.emit("Planned Postgres failover aborted", {planned_failover_aborted: {resource_ubid: resource.ubid, primary_ubid: old_primary.ubid, standby_ubid: postgres_server.ubid, reason:}})
+    resource.page_planned_failover_aborted(reason)
+    old_primary.incr_unfence
+    leave_take_over
   end
 
   label def promote_read_replica
@@ -1288,6 +1339,7 @@ SQL
 
   label def taking_over
     if postgres_server.read_replica?
+      resource.resolve_planned_failover_aborted_page
       resource.representative_server.update(is_representative: false)
       postgres_server.reload.update(is_representative: true, synchronization_status: "ready")
       resource.server_incr("configure_metrics", "configure_logs")
@@ -1301,6 +1353,7 @@ SQL
       resource.lock!
       delete_from_stack("promote_failing_since", "promote_requested")
       resource.resolve_failover_blocked_page
+      resource.resolve_planned_failover_aborted_page
       upgraded = postgres_server.version != resource.version
       resource.representative_server.update(is_representative: false, timeline_access: "fetch")
       resource.representative_server.incr_destroy

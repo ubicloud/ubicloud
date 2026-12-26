@@ -41,8 +41,13 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     psql = %(PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1')
     expect(nx.postgres_resource.servers.find { !it.is_representative }.vm.sshable).to receive(:_cmd)
       .with(/statement_timeout\\=3s psql -U postgres/, stdin: "SELECT pg_is_in_recovery(), pg_last_wal_receive_lsn(), GREATEST(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), (SELECT max(substr(name, 1, 8)) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$')", timeout: 5).and_return("t,0/1234567,0/1234567,00000001")
+    expect_streaming_candidate
     expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd)
       .with(psql, stdin: "SELECT slot_name, confirmed_flush_lsn, invalidation_reason FROM pg_replication_slots WHERE slot_type = 'logical' AND failover").and_return("")
+  end
+
+  def expect_streaming_candidate(lag = "80\n")
+    expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_wal_lsn_diff.*"state" = 'streaming'/).and_return(lag)
   end
 
   def create_server(vm_host_data_center: "default-dc", timeline: self.timeline, resource: pg, is_representative: false, version: nil, image_family: nil, subnet_az: nil, zone_suffix: nil, upgrade_candidate: false)
@@ -473,7 +478,8 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       standby_from_assoc = nx.postgres_resource.servers.find { !it.is_representative }
       expect(standby_from_assoc.vm.sshable).to receive(:_cmd).and_return("t,0/1234567,0/1234567,00000001")
       representative = nx.postgres_resource.representative_server
-      expect(representative.vm.sshable).to receive(:_cmd).and_return("")
+      expect_streaming_candidate
+      expect(representative.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /slot_type = 'logical'/).and_return("")
       expect { nx.recycle_representative_server }.to nap(60)
       expect(standby.planned_take_over_set?(cached: false)).to be true
       expect(standby.hold_lockout_set?(cached: false)).to be false
@@ -519,7 +525,8 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       standby_from_assoc = nx.postgres_resource.servers.find { !it.is_representative }
       expect(standby_from_assoc.vm.sshable).to receive(:_cmd).and_return("t,0/1234567,0/1234567,00000001")
       representative = nx.postgres_resource.representative_server
-      expect(representative.vm.sshable).to receive(:_cmd).and_return("")
+      expect_streaming_candidate
+      expect(representative.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /slot_type = 'logical'/).and_return("")
       expect { nx.recycle_representative_server }.to nap(60)
       expect(standby.switch_timeline_on_promote_set?(cached: false)).to be true
     end

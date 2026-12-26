@@ -93,4 +93,13 @@ RSpec.describe "Switch to an upgraded Postgres server" do # rubocop:disable RSpe
       expect_switch
     end
   end
+
+  it "is not held up by a change of the configuration or the size during the upgrade" do
+    run_strands { Strand[converge.id].label == "upgrade_standby" }
+    postgres_server.incr_configure
+    postgres_server.incr_restart
+    postgres_resource.update(target_vm_size: "standard-4")
+    run_strands { candidate.reload.is_representative }
+    expect(postgres_server.unfence_set?(cached: false)).to be false
+  end
 end

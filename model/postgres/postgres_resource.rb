@@ -526,6 +526,14 @@ class PostgresResource < Sequel::Model
     Page.from_tag_parts("PGFailoverBlocked", id)&.incr_resolve
   end
 
+  def page_planned_failover_aborted(reason)
+    Prog::PageNexus.assemble("#{ubid} planned failover was aborted: #{reason}", ["PGPlannedFailoverAborted", id], ubid, resource_id: id, severity: "warning")
+  end
+
+  def resolve_planned_failover_aborted_page
+    Page.from_tag_parts("PGPlannedFailoverAborted", id)&.incr_resolve
+  end
+
   def server_incr(*semaphores)
     server_ids = servers.map(&:id)
     semaphores.map do

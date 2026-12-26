@@ -547,6 +547,7 @@ RSpec.describe PostgresServer do
 
     it "logs error when no suitable standby found" do
       expect(postgres_server).to receive(:is_representative).and_return(true)
+      Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait")
       expect(postgres_server).to receive(:failover_target).with(mode: "planned").and_return(nil)
       expect(Clog).to receive(:emit).with("No suitable standby found for failover", instance_of(Hash))
       expect(postgres_server.trigger_failover(mode: "planned")).to be false
@@ -557,6 +558,7 @@ RSpec.describe PostgresServer do
         timeline:, resource_id: resource.id, vm_id: create_hosted_vm(project, private_subnet, "standby").id,
         synchronization_status: "ready", timeline_access: "fetch", version: "16",
       )
+      Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait")
       expect(postgres_server).to receive(:failover_target).with(mode: "planned").and_return(standby)
       expect(standby).to receive(:incr_planned_take_over)
       expect(postgres_server.trigger_failover(mode: "planned")).to be true
@@ -567,6 +569,7 @@ RSpec.describe PostgresServer do
         timeline:, resource_id: resource.id, vm_id: create_hosted_vm(project, private_subnet, "standby-switch").id,
         synchronization_status: "ready", timeline_access: "fetch", version: "16",
       )
+      Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait")
       expect(postgres_server).to receive(:failover_target).with(mode: "planned").and_return(standby)
       expect(standby).to receive(:incr_switch_timeline_on_promote)
       expect(standby).to receive(:incr_planned_take_over)
@@ -1008,6 +1011,7 @@ RSpec.describe PostgresServer do
 
       it "does not page for a planned failover that has to wait" do
         add_standby("s1", "1/10,1/10")
+        postgres_server.strand.update(label: "wait_in_fence")
         expect(failover_target(mode: "planned")).to be_nil
         expect(blocked_page).to be_nil
       end
@@ -1040,7 +1044,7 @@ RSpec.describe PostgresServer do
         ["", "slot1,1/5\n"].each do |synced|
           server = described_class[postgres_server.id]
           server.resource.representative_server
-          expect(server.vm.sshable).to receive(:_cmd).and_return(slots)
+          expect(server.vm.sshable).to receive(:_cmd).and_return("0\n", slots).twice
           expect(server.resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).and_return("t,1/5,1/5,00000001\n", synced).twice
           expect(server.failover_target(mode: "planned")&.id).to eq((standby.id unless synced.empty?))
         end

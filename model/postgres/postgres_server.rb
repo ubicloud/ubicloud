@@ -297,6 +297,11 @@ class PostgresServer < Sequel::Model
       return false
     end
 
+    if mode == "planned" && !ready_for_planned_failover?
+      Clog.emit("Planned failover waiting for the primary to settle", {ubid:, label: strand.label})
+      return false
+    end
+
     unless (standby = failover_target(mode:))
       Clog.emit("No suitable standby found for failover", {ubid:})
       return false
@@ -306,6 +311,12 @@ class PostgresServer < Sequel::Model
     standby.incr_hold_lockout if lockout
     standby.send(:"incr_#{mode}_take_over")
     true
+  end
+
+  def ready_for_planned_failover?
+    return !unfence_set? if strand.label == "wait_in_fence"
+
+    strand.label == "wait" && !unfence_set? && !restart_set? && !configure_set?
   end
 
   def display_state
@@ -440,6 +451,11 @@ class PostgresServer < Sequel::Model
         Clog.emit("Planned failover waiting for physical slot ready", {ubid:, standby_count: candidates.count})
       end
       candidates = ready
+
+      if candidates.any? && strand.label != "wait_in_fence"
+        candidates = candidates.select { follows_closely?(it) }
+        Clog.emit("Planned failover waiting for a streaming standby", {ubid:}) if candidates.empty?
+      end
     end
 
     if candidates.empty?
@@ -505,6 +521,36 @@ class PostgresServer < Sequel::Model
 
   def can_take_over_unplanned?
     ["wait", "wait_synchronization"].include?(strand.label) && (read_replica? || synchronization_status == "ready")
+  end
+
+  PLANNED_FAILOVER_MAX_LAG_BYTES = 80 * 1024 * 1024
+
+  def follows_closely?(standby)
+    lag = run_query(DB[:pg_stat_replication].where(application_name: standby.ubid, state: "streaming").select(Sequel.function(:pg_wal_lsn_diff, Sequel.function(:pg_current_wal_lsn), :flush_lsn).as(:lag)))
+    !lag.empty? && Float(lag) <= PLANNED_FAILOVER_MAX_LAG_BYTES
+  end
+
+  def received_all_wal?(fenced_primary)
+    control_data = fenced_primary.control_data
+    end_lsn = control_data[/^Latest checkpoint location: +(\h+\/\h+)$/, 1] if control_data[CLUSTER_STATE_RE, 1] == "shut down"
+    return [false, "#{fenced_primary.ubid} was not shut down cleanly"] unless end_lsn
+
+    position = wal_position
+    return [nil, "cannot read the position of #{ubid}"] unless position
+
+    lsn = position.split("/", 2).last
+    complete = lsn_diff(lsn, end_lsn) > 0
+    Clog.emit("Compared a standby with a fenced primary", {standby_after_fence: {ubid:, lsn:, primary_ubid: fenced_primary.ubid, primary_checkpoint_lsn: end_lsn, complete:}})
+    [complete, ("#{ubid} received WAL up to #{lsn}, but #{fenced_primary.ubid} was shut down at #{end_lsn}" unless complete)]
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to compare a standby with a fenced primary", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+    [nil, "cannot read where #{fenced_primary.ubid} was shut down"]
+  end
+
+  CLUSTER_STATE_RE = /^Database cluster state: +(.+)$/
+
+  def control_data
+    vm.sshable.cmd("sudo -u postgres /usr/lib/postgresql/:version/bin/pg_controldata -D /dat/:version/data", version:, timeout: 15)
   end
 
   MAX_ASYNC_FAILOVER_LOSS_BYTES = 80 * 1024 * 1024 # ~5 WAL files
@@ -896,8 +942,7 @@ class PostgresServer < Sequel::Model
   def stopped_in_recovery?
     return false unless postgres_stopped?
 
-    control_data = vm.sshable.cmd("sudo -u postgres /usr/lib/postgresql/:version/bin/pg_controldata -D /dat/:version/data", version:, timeout: 15)
-    ["in archive recovery", "shut down in recovery"].include?(control_data[/^Database cluster state: +(.+)$/, 1])
+    ["in archive recovery", "shut down in recovery"].include?(control_data[CLUSTER_STATE_RE, 1])
   rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
     Clog.emit("Failed to check whether a standby was promoted", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
     false
@@ -1222,7 +1267,7 @@ class PostgresServer < Sequel::Model
   REPLICA_LAG_HARD_THRESHOLD_BYTES = 10 * 1024 * 1024 * 1024
   REPLICA_LAG_TIME_THRESHOLD_BYTES = 8 * 1024
   REPLICA_LAG_THRESHOLD_SECONDS = 15 * 60
-  FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout", "verify_take_over"].freeze
+  FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "verify_planned_take_over", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout", "verify_take_over"].freeze
   TAKE_OVER_COMMITTED_LABELS = ["prepare_taking_over", "taking_over", "lockout", "wait_lockout_attempt"].freeze
   CATCH_UP_LABELS = ["wait_catch_up", "wait_synchronization"].freeze
   FENCE_LABELS = ["fence", "wait_fence_stop", "wait_in_fence", "wait_locked_out"].freeze
