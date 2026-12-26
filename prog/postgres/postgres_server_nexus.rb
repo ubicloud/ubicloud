@@ -905,9 +905,11 @@ SQL
     hop_wait_lockout_attempt
   end
 
+  HARD_LOCKOUT_MECHANISMS = %w[pg_stop host_routing detach_nic delete_nic].freeze
+
   label def wait_lockout_attempt
     reaper = lambda do |child|
-      if child.exitval == "lockout_succeeded"
+      if child.exitval["outcome"] == Prog::Postgres::PostgresLockout::FENCED && HARD_LOCKOUT_MECHANISMS.include?(child.exitval["mechanism"])
         self.lockout_succeeded = true
       end
     end

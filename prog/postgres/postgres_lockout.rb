@@ -3,13 +3,24 @@
 class Prog::Postgres::PostgresLockout < Prog::Base
   subject_is :postgres_server
   frame_reader :mechanism
+  frame_accessor :nic_removal_checks
+
+  FENCED = "fenced"
+  FAILED = "failed"
 
   label def start
-    send("lockout_with_#{mechanism}")
-    Clog.emit("Fenced unresponsive primary", {fenced_unresponsive_primary: {server_ubid: postgres_server.ubid, mechanism:}})
-    pop "lockout_succeeded"
-  rescue *Sshable::SSH_CONNECTION_ERRORS, Sshable::SshError, Aws::EC2::Errors::ServiceError, Google::Cloud::Error
-    pop "lockout_failed"
+    outcome = begin
+      send("lockout_with_#{mechanism}")
+    rescue *Sshable::SSH_CONNECTION_ERRORS, Sshable::SshError, Aws::EC2::Errors::ServiceError, Google::Cloud::Error => ex
+      Clog.emit("Postgres lockout attempt failed", Util.exception_to_hash(ex, into: {postgres_lockout_failed: {server_ubid: postgres_server.ubid, mechanism:}}))
+      FAILED
+    end
+
+    if outcome == FENCED
+      Clog.emit("Fenced unresponsive primary", {fenced_unresponsive_primary: {server_ubid: postgres_server.ubid, mechanism:}})
+    end
+
+    pop({"mechanism" => mechanism, "outcome" => outcome})
   end
 
   def lockout_with_pg_stop
@@ -18,6 +29,7 @@ class Prog::Postgres::PostgresLockout < Prog::Base
       version: postgres_server.version,
       timeout: 15,
     )
+    FENCED
   end
 
   def lockout_with_hba
@@ -26,6 +38,7 @@ class Prog::Postgres::PostgresLockout < Prog::Base
       version: postgres_server.version,
       timeout: 15,
     )
+    FENCED
   end
 
   def lockout_with_host_routing
@@ -33,16 +46,24 @@ class Prog::Postgres::PostgresLockout < Prog::Base
       "timeout 10 sudo ip link set :interface down", interface: "vetho#{postgres_server.vm.inhost_name}",
       timeout: 15,
     )
+    FENCED
   end
 
   def lockout_with_detach_nic
     client = postgres_server.vm.location.location_credential_aws.client
-    attachment = client.describe_network_interfaces(
-      network_interface_ids: [postgres_server.vm.user_nic.nic_aws_resource.network_interface_id],
-    ).network_interfaces.first.attachment
-    return if attachment.nil? || %w[detaching detached].include?(attachment.status)
+    attachment = client.describe_network_interfaces(network_interface_ids: [postgres_server.vm.user_nic.nic_aws_resource.network_interface_id]).network_interfaces.first.attachment
+    return FENCED if attachment.nil? || attachment.status == "detached"
+    return FAILED unless await_nic_removal?
 
-    client.detach_network_interface(attachment_id: attachment.attachment_id, force: true)
+    client.detach_network_interface(attachment_id: attachment.attachment_id, force: true) unless attachment.status == "detaching"
+    nap 1
+  end
+
+  MAX_NIC_REMOVAL_CHECKS = 30
+
+  def await_nic_removal?
+    self.nic_removal_checks = nic_removal_checks.to_i + 1
+    nic_removal_checks <= MAX_NIC_REMOVAL_CHECKS
   end
 
   def lockout_with_delete_nic
@@ -50,8 +71,11 @@ class Prog::Postgres::PostgresLockout < Prog::Base
     credential = vm.location.location_credential_gcp
     client = credential.compute_client
     request = {project: credential.project_id, zone: "#{vm.location.name.delete_prefix("gcp-")}-#{vm.vm_gcp_resource.location_az.az}", instance: vm.name}
-    return if client.get(**request).network_interfaces.none? { it.name == GcpDualNicNetplan::USER_NIC_NAME }
+    return FENCED if client.get(**request).network_interfaces.none? { it.name == GcpDualNicNetplan::USER_NIC_NAME }
+
+    return FAILED unless await_nic_removal?
 
     client.delete_network_interface(**request, network_interface_name: GcpDualNicNetplan::USER_NIC_NAME, request_id: strand.id)
+    nap 1
   end
 end

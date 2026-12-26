@@ -1902,19 +1902,33 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect { nx.wait_lockout_attempt }.to nap(0.5)
     end
 
-    it "updates stack when a child exits with lockout_succeeded and hops to wait_locked_out" do
-      Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => "pg_stop"}])
-      child2 = Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => "hba"}])
-      child2.update(exitval: Sequel.pg_jsonb_wrap("lockout_succeeded"))
+    def add_lockout_child(mechanism, outcome = nil)
+      child = Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"subject_id" => server.id, "mechanism" => mechanism}])
+      child.update(exitval: Sequel.pg_jsonb_wrap({"mechanism" => mechanism, "outcome" => outcome})) if outcome
+      child
+    end
+
+    it "hops to wait_locked_out as soon as one mechanism fenced the server, without waiting for the others" do
+      add_lockout_child("host_routing")
+      child = add_lockout_child("pg_stop")
+      child_nx = Prog::Postgres::PostgresLockout.new(child)
+      expect(child_nx.postgres_server.vm.sshable).to receive(:_cmd).with("timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", timeout: 15).and_return("")
+      expect { child_nx.start }.to exit({"mechanism" => "pg_stop", "outcome" => "fenced"})
+      child.update(exitval: Sequel.pg_jsonb_wrap({"mechanism" => "pg_stop", "outcome" => "fenced"}))
       expect { nx.wait_lockout_attempt }.to hop("wait_locked_out")
+      expect(Strand.where(parent_id: st.id).select_map(:exitval)).to eq([nil])
+    end
+
+    it "does not take the hba mechanism alone as a fence" do
+      add_lockout_child("host_routing")
+      add_lockout_child("hba", "fenced")
+      expect { nx.wait_lockout_attempt }.to nap(0.5)
     end
 
     it "hops to wait_locked_out when all children complete without success" do
       Strand.create(parent_id: st.id, prog: "Postgres::Restart", label: "start", stack: [{}])
-      child1 = Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => "pg_stop"}])
-      child2 = Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => "hba"}])
-      child1.update(exitval: Sequel.pg_jsonb_wrap("lockout_failed"))
-      child2.update(exitval: Sequel.pg_jsonb_wrap("lockout_failed"))
+      add_lockout_child("pg_stop", "failed")
+      add_lockout_child("hba", "failed")
       expect { nx.wait_lockout_attempt }.to hop("wait_locked_out")
     end
   end

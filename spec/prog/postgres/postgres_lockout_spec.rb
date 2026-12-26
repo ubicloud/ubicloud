@@ -24,48 +24,26 @@ RSpec.describe Prog::Postgres::PostgresLockout do
   }
 
   describe "#start" do
-    it "uses the appropriate lockout mechanism" do
-      ["pg_stop", "hba", "host_routing", "detach_nic"].each do |mechanism|
+    it "reports which mechanism fenced the server" do
+      expect(sshable).to receive(:_cmd).with("timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", timeout: 15).and_return("")
+      expect(sshable).to receive(:_cmd).with("timeout 10 sudo postgres/bin/lockout-hba 18", timeout: 15).and_return("")
+      ["pg_stop", "hba"].each do |mechanism|
         refresh_frame(nx, new_frame: {"mechanism" => mechanism})
-        expect(nx).to receive("lockout_with_#{mechanism}").and_return(true)
         expect(Clog).to receive(:emit).with("Fenced unresponsive primary", {fenced_unresponsive_primary: {server_ubid: server.ubid, mechanism:}})
-        expect { nx.start }.to exit({"msg" => "lockout_succeeded"})
+        expect { nx.start }.to exit({"mechanism" => mechanism, "outcome" => "fenced"})
       end
     end
 
-    it "returns false for failed lockout" do
+    it "reports a failure if the server cannot be reached or an attempt is refused" do
       refresh_frame(nx, new_frame: {"mechanism" => "pg_stop"})
-      expect(sshable).to receive(:_cmd).with(
-        "timeout 10 sudo pg_ctlcluster 18 main stop -m immediate",
-        timeout: 15,
-      ).and_raise(Sshable::SshError.new("", "", "", "", ""))
-      expect { nx.start }.to exit({"msg" => "lockout_failed"})
-    end
-
-    it "returns false for AWS API failures" do
-      refresh_frame(nx, new_frame: {"mechanism" => "detach_nic"})
-      expect(nx).to receive(:lockout_with_detach_nic).and_raise(Aws::EC2::Errors::ServiceError.new(nil, "boom"))
-      expect { nx.start }.to exit({"msg" => "lockout_failed"})
-    end
-  end
-
-  describe "#lockout_with_pg_stop" do
-    it "stops postgres and returns true on success" do
-      expect(sshable).to receive(:_cmd).with(
-        "timeout 10 sudo pg_ctlcluster 18 main stop -m immediate",
-        timeout: 15,
-      ).and_return(true)
-      expect { nx.lockout_with_pg_stop }.not_to raise_error
-    end
-  end
-
-  describe "#lockout_with_hba" do
-    it "applies lockout pg_hba.conf and returns true on success" do
-      expect(sshable).to receive(:_cmd).with(
-        "timeout 10 sudo postgres/bin/lockout-hba 18",
-        timeout: 15,
-      ).and_return(true)
-      expect { nx.lockout_with_hba }.not_to raise_error
+      [
+        Sshable::SshError.new("", "", "", 1, nil), Errno::ECONNREFUSED.new,
+        Aws::EC2::Errors::ServiceError.new(nil, "boom"), Google::Cloud::UnavailableError.new("boom"),
+      ].each do |error|
+        expect(sshable).to receive(:_cmd).and_raise(error)
+        expect(Clog).to receive(:emit).with("Postgres lockout attempt failed", hash_including(postgres_lockout_failed: {server_ubid: server.ubid, mechanism: "pg_stop"})).and_call_original
+        expect { nx.start }.to exit({"mechanism" => "pg_stop", "outcome" => "failed"})
+      end
     end
   end
 
@@ -78,12 +56,12 @@ RSpec.describe Prog::Postgres::PostgresLockout do
       allow(server.vm).to receive(:vm_host).and_return(vm_host)
     end
 
-    it "applies lockout host routing and returns true on success" do
+    it "takes the interface of the VM down on its host" do
       expect(vm_host_sshable).to receive(:_cmd).with(
         "timeout 10 sudo ip link set vetho#{server.vm.inhost_name} down",
         timeout: 15,
-      ).and_return(true)
-      expect { nx.lockout_with_host_routing }.not_to raise_error
+      ).and_return("")
+      expect(nx.lockout_with_host_routing).to eq("fenced")
     end
   end
 
@@ -104,24 +82,37 @@ RSpec.describe Prog::Postgres::PostgresLockout do
       allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 3).and_return(ec2_client)
     end
 
-    it "looks up the attachment id and detaches the tracked ENI" do
-      ec2_client.stub_responses(:describe_network_interfaces, network_interfaces: [{network_interface_id: "eni-abc", attachment: {attachment_id: "eni-attach-123"}}])
-      expect(ec2_client).to receive(:detach_network_interface).with(attachment_id: "eni-attach-123", force: true).and_call_original
-      expect { aws_nx.lockout_with_detach_nic }.not_to raise_error
+    def stub_attachment(attachment)
+      ec2_client.stub_responses(:describe_network_interfaces, network_interfaces: [{network_interface_id: "eni-abc", attachment:}])
     end
 
-    it "exits with lockout_succeeded without detaching an already detached ENI" do
+    it "detaches the tracked ENI, and reports the server fenced only once AWS reports it detached" do
+      refresh_frame(aws_nx, new_frame: {"mechanism" => "detach_nic"})
+      stub_attachment({attachment_id: "eni-attach-123", status: "attached"})
+      expect(ec2_client).to receive(:detach_network_interface).with(attachment_id: "eni-attach-123", force: true).once.and_call_original
+      expect { aws_nx.start }.to nap(1)
+
+      stub_attachment({attachment_id: "eni-attach-123", status: "detaching"})
+      expect { aws_nx.start }.to nap(1)
+
+      stub_attachment({attachment_id: "eni-attach-123", status: "detached"})
+      expect { aws_nx.start }.to exit({"mechanism" => "detach_nic", "outcome" => "fenced"})
+    end
+
+    it "gives up on a detachment that does not take effect, so that the next attempt asks again" do
+      refresh_frame(aws_nx, new_frame: {"mechanism" => "detach_nic", "nic_removal_checks" => 30})
+      ["attached", "detaching"].each do |status|
+        stub_attachment({attachment_id: "eni-attach-123", status:})
+        expect(ec2_client).not_to receive(:detach_network_interface)
+        expect { aws_nx.start }.to exit({"mechanism" => "detach_nic", "outcome" => "failed"})
+      end
+    end
+
+    it "reports the server fenced without detaching an already detached ENI" do
       refresh_frame(aws_nx, new_frame: {"mechanism" => "detach_nic"})
       ec2_client.stub_responses(:describe_network_interfaces, network_interfaces: [{network_interface_id: "eni-abc"}])
       expect(ec2_client).not_to receive(:detach_network_interface)
-      expect { aws_nx.start }.to exit({"msg" => "lockout_succeeded"})
-    end
-
-    it "exits with lockout_succeeded without detaching an ENI that is being detached" do
-      refresh_frame(aws_nx, new_frame: {"mechanism" => "detach_nic"})
-      ec2_client.stub_responses(:describe_network_interfaces, network_interfaces: [{network_interface_id: "eni-abc", attachment: {attachment_id: "eni-attach-123", status: "detaching"}}])
-      expect(ec2_client).not_to receive(:detach_network_interface)
-      expect { aws_nx.start }.to exit({"msg" => "lockout_succeeded"})
+      expect { aws_nx.start }.to exit({"mechanism" => "detach_nic", "outcome" => "fenced"})
     end
   end
 
@@ -152,21 +143,30 @@ RSpec.describe Prog::Postgres::PostgresLockout do
       v1::Instance.new(network_interfaces: nic_names.map { v1::NetworkInterface.new(name: it) })
     end
 
-    it "deletes the Dynamic NIC with the strand id as request id" do
+    it "deletes the Dynamic NIC with the strand id as request id, and reports the server fenced once it is gone" do
       expect(compute).to receive(:get).with(**request).and_return(instance_with("nic0", "nic0.2"))
       expect(compute).to receive(:delete_network_interface).with(**request, network_interface_name: "nic0.2", request_id: gcp_nx.strand.id)
-      expect { gcp_nx.start }.to exit({"msg" => "lockout_succeeded"})
+      expect { gcp_nx.start }.to nap(1)
+      expect(compute).to receive(:get).with(**request).and_return(instance_with("nic0"))
+      expect { gcp_nx.start }.to exit({"mechanism" => "delete_nic", "outcome" => "fenced"})
     end
 
-    it "exits with lockout_succeeded without deleting a Dynamic NIC that is gone" do
+    it "gives up on a deletion that does not take effect, so that the next attempt uses a new request id" do
+      refresh_frame(gcp_nx, new_values: {"nic_removal_checks" => 30})
+      expect(compute).to receive(:get).with(**request).and_return(instance_with("nic0", "nic0.2"))
+      expect(compute).not_to receive(:delete_network_interface)
+      expect { gcp_nx.start }.to exit({"mechanism" => "delete_nic", "outcome" => "failed"})
+    end
+
+    it "reports the server fenced without deleting a Dynamic NIC that is gone" do
       expect(compute).to receive(:get).with(**request).and_return(instance_with("nic0"))
       expect(compute).not_to receive(:delete_network_interface)
-      expect { gcp_nx.start }.to exit({"msg" => "lockout_succeeded"})
+      expect { gcp_nx.start }.to exit({"mechanism" => "delete_nic", "outcome" => "fenced"})
     end
 
-    it "exits with lockout_failed on a Google API error" do
+    it "reports a failure on a Google API error" do
       expect(compute).to receive(:get).with(**request).and_raise(Google::Cloud::UnavailableError.new("boom"))
-      expect { gcp_nx.start }.to exit({"msg" => "lockout_failed"})
+      expect { gcp_nx.start }.to exit({"mechanism" => "delete_nic", "outcome" => "failed"})
     end
   end
 end
