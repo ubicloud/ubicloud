@@ -2091,6 +2091,30 @@ RSpec.describe Clover, "postgres" do
         expect(response_body["items"][1]["key"]).to eq("basebackups_005/backup2_backup_stop_sentinel.json")
       end
 
+      it "fails instead of returning an empty list when backups cannot be listed" do
+        create_minio_cluster_for_blob_storage
+        client = instance_double(Minio::Client)
+        expect(client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused"))
+        expect(Minio::Client).to receive(:new).and_return(client)
+        pg.timeline.strand.update(label: "wait")
+
+        get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/backup"
+
+        expect(last_response).to have_api_error(503, "Backups cannot be listed at the moment. Please try again later.")
+      end
+
+      it "returns empty list while the bucket is yet to be created" do
+        create_minio_cluster_for_blob_storage
+        client = instance_double(Minio::Client)
+        expect(client).to receive(:list_objects).and_raise(RuntimeError.new("The specified bucket does not exist"))
+        expect(Minio::Client).to receive(:new).and_return(client)
+
+        get "/project/#{project.ubid}/location/#{pg.display_location}/postgres/#{pg.name}/backup"
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)).to eq({"items" => [], "count" => 0})
+      end
+
       it "returns empty list when no backups exist" do
         create_minio_cluster_for_blob_storage
         expect(Minio::Client).to receive(:new).and_return(instance_double(Minio::Client, list_objects: [])).at_least(:once)

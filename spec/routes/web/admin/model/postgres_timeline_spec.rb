@@ -32,6 +32,18 @@ RSpec.describe CloverAdmin, "PostgresTimeline" do
     expect(page).to have_content("2020-02-29")
   end
 
+  it "displays that backups could not be listed" do
+    mc = create_minio_cluster
+    allow(Config).to receive(:postgres_service_project_id).and_return(mc.project_id)
+    client = instance_double(Minio::Client)
+    expect(client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused"))
+    expect(Minio::Client).to receive(:new).and_return(client)
+
+    visit "/model/PostgresTimeline/#{@instance.ubid}"
+    expect(page.status_code).to eq 200
+    expect(page).to have_content("Backups (could not be listed)")
+  end
+
   it "displays no data available when there are no backups" do
     mc = create_minio_cluster
     allow(Config).to receive(:postgres_service_project_id).and_return(mc.project_id)

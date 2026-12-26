@@ -754,7 +754,13 @@ class Clover
       r.get api?, "backup" do
         authorize("Postgres:view", pg)
 
-        backups = pg.timeline.backups.map do |backup|
+        timeline = pg.timeline
+        backups = timeline.known_backups
+        unless backups || timeline.setting_up_blob_storage?
+          raise CloverError.new(503, "ServiceUnavailable", "Backups cannot be listed at the moment. Please try again later.")
+        end
+
+        backups = backups.to_a.map do |backup|
           {
             key: backup.key,
             last_modified: backup.last_modified.utc.iso8601,

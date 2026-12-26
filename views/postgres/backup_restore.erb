@@ -1,6 +1,6 @@
 <% min_date = @pg.timeline.earliest_restore_time
 max_date = @pg.timeline.latest_restore_time
-backups = @pg.timeline.backups %>
+backups = @pg.timeline.known_backups %>
 
 <section id="pg-fork">
   <% if min_date && max_date > min_date %>
@@ -26,7 +26,9 @@ backups = @pg.timeline.backups %>
     <% end %>
   <% else %>
     <p>
-      <% if backups.count > 0 %>
+      <% if backups.nil? %>
+        Backups cannot be listed at the moment. Try again in a few minutes.
+      <% elsif backups.count > 0 %>
         Point-in-time restore is not available yet. The restore window opens a few minutes after the first backup
         completes.
       <% else %>
@@ -106,7 +108,7 @@ backups = @pg.timeline.backups %>
   </section>
 <% end %>
 
-<% if backups.count > 0 %>
+<% if backups&.any? %>
   <section>
     <div class="section-header">
       <h3>Backups</h3>

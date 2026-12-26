@@ -366,10 +366,11 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
     it "lets a leaderless, backup-less, old timeline reach self-destruct through wait_leader" do
       create_minio_cluster
       mock_minio_client(list_objects: [])
-      postgres_timeline.update(created_at: Time.now - 11 * 24 * 60 * 60)
       expect(PostgresServer[timeline_id: postgres_timeline.id]).to be_nil
 
       expect { nx.wait_leader }.to hop("wait")
+      expect { nx.wait }.to nap(20 * 60)
+      nx.unreferenced_since -= 11 * 24 * 60 * 60
       expect { nx.wait }.to hop("destroy")
     end
   end
@@ -381,12 +382,51 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       server = create_postgres_server(resource:, timeline: postgres_timeline)
       server.strand.update(label: "wait")
       server.destroy
-      postgres_timeline.update(created_at: Time.now - 11 * 24 * 60 * 60)
 
       mock_minio_client(list_objects: [])
 
+      expect { nx.wait }.to nap(20 * 60)
+      nx.unreferenced_since -= 11 * 24 * 60 * 60
+
       expect(Clog).to receive(:emit).with(/Self-destructing timeline/, postgres_timeline)
       expect { nx.wait }.to hop("destroy")
+    end
+
+    ["Connection refused", "The specified bucket does not exist"].each do |error|
+      it "does not self-destruct if backups cannot be listed: #{error}" do
+        create_minio_cluster
+        postgres_timeline.update(created_at: Time.now - 100 * 24 * 60 * 60)
+        refresh_frame(nx, new_values: {"unreferenced_since" => Time.now.to_i - 100 * 24 * 60 * 60})
+        client = mock_minio_client
+        expect(client).to receive(:list_objects).and_raise(RuntimeError.new(error)).at_least(:once)
+
+        nx.before_run
+        expect { nx.wait }.to nap(20 * 60)
+      end
+    end
+
+    it "does not self-destruct while a backup remains" do
+      create_minio_cluster
+      refresh_frame(nx, new_values: {"unreferenced_since" => Time.now.to_i - 100 * 24 * 60 * 60})
+      mock_minio_client(list_objects: [backup_fixture(days_ago: 1)])
+
+      expect { nx.wait }.to nap(20 * 60)
+    end
+
+    it "counts the days without a server from when the last one went away, not from creation" do
+      create_minio_cluster
+      resource = create_postgres_resource(project:, location_id:)
+      server = create_postgres_server(resource:, timeline: postgres_timeline, timeline_access: "fetch")
+      postgres_timeline.update(created_at: Time.now - 100 * 24 * 60 * 60)
+      refresh_frame(nx, new_values: {"unreferenced_since" => Time.now.to_i - 100 * 24 * 60 * 60})
+
+      expect { nx.wait }.to nap(20 * 60)
+      expect(nx.unreferenced_since).to be_nil
+      expect { nx.wait }.to nap(20 * 60)
+
+      server.destroy
+      expect { nx.wait }.to nap(20 * 60)
+      expect(nx.unreferenced_since).to be_within(5).of(Time.now.to_i)
     end
 
     it "hops to take_backup if backup is needed" do
@@ -518,6 +558,32 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
 
       nx.before_run
       expect(Semaphore.where(strand_id: page.id, name: "resolve").count).to eq(1)
+    end
+
+    it "pages about the listing, not about missing backups, while backups cannot be listed" do
+      create_minio_cluster
+      resource = create_postgres_resource(project:, location_id:)
+      create_postgres_server(resource:, timeline: postgres_timeline).strand.update(label: "wait")
+      postgres_timeline.update(created_at: Time.now - 7 * 60 * 60)
+      client = mock_minio_client
+      expect(client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused"))
+      expect(client).to receive(:list_objects).and_return([backup_fixture(days_ago: 1)])
+
+      nx.before_run
+      expect(Page.select_map([:tag, :severity])).to eq([["BackupListingFailed-#{postgres_timeline.id}", "warning"]])
+
+      nx.before_run
+      expect(Semaphore.where(strand_id: Page.first.id, name: "resolve").count).to eq(1)
+    end
+
+    it "does not page about the listing if there is no leader" do
+      create_minio_cluster
+      postgres_timeline.update(created_at: Time.now - 3 * 24 * 60 * 60)
+      client = mock_minio_client
+      expect(client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused"))
+
+      nx.before_run
+      expect(Page.count).to eq(0)
     end
 
     it "does not create a page if there is no leader" do

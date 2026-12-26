@@ -198,9 +198,15 @@ RSpec.describe Minio::Client do
       expect(minio_client.list_objects("test", "folder_path", max_keys: 1).map(&:key)).to eq(["name1", "name2"])
     end
 
-    it "returns empty list for non existent bucket" do
+    it "raises for a non existent bucket instead of reporting it as empty" do
       stub_request(:get, "#{endpoint}/test?delimiter=&encoding-type=url&list-type=2&prefix=folder_path&max-keys=1").to_return(status: 404)
-      expect(minio_client.list_objects("test", "folder_path", max_keys: 1)).to eq([])
+      expect { minio_client.list_objects("test", "folder_path", max_keys: 1) }.to raise_error(RuntimeError, "Error: The specified bucket does not exist: test")
+    end
+
+    it "raises instead of returning a partial list if the bucket disappears between pages" do
+      stub_request(:get, "#{endpoint}/test?delimiter=&encoding-type=url&list-type=2&prefix=folder_path&max-keys=1").to_return(status: 200, body: xml_with_continuation_token)
+      stub_request(:get, "#{endpoint}/test?continuation-token=ct&delimiter=&encoding-type=url&list-type=2&prefix=folder_path&max-keys=1&start-after=ct").to_return(status: 404)
+      expect { minio_client.list_objects("test", "folder_path", max_keys: 1) }.to raise_error(RuntimeError, "Error: The specified bucket does not exist: test")
     end
   end
 

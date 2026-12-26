@@ -133,12 +133,7 @@ class Minio::Client
       "prefix" => folder_path,
       "max-keys" => max_keys,
     })
-    response = send_request("GET", s3_uri("#{bucket_name}?#{query}"))
-    if response.status == 404
-      return objects
-    end
-
-    parsed_objects = parse_list_objects(response.data[:body])
+    parsed_objects = list_objects_page(bucket_name, query)
     objects.concat(parsed_objects[0])
 
     is_truncated = parsed_objects[1]
@@ -153,8 +148,7 @@ class Minio::Client
         "max-keys" => max_keys,
         "start-after" => continuation_token,
       })
-      response = send_request("GET", s3_uri("#{bucket_name}?#{query}"))
-      parsed_objects = parse_list_objects(response.data[:body])
+      parsed_objects = list_objects_page(bucket_name, query)
       objects.concat(parsed_objects[0])
       is_truncated = parsed_objects[1]
       continuation_token = parsed_objects[2]
@@ -206,6 +200,13 @@ class Minio::Client
       session_token: credentials.at_xpath("xmlns:SessionToken").text,
       expiration: Time.iso8601(credentials.at_xpath("xmlns:Expiration").text),
     }
+  end
+
+  def list_objects_page(bucket_name, query)
+    response = send_request("GET", s3_uri("#{bucket_name}?#{query}"))
+    raise "Error: The specified bucket does not exist: #{bucket_name}" if response.status == 404
+
+    parse_list_objects(response.data[:body])
   end
 
   def parse_list_objects(response)

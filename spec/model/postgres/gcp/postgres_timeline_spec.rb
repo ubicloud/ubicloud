@@ -137,12 +137,12 @@ PGDATA=/dat/17/data
         expect(objects.first.last_modified).to eq(updated_datetime.to_time)
       end
 
-      it "returns empty array when bucket does not exist" do
+      it "raises when the bucket does not exist instead of reporting it as empty" do
         storage_client = instance_double(Google::Cloud::Storage::Project)
         expect(postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(nil)
 
-        expect(postgres_timeline.list_objects("prefix/")).to eq([])
+        expect { postgres_timeline.list_objects("prefix/") }.to raise_error(RuntimeError, "The specified bucket does not exist: #{postgres_timeline.ubid}")
       end
 
       it "handles pagination with delimiter" do

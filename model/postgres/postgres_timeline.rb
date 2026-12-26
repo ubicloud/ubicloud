@@ -18,6 +18,8 @@ class PostgresTimeline < Sequel::Model
   SENTINEL_MAX_BYTES = 64 * 1024
   BACKUP_PERIOD_HOURS_OPTIONS = [6, 8, 12, 24, 48, 72, 168].freeze
   DOWNLOAD_CREDENTIALS_DURATION_SECONDS = 60 * 60 * 36
+  BLOB_STORAGE_SETUP_LABELS = %w[start setup_bucket].freeze
+  RECOVERABLE_LISTING_ERRORS = ["Access Key Id you provided does not exist in our records.", "The specified bucket does not exist", "AccessDenied", "No route to host", "Connection refused"].freeze
 
   def bucket_name
     ubid
@@ -152,18 +154,29 @@ class PostgresTimeline < Sequel::Model
     return @backups = [] if blob_storage.nil?
 
     @backups = list_objects("basebackups_005/", delimiter: "/").select { it.key.end_with?("backup_stop_sentinel.json") }
-  rescue => ex
-    recoverable_errors = ["Access Key Id you provided does not exist in our records.", "The specified bucket does not exist", "AccessDenied", "No route to host", "Connection refused"]
-    Clog.emit("Backup fetch exception", Util.exception_to_hash(ex))
-    raise unless recoverable_errors.any? { ex.message.include?(it) }
+  end
 
-    @backups = []
+  def known_backups
+    backups
+  rescue => ex
+    Clog.emit("Backup fetch exception", Util.exception_to_hash(ex, into: {ubid:}))
+    raise unless RECOVERABLE_LISTING_ERRORS.any? { ex.message.include?(it) }
+
+    nil
+  end
+
+  def setting_up_blob_storage?
+    BLOB_STORAGE_SETUP_LABELS.include?(strand&.label)
   end
 
   # Propagate listing errors so replica setup can distinguish a failed
   # listing from a missing backup.
   def any_backup?
     list_objects("basebackups_005/", delimiter: "/").any? { it.key.end_with?("backup_stop_sentinel.json") }
+  rescue => ex
+    raise unless setting_up_blob_storage? && ex.message.include?("The specified bucket does not exist")
+
+    false
   end
 
   # The sentinel sits in a bucket the customer can write to, so treat its size
@@ -197,13 +210,19 @@ class PostgresTimeline < Sequel::Model
     backup_retention_days + (backup_period_hours / 24.0).ceil
   end
 
+  def self_destruct_after_days
+    [BACKUP_BUCKET_EXPIRATION_DAYS, backup_bucket_expiration_days].max + 2
+  end
+
   def earliest_restore_time
     # Check if we have cached earliest backup time, if not, calculate it.
     # The cached time is valid if its within the bucket expiration days.
     time_limit = Time.now - backup_bucket_expiration_days * 24 * 60 * 60
 
     if cached_earliest_backup_at.nil? || cached_earliest_backup_at <= time_limit
-      earliest_backup = backups
+      return unless (listed_backups = known_backups)
+
+      earliest_backup = listed_backups
         .select { |b| b.last_modified > time_limit }
         .map(&:last_modified).min
 

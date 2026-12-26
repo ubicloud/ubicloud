@@ -46,7 +46,7 @@ PGDATA=/dat/#{version}/data
 
     def gcp_list_objects(prefix, delimiter: "")
       bucket = blob_storage_client.bucket(ubid)
-      return [] unless bucket
+      raise "The specified bucket does not exist: #{ubid}" unless bucket
 
       delimiter = nil if delimiter.empty?
       files = bucket.files(prefix:, delimiter:)

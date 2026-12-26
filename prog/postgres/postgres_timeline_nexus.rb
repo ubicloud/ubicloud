@@ -2,6 +2,7 @@
 
 class Prog::Postgres::PostgresTimelineNexus < Prog::Base
   subject_is :postgres_timeline
+  frame_accessor :unreferenced_since
 
   BACKUP_CPU_WEIGHT = 25
   BACKUP_DEADLINE_SECONDS = 6 * 60 * 60
@@ -29,8 +30,16 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
 
     return if postgres_timeline.created_at > Time.now - 6 * 60 * 60
 
+    unless (backups = postgres_timeline.known_backups)
+      if postgres_timeline.leader
+        Prog::PageNexus.assemble("Backups of #{postgres_timeline} cannot be listed!", ["BackupListingFailed", postgres_timeline.id], postgres_timeline.ubid, resource_id: postgres_timeline.id, severity: "warning")
+      end
+      return
+    end
+    Page.from_tag_parts("BackupListingFailed", postgres_timeline.id)&.incr_resolve
+
     warning_after = (postgres_timeline.backup_period_hours + 24) * 60 * 60
-    latest_backup_completed_at = postgres_timeline.backups.map(&:last_modified).max
+    latest_backup_completed_at = backups.map(&:last_modified).max
     if postgres_timeline.leader && (latest_backup_completed_at.nil? || latest_backup_completed_at < Time.now - warning_after)
       severity = (latest_backup_completed_at && latest_backup_completed_at < Time.now - warning_after - 24 * 60 * 60) ? "error" : "warning"
       Prog::PageNexus.assemble("Missing backup at #{postgres_timeline}!", ["MissingBackup", postgres_timeline.id], postgres_timeline.ubid, resource_id: postgres_timeline.id, severity:)
@@ -76,10 +85,15 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
       postgres_timeline.update(cached_earliest_backup_at: nil)
     end
 
-    dependent = PostgresServer[timeline_id: postgres_timeline.id]
-    if dependent.nil? && postgres_timeline.backups.empty? && Time.now - postgres_timeline.created_at > 10 * 24 * 60 * 60
-      Clog.emit("Self-destructing timeline as no leader or backups are present and it is older than 10 days", postgres_timeline)
-      hop_destroy
+    if PostgresServer[timeline_id: postgres_timeline.id]
+      delete_from_stack("unreferenced_since") if unreferenced_since
+    else
+      self.unreferenced_since ||= Time.now.to_i
+      days = postgres_timeline.self_destruct_after_days
+      if Time.now.to_i - unreferenced_since > days * 24 * 60 * 60 && postgres_timeline.known_backups&.empty?
+        Clog.emit("Self-destructing timeline as no backups are present and no server has used it for #{days} days", postgres_timeline)
+        hop_destroy
+      end
     end
 
     hop_take_backup if postgres_timeline.need_backup?

@@ -1,9 +1,11 @@
 <%# locals: (obj:) %>
 
+<% backups = obj.known_backups %>
+
 <%== part("components/table",
-  title: "Backups",
+  title: backups ? "Backups" : "Backups (could not be listed)",
   table_class: "timeline-backups-table",
-  data: obj.backups.map do |backup|
+  data: backups.to_a.map do |backup|
     { "Last Modified" => backup.last_modified }
   end
 ) %>

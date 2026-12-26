@@ -170,6 +170,17 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       }.to raise_error RuntimeError, "No existing timeline"
     end
 
+    it "rejects a restore_target outside of the restore window" do
+      timeline = create_postgres_timeline(location_id:)
+      timeline.update(cached_earliest_backup_at: Time.now - 24 * 60 * 60)
+      expect { described_class.validate_restore_target(Time.now - 25 * 60 * 60, timeline) }.to raise_error(Validation::ValidationFailed) { |ex| expect(ex.details[:restore_target]).to start_with("Restore target must be between ") }
+    end
+
+    it "says that no backup is known if there is no restore window" do
+      timeline = create_postgres_timeline(location_id:)
+      expect { described_class.validate_restore_target(Time.now, timeline) }.to raise_error(Validation::ValidationFailed) { |ex| expect(ex.details).to eq({restore_target: "No restorable backup is known at the moment"}) }
+    end
+
     it "validates restore_target against the orphaned timeline's window" do
       existing = described_class.assemble(project_id: customer_project.id, location_id:, name: "pg-existing", target_vm_size: "standard-2", target_storage_size_gib: 128).subject
       timeline = existing.representative_server.timeline
@@ -420,6 +431,18 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       pg.destroy
       server.destroy
       expect { described_class.unarchive(id) }.to raise_error(RuntimeError, /has no restorable backup/)
+    end
+
+    it "reports the listing error instead of a missing backup if backups cannot be listed" do
+      pg = create_postgres_resource(project: customer_project, location_id:)
+      server = create_postgres_server(resource: pg)
+      id = pg.id
+      pg.destroy
+      server.destroy
+      MinioCluster.create(project_id: postgres_project.id, location_id:, name: "minio", admin_user: "admin", admin_password: "pw", root_cert_1: "ca")
+      expect(Minio::Client).to receive(:new).and_return(client = instance_double(Minio::Client))
+      expect(client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused")).twice
+      expect { described_class.unarchive(id) }.to raise_error(RuntimeError, "Connection refused")
     end
 
     it "accepts a UBID and resolves to UUID" do

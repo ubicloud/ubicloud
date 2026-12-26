@@ -590,6 +590,14 @@ PGDATA=/dat/17/data
       expect(postgres_timeline).to receive(:list_objects).and_raise(RuntimeError.new("AccessDenied"))
       expect { postgres_timeline.any_backup? }.to raise_error(RuntimeError, "AccessDenied")
     end
+
+    it "returns false for a missing bucket only while the bucket is yet to be created" do
+      strand = Strand.create_with_id(postgres_timeline, prog: "Postgres::PostgresTimelineNexus", label: "setup_bucket")
+      expect(postgres_timeline).to receive(:list_objects).and_raise(RuntimeError.new("The specified bucket does not exist")).twice
+      expect(postgres_timeline.any_backup?).to be false
+      strand.update(label: "wait")
+      expect { postgres_timeline.reload.any_backup? }.to raise_error(RuntimeError, "The specified bucket does not exist")
+    end
   end
 
   describe "#latest_backup_label_before_target" do
@@ -618,12 +626,13 @@ PGDATA=/dat/17/data
     expect(postgres_timeline.backups).to eq([])
   end
 
-  it "returns empty array if user is not created yet" do
+  it "knows no backups, and does not memoize that, if user is not created yet" do
     expect(postgres_timeline).to receive(:blob_storage).and_return(instance_double(MinioCluster, url: "https://blob-endpoint", root_certs: "certs")).at_least(:once)
     minio_client = instance_double(Minio::Client)
-    expect(minio_client).to receive(:list_objects).and_raise(RuntimeError.new("The Access Key Id you provided does not exist in our records."))
+    expect(minio_client).to receive(:list_objects).and_raise(RuntimeError.new("The Access Key Id you provided does not exist in our records.")).twice
     expect(Minio::Client).to receive(:new).and_return(minio_client)
-    expect(postgres_timeline.backups).to eq([])
+    expect(postgres_timeline.known_backups).to be_nil
+    expect { postgres_timeline.backups }.to raise_error(RuntimeError, "The Access Key Id you provided does not exist in our records.")
   end
 
   it "re-raises exceptions other than missin access key" do
@@ -631,7 +640,27 @@ PGDATA=/dat/17/data
     minio_client = instance_double(Minio::Client)
     expect(minio_client).to receive(:list_objects).and_raise(RuntimeError.new("some error"))
     expect(Minio::Client).to receive(:new).and_return(minio_client)
-    expect { postgres_timeline.backups }.to raise_error(RuntimeError)
+    expect { postgres_timeline.known_backups }.to raise_error(RuntimeError, "some error")
+  end
+
+  it "reports no earliest restore time and keeps the cached one if backups cannot be listed" do
+    create_minio_cluster
+    cached_at = Time.now - 60 * 60 * 24 * 9
+    postgres_timeline.update(cached_earliest_backup_at: cached_at)
+    minio_client = instance_double(Minio::Client)
+    expect(minio_client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused"))
+    expect(Minio::Client).to receive(:new).and_return(minio_client)
+
+    expect(postgres_timeline.earliest_restore_time).to be_nil
+    expect(postgres_timeline.reload.cached_earliest_backup_at).to be_within(1).of(cached_at)
+  end
+
+  it "self-destructs only after both the unarchive window and the backup expiry" do
+    expect(postgres_timeline.self_destruct_after_days).to eq(10)
+    postgres_timeline.update(backup_period_hours: 6, backup_retention_days: 1)
+    expect(postgres_timeline.self_destruct_after_days).to eq(10)
+    postgres_timeline.update(backup_period_hours: 168, backup_retention_days: 35)
+    expect(postgres_timeline.self_destruct_after_days).to eq(44)
   end
 
   it "returns list of backups" do

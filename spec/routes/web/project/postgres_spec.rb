@@ -754,6 +754,17 @@ RSpec.describe Clover, "postgres" do
         expect(page).to have_content "No backups available for this PostgreSQL database."
       end
 
+      it "does not claim that there are no backups when they cannot be listed" do
+        create_minio_cluster_for_blob_storage
+        client = instance_double(Minio::Client)
+        expect(client).to receive(:list_objects).and_raise(RuntimeError.new("Connection refused")).at_least(:once)
+        expect(Minio::Client).to receive(:new).and_return(client).at_least(:once)
+
+        visit "#{project.path}#{pg.path}/backup-restore"
+        expect(page).to have_content "Backups cannot be listed at the moment."
+        expect(page).to have_no_content "No backups available for this PostgreSQL database."
+      end
+
       it "generates backup download credentials once the minio flag is set" do
         project.set_ff_postgres_backup_download_minio(true)
         create_minio_cluster_for_blob_storage

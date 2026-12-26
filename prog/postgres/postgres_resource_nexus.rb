@@ -173,7 +173,8 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     restore_target = Validation.validate_date(restore_target, "restore_target")
     earliest = timeline.earliest_restore_time
     latest = timeline.latest_restore_time
-    unless earliest && earliest <= restore_target && latest && restore_target <= latest
+    fail Validation::ValidationFailed.new({restore_target: "No restorable backup is known at the moment"}) unless earliest
+    unless restore_target.between?(earliest, latest)
       fail Validation::ValidationFailed.new({restore_target: "Restore target must be between #{earliest} and #{latest}"})
     end
     restore_target
@@ -201,7 +202,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     timeline_id = archived_representative_server[:model_values]["timeline_id"]
     timeline = PostgresTimeline[timeline_id]
     fail "Original timeline #{timeline_id} no longer exists" unless timeline
-    fail "Original timeline #{timeline_id} has no restorable backup" unless PostgresTimeline.earliest_restore_time(timeline)
+    fail "Original timeline #{timeline_id} has no restorable backup" unless PostgresTimeline.earliest_restore_time(timeline) || timeline.backups.any?
 
     v = archived_postgres_resource[:model_values]
     DB.transaction do
