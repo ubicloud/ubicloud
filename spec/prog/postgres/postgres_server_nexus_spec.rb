@@ -268,6 +268,73 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       postgres_server.update(is_representative: false)
       expect { nx.before_run }.not_to hop("destroy")
     end
+
+    describe "in a label that needs the server to be up" do
+      before { st.update(label: "configure") }
+
+      it "does nothing without a request" do
+        expect(nx.before_run).to be_nil
+      end
+
+      it "leaves for an outage, and repeats the work later" do
+        nx.incr_checkup
+        expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED).at_least(described_class::OUTAGE_SENSITIVE_LABELS.size).times
+        described_class::OUTAGE_SENSITIVE_LABELS.each do |label, semaphore|
+          st.update(label:)
+          expect { nx.before_run }.to hop("unavailable")
+          expect(nx.send(:"#{semaphore}_set?")).to be true
+          expect(nx.checkup_set?).to be true
+        end
+      end
+
+      it "pages if the outage interrupts the backfill of the WAL archive" do
+        st.update(label: "backfill_wal_archive")
+        nx.incr_checkup
+        expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED).twice
+        expect { nx.before_run }.to hop("unavailable")
+        expect(Page.from_tag_parts("PGWalArchiveBackfillFailed", server.id).summary).to include("interrupted by an outage")
+      end
+
+      it "stays in a take over that still has to switch the timeline" do
+        st.update(label: "backfill_wal_archive")
+        nx.incr_checkup
+        nx.incr_switch_timeline_on_promote
+        nx.before_run
+        expect(nx.checkup_set?).to be true
+      end
+
+      it "stays if the server is up" do
+        nx.incr_checkup
+        expect(sshable).to receive(:_cmd).and_return("1")
+        nx.before_run
+        expect(nx.checkup_set?).to be false
+      end
+
+      it "stays during a requested restart, and during provisioning" do
+        nx.incr_checkup
+        nx.incr_restart
+        nx.before_run
+        expect(nx.checkup_set?).to be false
+
+        nx.incr_checkup
+        nx.incr_initial_provisioning
+        nx.before_run
+        expect(nx.checkup_set?).to be true
+      end
+
+      it "leaves requests alone in labels that handle them" do
+        st.update(label: "wait")
+        nx.incr_checkup
+        nx.before_run
+        expect(nx.checkup_set?).to be true
+      end
+
+      it "leaves for a lockout" do
+        nx.incr_lockout
+        expect { nx.before_run }.to hop("lockout")
+        expect(nx.configure_set?).to be true
+      end
+    end
   end
 
   describe "#start" do
@@ -1831,14 +1898,14 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(postgres_server.recycle_unavailable_server_set?(cached: false)).to be true
     end
 
-    it "trigger_failover succeeds, naps 0" do
+    it "waits for the lockout when a failover was triggered" do
       standby = create_postgres_server(resource: postgres_resource, timeline: postgres_timeline, is_representative: false)
       standby.strand.update(label: "wait")
       expect(server).to receive(:trigger_failover).with(mode: "unplanned").and_wrap_original do |_m, **|
         standby.incr_unplanned_take_over
         true
       end
-      expect { nx.unavailable }.to nap(0)
+      expect { nx.unavailable }.to nap(1)
       expect(Semaphore.where(strand_id: standby.id, name: "unplanned_take_over").count).to eq(1)
     end
   end
@@ -2078,6 +2145,12 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "falls back to unplanned failover when deadline has passed" do
       postgres_server.strand.update(label: "fence")
       refresh_frame(@standby_nx, new_values: {"deadline_at" => (Time.now - 1).to_s, "deadline_target" => "wait"})
+      expect { @standby_nx.wait_fencing_of_old_primary }.to hop("wait_representative_lockout")
+      expect(Semaphore.where(strand_id: postgres_server.id, name: "lockout").count).to eq(1)
+    end
+
+    it "falls back to unplanned failover at once when the primary is down" do
+      postgres_server.strand.update(label: "unavailable")
       expect { @standby_nx.wait_fencing_of_old_primary }.to hop("wait_representative_lockout")
       expect(Semaphore.where(strand_id: postgres_server.id, name: "lockout").count).to eq(1)
     end

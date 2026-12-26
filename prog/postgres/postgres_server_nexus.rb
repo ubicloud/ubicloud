@@ -101,6 +101,48 @@ class Prog::Postgres::PostgresServerNexus < Prog::Base
 
       hop_destroy unless destroying_set?
     end
+
+    leave_label_for_outage if resource && !initial_provisioning_set? && !destroying_set?
+  end
+
+  OUTAGE_SENSITIVE_LABELS = {
+    "refresh_certificates" => "refresh_certificates",
+    "configure" => "configure",
+    "configure_metrics" => "configure_metrics",
+    "configure_logs" => "configure_logs",
+    "update_superuser_password" => "update_superuser_password",
+    "install_rhizome" => "install_rhizome",
+    "wait_install_rhizome" => "install_rhizome",
+    "run_migrations" => "install_rhizome",
+    "fence" => "fence",
+    "wait_fence_stop" => "fence",
+    "cancel_ongoing_backup" => "configure",
+    "backfill_wal_archive" => "configure",
+  }.freeze
+
+  def leave_label_for_outage
+    return unless (semaphore = OUTAGE_SENSITIVE_LABELS[strand.label])
+    return if switch_timeline_on_promote_set?
+
+    when_lockout_set? do
+      send(:"incr_#{semaphore}")
+      hop_lockout
+    end
+
+    when_checkup_set? do
+      up = (strand.label == "wait_fence_stop") ? vm.sshable.available? : (restart_set? || available?)
+      unless up
+        if ["cancel_ongoing_backup", "backfill_wal_archive"].include?(strand.label)
+          Prog::PageNexus.assemble("#{postgres_server.ubid} WAL archive backfill after failover was interrupted by an outage",
+            ["PGWalArchiveBackfillFailed", postgres_server.id], postgres_server.ubid, resource_id: postgres_server.id, severity: "warning")
+        end
+        send(:"incr_#{semaphore}")
+        register_deadline("wait", 5 * 60, message: "become available")
+        hop_unavailable
+      end
+
+      decr_checkup
+    end
   end
 
   label def start
@@ -806,7 +848,7 @@ SQL
       hop_lockout
     end
 
-    nap 0 if postgres_server.is_representative && (resource.ongoing_failover? || postgres_server.trigger_failover(mode: "unplanned"))
+    nap 1 if postgres_server.is_representative && (resource.ongoing_failover? || postgres_server.trigger_failover(mode: "unplanned"))
 
     if available?
       decr_checkup
@@ -945,7 +987,7 @@ SQL
     representative_server = resource.representative_server
     hop_prepare_taking_over if representative_server.strand.label == "wait_in_fence"
 
-    if deadline_at && Time.now > Time.new(deadline_at.to_s)
+    if representative_server.strand.label == "unavailable" || (deadline_at && Time.now > Time.new(deadline_at.to_s))
       representative_server.incr_lockout
       hop_wait_representative_lockout
     end

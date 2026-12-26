@@ -706,8 +706,21 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
     end
 
     it "waits when primary is not yet fenced" do
-      create_server(is_representative: true)
+      server = create_server(is_representative: true)
+      server.incr_fence
       expect { nx.wait_fence_primary }.to nap(5)
+
+      server.decr_fence
+      ["wait_fence_stop", "unavailable", "wait_lockout_attempt"].each do |label|
+        server.strand.update(label:)
+        nx.postgres_resource.refresh
+        expect { nx.wait_fence_primary }.to nap(5)
+      end
+    end
+
+    it "starts over when the primary was replaced before it was fenced" do
+      create_server(is_representative: true)
+      expect { nx.wait_fence_primary }.to hop("wait_for_maintenance_window")
     end
   end
 

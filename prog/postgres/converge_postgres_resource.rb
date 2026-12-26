@@ -99,7 +99,13 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   end
 
   label def wait_fence_primary
-    hop_upgrade_standby if postgres_resource.representative_server.strand.label == "wait_in_fence"
+    primary = postgres_resource.representative_server
+    fence_requested = primary.fence_set?(cached: false)
+    hop_upgrade_standby if primary.strand.label == "wait_in_fence"
+
+    unless fence_requested || primary.fenced_or_locked_out? || primary.strand.label == "unavailable" || postgres_resource.ongoing_failover?
+      hop_wait_for_maintenance_window
+    end
 
     nap 5
   end
