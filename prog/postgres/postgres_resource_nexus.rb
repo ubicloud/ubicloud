@@ -281,7 +281,16 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
   end
 
   label def trigger_pg_current_xact_id_on_parent
-    postgres_resource.parent.representative_server.run_query("SELECT pg_current_xact_id()")
+    pop "parent is gone" unless (parent_server = postgres_resource.parent&.representative_server)
+    pop "recovery finished without the parent" if representative_server.strand.label == "wait"
+
+    begin
+      parent_server.run_query("SELECT pg_current_xact_id()")
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Could not write WAL on the parent", Util.exception_to_hash(ex, into: {ubid: postgres_resource.ubid, parent_ubid: postgres_resource.parent.ubid}))
+      nap 5
+    end
+
     pop "triggered pg_current_xact_id"
   end
 

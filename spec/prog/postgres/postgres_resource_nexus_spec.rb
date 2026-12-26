@@ -611,6 +611,7 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
 
   describe "#trigger_pg_current_xact_id_on_parent" do
     it "triggers pg_current_xact_id and pops" do
+      postgres_server
       parent = create_postgres_resource(project:, location_id:)
       create_postgres_server(resource: parent)
       postgres_resource.update(parent:)
@@ -620,6 +621,44 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect(parent_sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U postgres -d postgres -t --csv -v 'ON_ERROR_STOP=1'", hash_including(:stdin)).and_return("1234")
 
       expect { fresh_nx.trigger_pg_current_xact_id_on_parent }.to exit({"msg" => "triggered pg_current_xact_id"})
+    end
+
+    describe "when the primary of the parent does not answer" do
+      let(:parent) { create_postgres_resource(project:, location_id:).tap { create_postgres_server(resource: it) } }
+      let(:fresh_nx) { described_class.new(st) }
+
+      before do
+        postgres_server.strand.update(label: "wait_recovery_completion")
+        postgres_resource.update(parent:)
+      end
+
+      [Sshable::SshError.new("psql", "", "connection to server failed", 2, nil), Errno::ECONNREFUSED.new].each do |error|
+        it "retries after #{error.class} while the restored server still recovers" do
+          expect(fresh_nx.postgres_resource.parent.representative_server.vm.sshable).to receive(:_cmd).and_raise(error)
+          expect(Clog).to receive(:emit).with("Could not write WAL on the parent", hash_including(parent_ubid: parent.ubid))
+          expect { fresh_nx.trigger_pg_current_xact_id_on_parent }.to nap(5)
+        end
+      end
+
+      it "stops when the restored server is up without it" do
+        postgres_server.strand.update(label: "wait")
+        expect(fresh_nx.postgres_resource.parent.representative_server.vm.sshable).not_to receive(:_cmd)
+        expect { fresh_nx.trigger_pg_current_xact_id_on_parent }.to exit({"msg" => "recovery finished without the parent"})
+      end
+
+      it "stops when the servers of the parent are gone" do
+        parent.representative_server.destroy
+        expect { fresh_nx.trigger_pg_current_xact_id_on_parent }.to exit({"msg" => "parent is gone"})
+      end
+
+      it "stops when the parent is gone, so that the restore can finish" do
+        st.update(label: "initialize_certificates")
+        child = Strand.create(parent_id: st.id, prog: "Postgres::PostgresResourceNexus", label: "trigger_pg_current_xact_id_on_parent", stack: [{"subject_id" => postgres_resource.id}])
+        parent.representative_server.destroy
+        parent.destroy
+        child.run
+        expect(child.exitval).to eq({"msg" => "parent is gone"})
+      end
     end
   end
 
