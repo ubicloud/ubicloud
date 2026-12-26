@@ -1243,6 +1243,25 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(Semaphore.where(strand_id: standby_nx.postgres_server.id, name: "configure").count).to eq(0)
     end
 
+    it "follows the new primary if another standby was promoted while it asked the old one" do
+      enable_sync_replication
+      promoted = create_standby
+      standby = create_standby(label: "wait_catch_up", synchronization_status: "catching_up")
+      standby_nx = described_class.new(standby.strand)
+      expect(standby_nx.postgres_server).to receive(:lsn_caught_up).and_return(true)
+      expect(standby_nx.resource.representative_server).to receive(:streaming_to?) do
+        PostgresServer[server.id].update(is_representative: false, timeline_access: "fetch", synchronization_status: "catching_up")
+        PostgresServer[promoted.id].update(is_representative: true, timeline_access: "push")
+        PostgresServer[standby.id].incr_configure
+        true
+      end
+
+      expect { standby_nx.wait_catch_up }.to nap(0)
+      expect(standby.reload.synchronization_status).to eq("catching_up")
+      expect(Semaphore.where(strand_id: [server.id, promoted.id])).to be_empty
+      expect { described_class.new(standby.strand.reload).wait_catch_up }.to hop("configure")
+    end
+
     it "keeps a read replica catching up and leaves configure for wait" do
       replica_resource = create_read_replica_resource(parent: postgres_resource)
       replica_server = create_postgres_server(resource: replica_resource, timeline: postgres_timeline, timeline_access: "fetch", is_representative: true)
@@ -1254,11 +1273,19 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(Semaphore.where(strand_id: replica_server.id, name: "configure").count).to eq(1)
     end
 
+    it "looks at a read replica every 30 seconds" do
+      postgres_server
+      replica_resource = create_read_replica_resource(parent: postgres_resource)
+      replica_server = create_postgres_server(resource: replica_resource, timeline: postgres_timeline, timeline_access: "fetch", is_representative: true)
+      replica_server.update_last_known_lsn("0/1000000")
+      expect { described_class.new(replica_server.strand).wait_catch_up }.to nap(30)
+    end
+
     it "naps if the lag is too high and extends deadline when lsn progresses" do
       expect(server).to receive(:lsn_caught_up).and_return(false)
       expect(server).to receive(:last_known_lsn).and_return("0/1000000")
       expect(nx).to receive(:register_deadline).with("wait", 10 * 60, allow_extension: 24 * 60 * 60, message: "finish catching up")
-      expect { nx.wait_catch_up }.to nap(30)
+      expect { nx.wait_catch_up }.to nap(5)
       expect(nx.strand.stack.first["previous_lsn"]).to eq("0/1000000")
     end
 
@@ -1268,7 +1295,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(server).to receive(:last_known_lsn).and_return("0/1000000")
       expect(server).to receive(:lsn_diff).with("0/1000000", "0/1000000").and_return(0)
       expect(nx).not_to receive(:register_deadline)
-      expect { nx.wait_catch_up }.to nap(30)
+      expect { nx.wait_catch_up }.to nap(5)
     end
 
     it "extends deadline based on disk growth when no lsn has been recorded yet" do
@@ -1276,7 +1303,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(server).to receive(:last_known_lsn).and_return(nil)
       expect(server).to receive(:data_disk_usage).and_return(1024)
       expect(nx).to receive(:register_deadline).with("wait", 10 * 60, allow_extension: 24 * 60 * 60, message: "finish catching up")
-      expect { nx.wait_catch_up }.to nap(30)
+      expect { nx.wait_catch_up }.to nap(5)
       expect(nx.strand.stack.first["previous_disk_usage"]).to eq(1024)
     end
 
@@ -1286,7 +1313,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(server).to receive(:last_known_lsn).and_return(nil)
       expect(server).to receive(:data_disk_usage).and_return(1024)
       expect(nx).not_to receive(:register_deadline)
-      expect { nx.wait_catch_up }.to nap(30)
+      expect { nx.wait_catch_up }.to nap(5)
     end
 
     context "when the representative server disk is almost full" do
@@ -1301,7 +1328,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
       it "stops extending the deadline after 2 hours" do
         refresh_frame(standby_nx, new_values: {"deadline_start" => (Time.now - 2 * 60 * 60 - 1).to_s})
-        expect { standby_nx.wait_catch_up }.to nap(30)
+        expect { standby_nx.wait_catch_up }.to nap(5)
         frame = standby_nx.strand.stack.first
         expect(Time.new(frame["deadline_at"])).to be < Time.now
         expect(frame["deadline_message"]).to eq("finish catching up (representative server disk 95% full)")
@@ -1310,7 +1337,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       it "extends the deadline for up to a day when the disk has room" do
         server.disk_usage_monitor_ds.update(data_disk_usage_percent: 94)
         refresh_frame(standby_nx, new_values: {"deadline_start" => (Time.now - 2 * 60 * 60 - 1).to_s})
-        expect { standby_nx.wait_catch_up }.to nap(30)
+        expect { standby_nx.wait_catch_up }.to nap(5)
         frame = standby_nx.strand.stack.first
         expect(Time.new(frame["deadline_at"])).to be > Time.now + 9 * 60
         expect(frame["deadline_message"]).to eq("finish catching up")
@@ -1341,6 +1368,86 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(replica_nx.postgres_server).to receive(:lsn_caught_up).and_return(true)
       expect { replica_nx.wait_catch_up }.to hop("wait")
       expect(replica_nx.postgres_server.reload.synchronization_status).to eq("catching_up")
+    end
+  end
+
+  describe "a standby that may have diverged from the primary" do
+    let(:standby) { create_standby(label: "wait_catch_up", synchronization_status: "catching_up") }
+    let(:standby_nx) { described_class.new(standby.strand) }
+
+    before do
+      enable_sync_replication
+      server.update_last_known_lsn("0/32000100")
+      standby.update_last_known_lsn("0/32000000")
+    end
+
+    def expect_primary(state, history: nil, nx: standby_nx)
+      primary_sshable = nx.resource.representative_server.vm.sshable
+      expect(primary_sshable).to receive(:_cmd).with(/psql/, stdin: /"application_name" = '#{standby.ubid}'.*"state" = 'streaming'/).and_return((state == "streaming") ? "#{standby.ubid}\n" : "")
+      expect(primary_sshable).to receive(:_cmd).with(/psql/, stdin: /pg_read_file/, timeout: 5).and_return("0000000A,\"9\t#{history}\tno recovery target specified\n\"\n") if history
+    end
+
+    def expect_replayed(lsn)
+      expect(standby_nx.postgres_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_replay_lsn\(\), \(SELECT max/, timeout: 5).and_return("#{lsn},00000009\n")
+    end
+
+    it "is recycled instead of becoming ready, although its LSN looks caught up" do
+      expect_primary("startup", history: "0/31FFFF88")
+      expect_replayed("0/32000000")
+      expect { standby_nx.wait_catch_up }.to nap(5)
+      expect(standby.reload.synchronization_status).to eq("catching_up")
+      expect(standby.recycle_unavailable_server_set?).to be true
+      expect(server.configure_set?(cached: false)).to be true
+      expect(standby.needs_recycling?).to be true
+    end
+
+    it "is not recycled while it has not replayed past the fork, but does not become ready without streaming either" do
+      expect_primary("startup", history: "0/32000000")
+      expect_replayed("0/32000000")
+      expect { standby_nx.wait_catch_up }.to nap(5)
+      expect(standby.reload.synchronization_status).to eq("catching_up")
+      expect(standby.recycle_unavailable_server_set?).to be false
+    end
+
+    it "is not checked again once it is being recycled" do
+      standby.incr_recycle_unavailable_server
+      expect_primary("startup")
+      expect(standby_nx.postgres_server.vm.sshable).not_to receive(:_cmd)
+      expect { standby_nx.wait_catch_up }.to nap(5)
+    end
+
+    it "becomes ready once the primary streams to it" do
+      expect_primary("streaming")
+      expect { standby_nx.wait_catch_up }.to hop("wait_synchronization")
+      expect(standby.reload.synchronization_status).to eq("ready")
+    end
+
+    it "becomes ready without the primary if that was lost after it had streamed to the standby" do
+      postgres_resource.update(ha_type: PostgresResource::HaType::ASYNC)
+      standby.update_last_known_lsn("0/1000000")
+      expect_primary("streaming")
+      expect_primary("streaming")
+      2.times { expect { standby_nx.wait_catch_up }.to nap(5) }
+
+      standby.update_last_known_lsn("0/32000000")
+      expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+      expect { standby_nx.wait_catch_up }.to hop("wait")
+      expect(standby.reload.synchronization_status).to eq("ready")
+    end
+
+    it "is recycled from wait_synchronization" do
+      standby.update(synchronization_status: "ready")
+      expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /sync_state/).and_return("")
+      expect_primary("startup", history: "0/31FFFF88")
+      expect_replayed("0/32000000")
+      expect { standby_nx.wait_synchronization }.to nap(30)
+      expect(standby.reload.synchronization_status).to eq("catching_up")
+    end
+
+    it "keeps catching up if the primary cannot be asked" do
+      expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED).twice
+      expect { standby_nx.wait_catch_up }.to nap(5)
+      expect(standby.recycle_unavailable_server_set?).to be false
     end
   end
 

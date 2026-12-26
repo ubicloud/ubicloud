@@ -651,6 +651,28 @@ RSpec.describe PostgresServer do
     end
   end
 
+  describe "#diverged_from?" do
+    it "compares the position of the standby with the point where the primary branched off its timeline" do
+      standby = described_class.create(timeline:, resource_id: resource.id, vm_id: create_hosted_vm(project, private_subnet, "s1").id, synchronization_status: "ready", timeline_access: "fetch", version: "16")
+      history = "0000000A,\"8\t0/1000000\tx\n9\t0/3000000\tx\n\"\n"
+      {
+        ["00000001,", "0/4000000,00000001"] => false,
+        ["00000001,", "0/4000000,00000002"] => true,
+        [history, "0/2000000,00000009"] => false,
+        [history, "0/3000001,00000009"] => true,
+        [history, "0/2000000,00000008"] => true,
+        [history, "0/4000000,0000000A"] => false,
+        [history, "0/2000000,00000007"] => true,
+        [history, ",00000009"] => false,
+        [history, "0/4000000,"] => false,
+      }.each do |(primary_result, standby_result), diverged|
+        expect(postgres_server.vm.sshable).to receive(:_cmd).and_return(primary_result)
+        expect(standby.vm.sshable).to receive(:_cmd).and_return(standby_result)
+        expect(standby.diverged_from?(postgres_server)).to be diverged
+      end
+    end
+  end
+
   describe "#failover_target" do
     let(:standby_vm) { instance_double(Vm, family: "standard", display_size: "standard-4") }
 

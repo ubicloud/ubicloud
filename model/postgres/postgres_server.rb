@@ -439,6 +439,24 @@ class PostgresServer < Sequel::Model
     target[:server]
   end
 
+  def streaming_to?(standby)
+    run_query(DB[:pg_stat_replication].where(application_name: standby.ubid, state: "streaming").select(:application_name)) != ""
+  end
+
+  def diverged_from?(primary)
+    history = primary.run_query("SELECT substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8), pg_read_file('pg_wal/' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8) || '.history', true)", statement_timeout: 3, timeout: 5)
+    fork_lsns = history.scan(/(\d+)\t(\h+\/\h+)\t/).to_h { |timeline, lsn| [Integer(timeline, 10), lsn] }
+
+    replay_lsn, wal_timeline = run_query(
+      "SELECT pg_last_wal_replay_lsn(), (SELECT max(substr(name, 1, 8)) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$')",
+      statement_timeout: 3, timeout: 5,
+    ).split(",")
+    return false if replay_lsn.to_s.empty? || wal_timeline.to_s.empty? || wal_timeline == history[0, 8]
+    return true unless (fork_lsn = fork_lsns[wal_timeline.hex])
+
+    lsn_diff(replay_lsn, fork_lsn) > 0
+  end
+
   def invalidated_logical_slots
     return {} if version.to_i < 17
 
@@ -584,7 +602,7 @@ class PostgresServer < Sequel::Model
     "dbname='#{dbname.gsub(/[\\']/) { "\\#{it}" }}'"
   end
 
-  def run_query(query, user: "postgres", dbname: "postgres", statement_timeout: nil, session: nil)
+  def run_query(query, user: "postgres", dbname: "postgres", statement_timeout: nil, session: nil, timeout: nil)
     if query.is_a?(Sequel::Dataset)
       query = query.no_auto_parameterize.sql
     elsif !query.frozen?
@@ -594,12 +612,14 @@ class PostgresServer < Sequel::Model
     opts = {user:, dbname:}
     opts[:statement_timeout] = statement_timeout if statement_timeout
     opts[:session] = session if session
+    opts[:timeout] = timeout if timeout
     _run_query(query, **opts)
   end
 
-  private def _run_query(query, user:, dbname:, statement_timeout: nil, session: nil)
+  private def _run_query(query, user:, dbname:, statement_timeout: nil, session: nil, timeout: nil)
     opts = {stdin: query}
     opts[:session] = session if session
+    opts[:timeout] = timeout if timeout
     if statement_timeout
       vm.sshable.cmd("PGOPTIONS=:pg_options psql -U :user -d :dbname -t --csv -v 'ON_ERROR_STOP=1'", pg_options: "-c statement_timeout=#{statement_timeout}s", user:, dbname:, **opts).chomp
     else

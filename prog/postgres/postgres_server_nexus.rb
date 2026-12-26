@@ -6,7 +6,7 @@ require "yaml"
 class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
-    :lockout_succeeded, :lsn, :take_over_mode
+    :lockout_succeeded, :lsn, :take_over_mode, :streamed_from_id
 
   extend Forwardable
 
@@ -575,9 +575,14 @@ SQL
       end
     end
 
-    if postgres_server.lsn_caught_up
+    following = postgres_server.read_replica? || follows_primary?
+    if following && postgres_server.lsn_caught_up
       delete_from_stack("previous_lsn", "previous_disk_usage")
       hop_wait if postgres_server.read_replica?
+
+      primary_id = resource.representative_server.id
+      resource.lock!
+      nap 0 unless resource.representative_server.id == primary_id
 
       postgres_server.update(synchronization_status: "ready")
 
@@ -585,6 +590,8 @@ SQL
       hop_wait_synchronization if resource.needs_sync_replication?
       hop_wait
     end
+
+    recycle_if_diverged(postgres_server) unless following
 
     if (current_lsn = postgres_server.last_known_lsn)
       if previous_lsn.nil? || postgres_server.lsn_diff(current_lsn, previous_lsn) > 0
@@ -598,7 +605,7 @@ SQL
         register_catch_up_deadline
       end
     end
-    nap 30
+    nap(postgres_server.read_replica? ? 30 : 5)
   end
 
   label def wait_synchronization
@@ -624,6 +631,8 @@ SQL
         nap 5
       end
     end
+
+    recycle_if_diverged(postgres_server) unless follows_primary?
 
     nap 30
   end
@@ -1074,6 +1083,32 @@ SQL
   # Only these return to wait_catch_up after configure.
   def catching_up_standby?
     postgres_server.standby? && postgres_server.synchronization_status != "ready"
+  end
+
+  def follows_primary?
+    return true unless postgres_server.timeline.blob_storage
+
+    primary = resource.representative_server
+    begin
+      following = primary.streaming_to?(postgres_server)
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS
+      return streamed_from_id == primary.id
+    end
+
+    self.streamed_from_id = primary.id if following && streamed_from_id != primary.id
+    following
+  end
+
+  def recycle_if_diverged(standby)
+    return if standby.recycle_unavailable_server_set?
+    return unless standby.diverged_from?(resource.representative_server)
+
+    Clog.emit("Recycling a standby that has diverged from the primary", {diverged_standby: {resource_ubid: resource.ubid, primary_ubid: resource.representative_server.ubid, standby_ubid: standby.ubid}})
+    standby.update(synchronization_status: "catching_up")
+    standby.incr_recycle_unavailable_server
+    resource.representative_server.incr_configure
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to check whether a standby has diverged", Util.exception_to_hash(ex, into: {postgres_server_id: standby.id}))
   end
 
   CATCH_UP_DISK_PAGE_PERCENT = 95
