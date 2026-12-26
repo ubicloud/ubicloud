@@ -134,7 +134,7 @@ class PostgresServer < Sequel::Model
     if timeline.blob_storage
       configs[:archive_mode] = "on"
       configs[:archive_timeout] = "60"
-      configs[:archive_command] = "'/usr/bin/walg-daemon-client /tmp/wal-g wal-push %f'"
+      configs[:archive_command] = doing_pitr? ? "''" : "'/usr/bin/walg-daemon-client /tmp/wal-g wal-push %f'"
 
       if primary?
         caught_up_standbys = resource.servers.select { it.standby? && it.synchronization_status == "ready" }

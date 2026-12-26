@@ -74,6 +74,12 @@ RSpec.describe PostgresServer do
       expect(postgres_server.configure_hash[:configs]).to include(archive_command: "'/usr/bin/walg-daemon-client /tmp/wal-g wal-push %f'")
     end
 
+    it "archives nothing while a restored server still has the timeline of its parent" do
+      postgres_server.update(timeline_access: "fetch", is_representative: true)
+      resource.update(restore_target: Time.now)
+      expect(postgres_server.configure_hash[:configs]).to include(archive_mode: "on", archive_command: "''")
+    end
+
     it "sets synchronous_standby_names for sync replication mode" do
       postgres_server
       resource.update(ha_type: PostgresResource::HaType::SYNC)
