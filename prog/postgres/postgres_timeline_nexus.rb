@@ -126,7 +126,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
 
   label def destroy
     decr_destroy
-    postgres_timeline.destroy_blob_storage if postgres_timeline.blob_storage
+    nap 0.5 if postgres_timeline.blob_storage && !postgres_timeline.destroy_blob_storage
     # Resolve every page about the timeline so none orphans after it is gone.
     Page.incr_resolve(Page.active.for_resource(postgres_timeline.id).select(:id))
     postgres_timeline.destroy

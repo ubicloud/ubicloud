@@ -151,6 +151,7 @@ PGDATA=/dat/#{version}/data
 
       sweep_iam_leftovers(iam_client) if Config.aws_postgres_blob_storage_iam_sweep
       delete_s3_policy(iam_client)
+      true
     end
 
     # delete_policy refuses a policy that holds more than its default version, and

@@ -835,7 +835,7 @@ PGDATA=/dat/17/data
         expect(iam_client).to receive(:delete_user).with(user_name: postgres_timeline.ubid)
         expect(iam_client).to receive(:delete_policy).with(policy_arn:)
 
-        postgres_timeline.destroy_blob_storage
+        expect(postgres_timeline.destroy_blob_storage).to be(true)
       end
 
       it "detaches the policy from its server role and deletes it (iam-access mode)" do

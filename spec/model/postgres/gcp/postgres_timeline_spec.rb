@@ -235,18 +235,46 @@ PGDATA=/dat/17/data
     end
 
     describe "#destroy_blob_storage" do
-      it "deletes all files, bucket, and SA when access_key is set" do
+      it "deletes a batch of files and returns false while the bucket is not empty" do
         storage_client = instance_double(Google::Cloud::Storage::Project)
-        iam_client = instance_double(Google::Apis::IamV1::IamService)
         bucket = instance_double(Google::Cloud::Storage::Bucket)
         expect(postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
 
         file1 = instance_double(Google::Cloud::Storage::File)
         file2 = instance_double(Google::Cloud::Storage::File)
-        expect(bucket).to receive(:files).and_return([file1, file2])
+        expect(bucket).to receive(:files).with(max: described_class::GCS_DESTROY_BATCH_SIZE).and_return([file1, file2])
         expect(file1).to receive(:delete)
         expect(file2).to receive(:delete)
+        expect(bucket).not_to receive(:delete)
+        expect(postgres_timeline.location).not_to receive(:location_credential_gcp)
+
+        expect(postgres_timeline.destroy_blob_storage).to be(false)
+      end
+
+      it "stops deleting files once the time budget is spent" do
+        expect(postgres_timeline).to receive(:clock_time).and_return(0, 21)
+        storage_client = instance_double(Google::Cloud::Storage::Project)
+        bucket = instance_double(Google::Cloud::Storage::Bucket)
+        expect(postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
+        expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
+
+        file = instance_double(Google::Cloud::Storage::File)
+        expect(bucket).to receive(:files).with(max: described_class::GCS_DESTROY_BATCH_SIZE).and_return([file])
+        expect(file).not_to receive(:delete)
+        expect(bucket).not_to receive(:delete)
+
+        expect(postgres_timeline.destroy_blob_storage).to be(false)
+      end
+
+      it "deletes the bucket and SA once the bucket is empty" do
+        storage_client = instance_double(Google::Cloud::Storage::Project)
+        iam_client = instance_double(Google::Apis::IamV1::IamService)
+        bucket = instance_double(Google::Cloud::Storage::Bucket)
+        expect(postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
+        expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
+
+        expect(bucket).to receive(:files).with(max: described_class::GCS_DESTROY_BATCH_SIZE).and_return([])
         expect(bucket).to receive(:delete)
 
         expect(postgres_timeline.location).to receive(:location_credential_gcp).and_return(location_credential_gcp)
@@ -255,7 +283,7 @@ PGDATA=/dat/17/data
           "projects/-/serviceAccounts/#{postgres_timeline.access_key}",
         )
 
-        postgres_timeline.destroy_blob_storage
+        expect(postgres_timeline.destroy_blob_storage).to be(true)
       end
 
       it "handles missing bucket gracefully" do
@@ -268,7 +296,7 @@ PGDATA=/dat/17/data
         expect(location_credential_gcp).to receive(:iam_client).and_return(iam_client)
         expect(iam_client).to receive(:delete_project_service_account)
 
-        postgres_timeline.destroy_blob_storage
+        expect(postgres_timeline.destroy_blob_storage).to be(true)
       end
 
       it "handles already-deleted SA gracefully" do
