@@ -1911,14 +1911,18 @@ SQL
     begin
       postgres_server.run_query("SELECT 1")
       return true
+    rescue Sshable::SshError => ex
+      return false if ex.stderr&.match?(/failed: (No such file or directory|Connection refused)/)
+      starting = ex.stderr&.match?(/the database system is (starting up|in recovery mode|not yet accepting connections)/)
     rescue
       nil
     end
     # Do not declare unavailability if Postgres is in crash recovery.
     # Check if log file was modified recently and last 50 lines contain recovery messages.
     begin
-      log_output = vm.sshable.cmd("sudo find /dat/:version/data/pg_log/ -name 'postgresql-*.log' -mmin -5 -exec tail -n 50 {} \\; | grep -e 'redo in progress' -e 'Consistent recovery state has not been yet reached'", version:)
-      return true unless log_output.empty?
+      log_lines = vm.sshable.cmd("sudo find /dat/:version/data/pg_log/ -name 'postgresql-*.log' -mmin -5 -printf '%T@ %p\\n' | sort -n | cut -d ' ' -f 2 | xargs -r sudo tail -q -n 50 | grep -e 'redo in progress' -e 'Consistent recovery state has not been yet reached' -e 'database system is ready to accept' -e 'terminating any other active server processes' -e 'database system .*was interrupted'", version:).lines
+      recovery_seen = log_lines.any? { it.match?(/redo in progress|Consistent recovery state has not been yet reached/) }
+      return true if recovery_seen && (starting || !log_lines.last.include?("database system is ready to accept"))
     rescue
       nil
     end

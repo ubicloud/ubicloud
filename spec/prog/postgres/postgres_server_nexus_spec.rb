@@ -3693,22 +3693,85 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(nx.available?).to be(true)
     end
 
-    it "returns true if the database is in crash recovery" do
-      expect(server).to receive(:_run_query).with("SELECT 1", user: "postgres", dbname: "postgres").and_raise(Sshable::SshError)
-      expect(sshable).to receive(:_cmd).with(a_string_matching(/find.*-mmin -5.*tail -n 50.*grep.*redo in progress/)).and_return("redo in progress")
-      expect(nx.available?).to be(true)
-    end
+    describe "when Postgres does not answer" do
+      let(:log_command) { a_string_matching(/find.*-mmin -5.*sort -n.*tail -q -n 50.*grep.*redo in progress/) }
+      let(:recovery_line) { "2026-01-28 00:10:10 UTC [12:4] LOG:  redo in progress, elapsed time: 10.00 s, current LSN: 0/3000000\n" }
+      let(:probe_line) { "2026-01-28 00:10:11 UTC [15:2] DETAIL:  Consistent recovery state has not been yet reached.\n" }
+      let(:ready_line) { "2026-01-28 00:10:20 UTC [10:6] LOG:  database system is ready to accept connections\n" }
 
-    it "returns false otherwise" do
-      expect(server).to receive(:_run_query).with("SELECT 1", user: "postgres", dbname: "postgres").and_raise(Sshable::SshError)
-      expect(sshable).to receive(:_cmd).with(a_string_matching(/find.*-mmin -5.*tail -n 50.*grep.*redo in progress/)).and_return("")
-      expect(nx.available?).to be(false)
-    end
+      def fail_query(stderr)
+        expect(server).to receive(:_run_query).with("SELECT 1", user: "postgres", dbname: "postgres").and_raise(Sshable::SshError.new("psql", "", stderr, 2, nil))
+      end
 
-    it "returns false if both health check and log check raise" do
-      expect(server).to receive(:_run_query).with("SELECT 1", user: "postgres", dbname: "postgres").and_raise(Sshable::SshError)
-      expect(sshable).to receive(:_cmd).with(a_string_matching(/find.*-mmin -5.*tail -n 50.*grep.*redo in progress/)).and_raise(Sshable::SshError)
-      expect(nx.available?).to be(false)
+      ["No such file or directory", "Connection refused"].each do |reason|
+        it "returns false without a look at the log if the connection fails with #{reason}" do
+          fail_query("psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: #{reason}\n\tIs the server running locally and accepting connections on that socket?\n")
+          expect(sshable).not_to receive(:_cmd)
+          expect(nx.available?).to be(false)
+        end
+      end
+
+      it "looks at the log if the connection fails for another reason" do
+        fail_query("psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: Resource temporarily unavailable\n\tIs the server running locally and accepting connections on that socket?\n")
+        expect(sshable).to receive(:_cmd).with(log_command).and_return(recovery_line)
+        expect(nx.available?).to be(true)
+      end
+
+      it "returns true if the database is in crash recovery" do
+        fail_query("psql: error: failed: FATAL:  the database system is not yet accepting connections\nDETAIL:  Consistent recovery state has not been yet reached.\n")
+        expect(sshable).to receive(:_cmd).with(log_command).and_return(recovery_line + probe_line)
+        expect(nx.available?).to be(true)
+      end
+
+      ["starting up", "in recovery mode", "not yet accepting connections"].each do |state|
+        it "returns true if the recovery ends after Postgres answered that it is #{state}" do
+          fail_query("psql: error: failed: FATAL:  the database system is #{state}\n")
+          expect(sshable).to receive(:_cmd).with(log_command).and_return(recovery_line + ready_line)
+          expect(nx.available?).to be(true)
+        end
+      end
+
+      it "returns false if the recovery is over" do
+        fail_query("psql: error: failed: FATAL:  the database system is shutting down\n")
+        expect(sshable).to receive(:_cmd).with(log_command).and_return(recovery_line + probe_line + ready_line)
+        expect(nx.available?).to be(false)
+      end
+
+      it "returns false if the recovery is over and the error has no output" do
+        fail_query(nil)
+        expect(sshable).to receive(:_cmd).with(log_command).and_return(recovery_line + probe_line + ready_line)
+        expect(nx.available?).to be(false)
+      end
+
+      [
+        "LOG:  terminating any other active server processes\n",
+        "LOG:  database system was interrupted; last known up at 2026-01-28 00:10:20 UTC\n",
+        "DETAIL:  Consistent recovery state has not been yet reached.\n",
+      ].each do |line|
+        it "returns true if another recovery follows with #{line.strip}" do
+          fail_query(nil)
+          expect(sshable).to receive(:_cmd).with(log_command).and_return(recovery_line + ready_line + line)
+          expect(nx.available?).to be(true)
+        end
+      end
+
+      it "returns false if no line shows a recovery" do
+        fail_query(nil)
+        expect(sshable).to receive(:_cmd).with(log_command).and_return("LOG:  database system was interrupted; last known up at 2026-01-28 00:10:20 UTC\n")
+        expect(nx.available?).to be(false)
+      end
+
+      it "returns false if the log has none of the lines" do
+        fail_query(nil)
+        expect(sshable).to receive(:_cmd).with(log_command).and_return("")
+        expect(nx.available?).to be(false)
+      end
+
+      it "returns false if the log cannot be read either" do
+        expect(server).to receive(:_run_query).with("SELECT 1", user: "postgres", dbname: "postgres").and_raise(IOError)
+        expect(sshable).to receive(:_cmd).with(log_command).and_raise(Sshable::SshError.new("find", "", "", 1, nil))
+        expect(nx.available?).to be(false)
+      end
     end
   end
 
