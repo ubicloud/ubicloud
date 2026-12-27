@@ -128,14 +128,19 @@ PGDATA=/dat/#{version}/data
     # rather than what the live aws_postgres_iam_access says should be, so a
     # mode flip between create and destroy cannot orphan the half the new mode
     # no longer expects.
+    # Returns false while the bucket may still hold objects.
     def aws_destroy_blob_storage
       s3_client = blob_storage_client
       attempts = 0
+      deleted = 0
+      deadline = clock_time + OBJECT_STORAGE_DESTROY_TIME_BUDGET_SECONDS
       begin
         loop do
-          objects = s3_client.list_objects_v2(bucket: ubid).contents
+          objects = s3_client.list_objects_v2(bucket: ubid, max_keys: OBJECT_STORAGE_DESTROY_BATCH_SIZE - deleted).contents
           break if objects.empty?
           s3_client.delete_objects(bucket: ubid, delete: {objects: objects.map { {key: it.key} }})
+          deleted += objects.size
+          return false if deleted >= OBJECT_STORAGE_DESTROY_BATCH_SIZE || clock_time >= deadline
         end
         s3_client.delete_bucket(bucket: ubid)
       rescue ::Aws::S3::Errors::NoSuchBucket

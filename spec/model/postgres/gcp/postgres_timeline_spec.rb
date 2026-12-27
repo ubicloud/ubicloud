@@ -243,7 +243,7 @@ PGDATA=/dat/17/data
 
         file1 = instance_double(Google::Cloud::Storage::File)
         file2 = instance_double(Google::Cloud::Storage::File)
-        expect(bucket).to receive(:files).with(max: described_class::GCS_DESTROY_BATCH_SIZE).and_return([file1, file2])
+        expect(bucket).to receive(:files).with(max: described_class::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([file1, file2])
         expect(file1).to receive(:delete)
         expect(file2).to receive(:delete)
         expect(bucket).not_to receive(:delete)
@@ -260,7 +260,7 @@ PGDATA=/dat/17/data
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
 
         file = instance_double(Google::Cloud::Storage::File)
-        expect(bucket).to receive(:files).with(max: described_class::GCS_DESTROY_BATCH_SIZE).and_return([file])
+        expect(bucket).to receive(:files).with(max: described_class::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([file])
         expect(file).not_to receive(:delete)
         expect(bucket).not_to receive(:delete)
 
@@ -274,7 +274,7 @@ PGDATA=/dat/17/data
         expect(postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
 
-        expect(bucket).to receive(:files).with(max: described_class::GCS_DESTROY_BATCH_SIZE).and_return([])
+        expect(bucket).to receive(:files).with(max: described_class::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([])
         expect(bucket).to receive(:delete)
 
         expect(postgres_timeline.location).to receive(:location_credential_gcp).and_return(location_credential_gcp)

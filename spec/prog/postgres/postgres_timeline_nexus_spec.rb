@@ -848,7 +848,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
 
         expect(nx.postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
-        expect(bucket).to receive(:files).with(max: PostgresTimeline::GCS_DESTROY_BATCH_SIZE).and_return([file])
+        expect(bucket).to receive(:files).with(max: PostgresTimeline::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([file])
         expect(file).to receive(:delete)
         expect(bucket).not_to receive(:delete)
 
@@ -868,7 +868,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
         expect(nx.postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
         expect(nx.postgres_timeline.location).to receive(:location_credential_gcp).and_return(gcp_credential)
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
-        expect(bucket).to receive(:files).with(max: PostgresTimeline::GCS_DESTROY_BATCH_SIZE).and_return([])
+        expect(bucket).to receive(:files).with(max: PostgresTimeline::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([])
         expect(bucket).to receive(:delete)
 
         expect(iam_service).to receive(:delete_project_service_account).with(

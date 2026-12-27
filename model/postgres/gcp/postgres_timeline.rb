@@ -84,9 +84,9 @@ PGDATA=/dat/#{version}/data
     def gcp_destroy_blob_storage
       bucket = blob_storage_client.bucket(ubid)
       if bucket
-        files = bucket.files(max: GCS_DESTROY_BATCH_SIZE)
+        files = bucket.files(max: OBJECT_STORAGE_DESTROY_BATCH_SIZE)
         unless files.empty?
-          deadline = clock_time + GCS_DESTROY_TIME_BUDGET_SECONDS
+          deadline = clock_time + OBJECT_STORAGE_DESTROY_TIME_BUDGET_SECONDS
           files.each do
             break if clock_time >= deadline
             it.delete
