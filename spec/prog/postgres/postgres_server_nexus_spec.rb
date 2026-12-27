@@ -1407,6 +1407,17 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
   end
 
   describe "#wait_catch_up" do
+    it "gives a standby that was cut off its archive back, as the new primary may not have all it needs" do
+      standby = create_standby(label: "wait_catch_up", synchronization_status: "catching_up")
+      standby.incr_old_primary_blocked
+      standby_nx = described_class.new(standby.strand)
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with(/\Agrep -qxF .* && sudo rm -f .*210-cut-off.conf/, timeout: 10).and_return("")
+      expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /"state" = 'streaming'/).and_return("standby\n")
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with(/\Adf /).and_return("5\n")
+      expect { standby_nx.wait_catch_up }.to nap(5)
+      expect(standby.old_primary_blocked_set?(cached: false)).to be false
+    end
+
     it "hops a catching up standby to configure when configure is set" do
       standby_nx = create_standby_nexus
       standby_nx.postgres_server.update(synchronization_status: "catching_up")
@@ -1971,6 +1982,50 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
   end
 
+  describe "#wait of a server that was cut off the old primary" do
+    describe "with the old primary blocked" do
+      let(:unblock_cmd) { "grep -qxF #{"#{postgres_server.vm.private_ipv4} #{postgres_resource.private_hostname}".shellescape} /etc/hosts && sudo rm -f /etc/postgresql/18/main/conf.d/210-cut-off.conf && { sudo pkill -HUP -u postgres -f \\^/usr/lib/postgresql/18/bin/postgres\\  || true; } && sudo ip -4 route flush type unreachable" }
+
+      before { nx.incr_old_primary_blocked }
+
+      it "keeps the block while a failover is under way" do
+        create_standby(label: "taking_over")
+        expect { nx.wait }.to nap(5)
+      end
+
+      it "removes the block once the server follows the current primary" do
+        expect(sshable).to receive(:_cmd).with(unblock_cmd, timeout: 10).and_return("")
+        expect { nx.wait }.to nap(6 * 60 * 60)
+        expect(server.old_primary_blocked_set?(cached: false)).to be false
+      end
+
+      it "makes a standby that still follows a server whose take over was called off reconnect to the primary" do
+        ["", "standby\n"].each do |streaming|
+          standby_nx = create_standby_nexus
+          standby_nx.incr_old_primary_blocked
+          expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /"state" = 'streaming'/).and_return(streaming)
+          expect(standby_nx.vm.sshable).to receive(:_cmd).with(unblock_cmd, timeout: 10).and_return("")
+          expect(standby_nx.vm.sshable).to receive(:_cmd).with("sudo pkill -TERM -f '^postgres: .*walreceiver' || true", timeout: 10).and_return("") if streaming.empty?
+          expect { standby_nx.wait }.to nap(6 * 60 * 60)
+          expect(standby_nx.postgres_server.old_primary_blocked_set?(cached: false)).to be false
+        end
+      end
+
+      it "configures the server again if it does not follow the current primary" do
+        expect(sshable).to receive(:_cmd).with(unblock_cmd, timeout: 10).and_raise(Sshable::SshError.new("grep", "", "", 1, nil))
+        expect { nx.wait }.to nap(5)
+        expect(server.configure_set?(cached: false)).to be true
+        expect(server.old_primary_blocked_set?(cached: false)).to be true
+      end
+
+      it "retries if the server cannot be reached" do
+        expect(sshable).to receive(:_cmd).with(unblock_cmd, timeout: 10).and_raise(Errno::ECONNREFUSED)
+        expect { nx.wait }.to nap(5)
+        expect(server.configure_set?(cached: false)).to be false
+      end
+    end
+  end
+
   describe "#unavailable" do
     it "hops to lockout if lockout is set" do
       nx.incr_lockout
@@ -2147,6 +2202,55 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       postgres_server.strand.update(label: "wait")
       expect { standby_nx.wait_representative_lockout }.to hop("wait")
       expect([standby_nx.take_over_mode, standby_nx.hold_lockout_set?]).to eq([nil, false])
+    end
+
+    describe "with synchronous replication" do
+      let(:sibling) { create_standby }
+      let(:standby_nx) { @fresh_nx ||= described_class.new(Strand[@standby_nx.strand.id]) }
+
+      before do
+        enable_sync_replication
+        postgres_server.update(synchronous_standby_ids: Sequel.pg_array([@standby_nx.postgres_server.id, sibling.id], :uuid))
+        postgres_server.strand.update(label: "wait_locked_out", stack: [{}])
+      end
+
+      def expect_cut_off
+        expect(standby_nx.resource.servers.find { it.id == sibling.id }.vm.sshable).to receive(:_cmd).with(
+          "echo #{"restore_command = ''".shellescape} | sudo tee /etc/postgresql/18/main/conf.d/210-cut-off.conf > /dev/null && " \
+          "{ sudo pkill -HUP -u postgres -f \\^/usr/lib/postgresql/18/bin/postgres\\  || true; } && " \
+          "sudo ip route replace unreachable #{postgres_server.vm.private_ipv4_string} && " \
+          "sudo sed -i #{"s/^.* #{Regexp.escape(postgres_resource.private_hostname)}$/#{standby_nx.vm.private_ipv4} #{postgres_resource.private_hostname}/".shellescape} /etc/hosts && " \
+          "sudo sync /etc/hosts && { sudo pkill -TERM -f '^postgres: .*walreceiver' || true; }", timeout: 10,
+        )
+      end
+
+      it "cuts the other standbys off a primary that could not be fenced, before the promotion" do
+        expect_cut_off.and_return("")
+        expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+        expect(sibling.old_primary_blocked_set?(cached: false)).to be true
+      end
+
+      it "marks a standby only once that is still cut off from an earlier primary" do
+        sibling.incr_old_primary_blocked
+        expect_cut_off.and_return("")
+        expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+        expect(Semaphore.where(strand_id: sibling.id, name: "old_primary_blocked").count).to eq(1)
+      end
+
+      it "goes on if a standby cannot be cut off" do
+        expect_cut_off.and_raise(Errno::ECONNREFUSED)
+        expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+      end
+
+      it "leaves a standby alone that could not acknowledge commits, and every standby if the primary is fenced" do
+        [[nil, {}], [Sequel.pg_array([sibling.id], :uuid), {"lockout_succeeded" => true}]].each do |ids, frame|
+          postgres_server.update(synchronous_standby_ids: ids)
+          postgres_server.strand.update(stack: [frame])
+          nexus = described_class.new(Strand[@standby_nx.strand.id])
+          expect(nexus.resource.servers.find { it.id == sibling.id }.vm.sshable).not_to receive(:_cmd)
+          expect { nexus.wait_representative_lockout }.to hop("prepare_taking_over")
+        end
+      end
     end
 
     it "naps when representative server is not in wait_locked_out state" do
@@ -2412,6 +2516,14 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(server).to receive(:switch_to_new_timeline).with(parent_id: nil)
       expect { nx.finalize_taking_over }.to hop("configure")
       expect(server.switch_timeline_on_promote_set?(cached: false)).to be false
+    end
+  end
+
+  describe "#prepare_taking_over of a standby that was cut off before" do
+    it "gives a standby that was cut off its archive back, to find a timeline that is not taken" do
+      nx.incr_old_primary_blocked
+      expect(sshable).to receive(:_cmd).with(/\Asudo rm -f \/etc\/postgresql\/18\/main\/conf.d\/210-cut-off.conf && \{ sudo pkill -HUP/, timeout: 5).and_return("")
+      expect { nx.prepare_taking_over }.to hop("taking_over")
     end
   end
 

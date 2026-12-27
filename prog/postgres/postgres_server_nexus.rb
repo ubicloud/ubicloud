@@ -617,6 +617,10 @@ SQL
         decr_configure
         hop_configure
       end
+
+      when_old_primary_blocked_set? do
+        unblock_old_primary?
+      end
     end
 
     following = postgres_server.read_replica? || follows_primary?
@@ -848,6 +852,10 @@ SQL
       nap 60
     end
 
+    when_old_primary_blocked_set? do
+      nap 5 unless unblock_old_primary?
+    end
+
     if pending_synchronous_standby_ids
       nap 5 unless confirm_synchronous_standbys
     elsif synchronous_standbys_untracked?
@@ -855,6 +863,18 @@ SQL
     end
 
     nap 6 * 60 * 60
+  end
+
+  def unblock_old_primary?
+    return false if resource.ongoing_failover?
+
+    postgres_server.unblock_old_primary
+    true
+  rescue Sshable::SshError
+    incr_configure
+    false
+  rescue *Sshable::SSH_CONNECTION_ERRORS
+    false
   end
 
   label def unavailable
@@ -957,10 +977,21 @@ SQL
 
   label def wait_representative_lockout
     representative_server = resource.representative_server
-    hop_prepare_taking_over if representative_server.strand.label == "wait_locked_out"
+    if representative_server.strand.label == "wait_locked_out"
+      cut_off_from_primary(representative_server) unless representative_server.fenced?
+      hop_prepare_taking_over
+    end
     abandon_take_over if representative_server.lockout_called_off?
 
     nap 1
+  end
+
+  def cut_off_from_primary(old_primary)
+    resource.servers.each do
+      next if it.id == postgres_server.id || !old_primary.synchronous_standby_ids&.include?(it.id)
+
+      it.follow_new_primary(old_primary:, new_primary: postgres_server)
+    end
   end
 
   def abandon_take_over
@@ -1055,6 +1086,10 @@ SQL
   # Pre-promote step, run once after the old primary is fenced/locked-out and before
   # pg_promote. Allows forks to override pre-promote behavior.
   label def prepare_taking_over
+    when_old_primary_blocked_set? do
+      postgres_server.resume_archive
+    end
+
     postgres_server.vm.sshable.cmd("sudo postgres/bin/lockout :version", version:) if postgres_server.hold_lockout_set?
 
     hop_taking_over

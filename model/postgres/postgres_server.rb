@@ -19,7 +19,7 @@ class PostgresServer < Sequel::Model
     :destroy, :recycle, :recycle_lagging_read_replica, :recycle_unavailable_server, :recycle_by_user_request,
     :promote_read_replica, :refresh_walg_credentials, :configure_s3_new_timeline, :lockout, :use_physical_slot,
     :configure_logs, :ignore_instance_size_mismatch, :install_rhizome, :unarchive, :send_failover_notification,
-    :switch_timeline_on_promote, :hold_lockout
+    :switch_timeline_on_promote, :hold_lockout, :old_primary_blocked
   include HealthMonitorMethods
   include MetricsTargetMethods
 
@@ -453,6 +453,41 @@ class PostgresServer < Sequel::Model
     end
 
     target[:server]
+  end
+
+  def follow_new_primary(old_primary:, new_primary:)
+    incr_old_primary_blocked unless old_primary_blocked_set?
+
+    hosts_expr = "s/^.* #{Regexp.escape(resource.private_hostname)}$/#{new_primary.vm.private_ipv4} #{resource.private_hostname}/"
+    vm.sshable.cmd("echo :setting | sudo tee /etc/postgresql/:version/main/conf.d/210-cut-off.conf > /dev/null && { sudo pkill -HUP -u postgres -f :postmaster || true; } && sudo ip route replace unreachable :old_primary_ip && sudo sed -i :hosts_expr /etc/hosts && sudo sync /etc/hosts && { sudo pkill -TERM -f '^postgres: .*walreceiver' || true; }",
+      setting: "restore_command = ''", version:, postmaster: postmaster_pattern, old_primary_ip: old_primary.vm.private_ipv4_string, hosts_expr:, timeout: 10)
+    true
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to cut a standby off the old primary", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+    false
+  end
+
+  def unblock_old_primary
+    hosts_line = "#{resource.representative_server.vm.private_ipv4} #{resource.private_hostname}"
+    vm.sshable.cmd("grep -qxF :hosts_line /etc/hosts && sudo rm -f /etc/postgresql/:version/main/conf.d/210-cut-off.conf && { sudo pkill -HUP -u postgres -f :postmaster || true; } && sudo ip -4 route flush type unreachable",
+      hosts_line:, version:, postmaster: postmaster_pattern, timeout: 10)
+    unless is_representative || resource.representative_server.streaming_to?(self)
+      vm.sshable.cmd("sudo pkill -TERM -f '^postgres: .*walreceiver' || true", timeout: 10)
+    end
+    decr_old_primary_blocked
+  end
+
+  def resume_archive
+    vm.sshable.cmd("sudo rm -f /etc/postgresql/:version/main/conf.d/210-cut-off.conf && { sudo pkill -HUP -u postgres -f :postmaster || true; }",
+      version:, postmaster: postmaster_pattern, timeout: 5)
+  end
+
+  def postmaster_pattern
+    "^/usr/lib/postgresql/#{version}/bin/postgres "
+  end
+
+  def fenced?
+    !!strand.stack.first["lockout_succeeded"]
   end
 
   def streaming_to?(standby)
