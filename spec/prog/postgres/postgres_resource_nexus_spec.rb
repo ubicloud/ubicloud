@@ -1405,6 +1405,85 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
     end
 
+    describe "when the primary does not answer, but the one before it is kept" do
+      let(:standby) { create_postgres_server(resource: postgres_resource, timeline: postgres_server.timeline, is_representative: false, timeline_access: "fetch") }
+      let(:retired) {
+        standby.incr_retired
+        standby.strand.update(label: "wait_locked_out", stack: [{"fenced_by" => "host_routing", "retired_vm_stopped" => true}])
+        standby
+      }
+      let(:retired_sshable) { @server.vm.sshable }
+
+      def ask(server = PostgresServer[retired.id], **frame)
+        @server = server
+        refresh_frame(nx, new_values: {"archiving_server_id" => retired.id, "wal_server_answered_at" => Time.now.to_i}.merge(frame.transform_keys(&:to_s)))
+        expect(PostgresServer).to receive(:[]).with(retired.id).and_return(@server).at_least(:once)
+      end
+
+      def expect_unit_state(state)
+        expect(retired_sshable).to receive(:_cmd).with(/systemctl show --property ActiveState/, timeout: 15).and_return("#{state}\n").ordered
+      end
+
+      it "starts its VM and asks it" do
+        retired
+        refresh_frame(nx, new_values: {"last_wal_to_archive" => segment, "wal_server_answered_at" => Time.now.to_i - 2 * 60})
+        expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED.new)
+        expect { nx.archive_remaining_wal }.to nap(0)
+        expect([nx.archiving_server_id, nx.last_wal_to_archive]).to eq([retired.id, nil])
+        expect(retired.vm.start_set?).to be true
+      end
+
+      it "does not start a VM that was not stopped" do
+        retired.strand.update(stack: [{"fenced_by" => "pg_stop"}])
+        refresh_frame(nx, new_values: {"wal_server_answered_at" => Time.now.to_i - 2 * 60})
+        expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED.new)
+        expect { nx.archive_remaining_wal }.to nap(0)
+        expect(retired.vm.start_set?).to be false
+      end
+
+      it "starts Postgres on its own timeline, closed to clients" do
+        retired.vm.update(vm_host_id: create_vm_host(location_id:).id, ephemeral_net6: "2001:db8:1:2::/79")
+        ask
+        expect(@server.vm.vm_host.sshable).to receive(:_cmd).with(/ nft --file -\z/, timeout: 15, stdin: include("tcp dport { 5432, 6432 } drop")).and_return("").ordered
+        expect_host_link_restored(@server.vm)
+        expect_unit_state("inactive")
+        expect(retired_sshable).to receive(:d_check).with("start_postgres").and_return("NotStarted").ordered
+        expect(retired_sshable).to receive(:_cmd).with("sudo rm -f /dat/#{retired.version}/data/standby.signal && { sudo postgres/bin/lockout-hba #{retired.version} || true; } && sudo grep -q 'LOCKOUT MODE' /etc/postgresql/#{retired.version}/main/pg_hba.conf", timeout: 15).and_return("").ordered
+        expect(retired_sshable).to receive(:_cmd).with(/\Aecho auto | sudo tee/, timeout: 15).and_return("").ordered
+        expect(retired_sshable).to receive(:d_run).with("start_postgres", "sudo", "pg_ctlcluster", retired.version, "main", "start").ordered
+        expect { nx.archive_remaining_wal }.to nap(5)
+      end
+
+      it "waits for Postgres to start, and for its archiver" do
+        ask
+        expect_unit_state("inactive")
+        expect(retired_sshable).to receive(:d_check).with("start_postgres").and_return("InProgress")
+        expect { nx.archive_remaining_wal }.to nap(5)
+
+        expect_unit_state("active")
+        expect(retired_sshable).to receive(:_cmd).with(/psql/, hash_including(stdin: switch_query)).and_return("#{segment}\n").ordered
+        expect(retired_sshable).to receive(:_cmd).with(/psql/, hash_including(stdin: /pg_ls_archive_statusdir/)).and_return("1\n").ordered
+        expect { nx.archive_remaining_wal }.to nap(5)
+
+        expect_unit_state("active")
+        expect(retired_sshable).to receive(:_cmd).with(/psql/, hash_including(stdin: /pg_ls_archive_statusdir/)).and_return("0\n").ordered
+        expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+      end
+
+      it "gives up if it does not answer for 6 minutes either" do
+        ask(wal_server_answered_at: Time.now.to_i - 6 * 60)
+        expect(retired_sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED.new).at_least(:once)
+        expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")
+      end
+
+      it "leaves it alone while it returns to service by itself" do
+        ask
+        @server.decr_retired
+        expect(retired_sshable).not_to receive(:_cmd)
+        expect { nx.archive_remaining_wal }.to nap(5)
+      end
+    end
+
     it "goes on at once if there is nothing to archive or to restore from" do
       postgres_server.timeline.update(latest_backup_started_at: nil)
       expect { nx.archive_remaining_wal }.to hop("wait_children_destroyed")

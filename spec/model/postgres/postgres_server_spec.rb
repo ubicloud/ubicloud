@@ -696,6 +696,23 @@ RSpec.describe PostgresServer do
         expect(standby.diverged_from?(postgres_server)).to be diverged
       end
     end
+
+    it "goes by the control file if Postgres is down, as it does not start on a server that has replayed too much" do
+      history = "0000000A,\"8\t0/1000000\tx\n9\t0/3000000\tx\n\"\n"
+      {["0/3000001", 9] => true, ["0/3000000", 9] => false, ["0/2000000", 7] => true, ["0/0", 0] => false}.each do |(lsn, timeline_number), diverged|
+        expect(postgres_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_read_file/, timeout: 5).and_return(history).ordered
+        expect(postgres_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_replay_lsn/, timeout: 5).and_raise(Sshable::SshError.new("psql", "", "", 2, nil)).ordered
+        expect(postgres_server.vm.sshable).to receive(:_cmd).with(/systemctl show/, timeout: 15).and_return("failed\n").ordered
+        expect(postgres_server.vm.sshable).to receive(:_cmd).with(/pg_controldata/, timeout: 15).and_return("Database cluster state:               in archive recovery\nMinimum recovery ending location:     #{lsn}\nMin recovery ending loc's timeline:   #{timeline_number}\n").ordered
+        expect(postgres_server.diverged_from?(postgres_server)).to be diverged
+      end
+    end
+
+    it "raises if the position of a server cannot be read although Postgres is not down" do
+      expect(postgres_server.vm.sshable).to receive(:_cmd).and_return("active\n")
+      expect(postgres_server).to receive(:run_query).and_raise(Sshable::SshTimeout.new("psql", "", "", nil, nil))
+      expect { postgres_server.replay_position }.to raise_error(Sshable::SshTimeout)
+    end
   end
 
   describe "#stopped_in_recovery?" do

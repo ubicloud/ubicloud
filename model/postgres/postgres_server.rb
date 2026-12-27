@@ -19,7 +19,7 @@ class PostgresServer < Sequel::Model
     :destroy, :recycle, :recycle_lagging_read_replica, :recycle_unavailable_server, :recycle_by_user_request,
     :promote_read_replica, :refresh_walg_credentials, :configure_s3_new_timeline, :lockout, :use_physical_slot,
     :configure_logs, :ignore_instance_size_mismatch, :install_rhizome, :unarchive, :send_failover_notification,
-    :switch_timeline_on_promote, :hold_lockout, :force_take_over, :old_primary_blocked, :upgrade_failed
+    :switch_timeline_on_promote, :hold_lockout, :force_take_over, :old_primary_blocked, :upgrade_failed, :retired
   include HealthMonitorMethods
   include MetricsTargetMethods
 
@@ -251,7 +251,7 @@ class PostgresServer < Sequel::Model
   # Only the resource's representative feeds downstream consumers.
   def replication_child_servers
     return [] unless is_representative
-    (resource.servers.reject(&:is_representative) + resource.read_replicas.map(&:representative_server)).compact
+    (resource.servers.reject { it.is_representative || it.retired_set? } + resource.read_replicas.map(&:representative_server)).compact
   end
 
   def restart_sensitive_target_values
@@ -324,6 +324,7 @@ class PostgresServer < Sequel::Model
     return "restarting" if label == "wait" && restart_set?
     return "running" if label == "wait"
     return "unavailable" if label == "unavailable"
+    return "deleting" if retired_set?
     return "failing_over" if FAILOVER_LABELS.include?(label)
     return "synchronizing" if ["wait_catch_up", "wait_synchronization"].include?(label)
     return "deleting" if ["destroy", "wait_children_destroy", "destroy_vm_and_pg"].include?(label)
@@ -372,7 +373,7 @@ class PostgresServer < Sequel::Model
 
   def needs_recycling?
     # explicit recycle request
-    return true if recycle_set? || recycle_lagging_read_replica_set? || recycle_unavailable_server_set? || recycle_by_user_request_set?
+    return true if retired_set? || recycle_set? || recycle_lagging_read_replica_set? || recycle_unavailable_server_set? || recycle_by_user_request_set?
     # instance size or storage mismatch
     return true if (vm.display_size.gsub("burstable", "hobby") != resource.target_vm_size && !ignore_instance_size_mismatch_set?) || data_volume_size_mismatch?
     # version mismatch
@@ -553,6 +554,16 @@ class PostgresServer < Sequel::Model
     vm.sshable.cmd("sudo -u postgres /usr/lib/postgresql/:version/bin/pg_controldata -D /dat/:version/data", version:, timeout: 15)
   end
 
+  def return_note
+    return unless retired_set?
+
+    primary = resource.representative_server
+    note = "The previous primary #{ubid} is kept. Set force_take_over on it to go back to it without what #{primary.ubid} has written since it took over. #{primary.ubid} is deleted then"
+    return note unless strand.stack.first["return_failed"]
+
+    "#{note}. This was tried already, but #{ubid} did not answer for 3 minutes"
+  end
+
   MAX_ASYNC_FAILOVER_LOSS_BYTES = 80 * 1024 * 1024 # ~5 WAL files
 
   MAX_LSN_AGE_AT_OUTAGE_SECONDS = 90
@@ -652,14 +663,24 @@ class PostgresServer < Sequel::Model
     history = primary.run_query("SELECT substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8), pg_read_file('pg_wal/' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8) || '.history', true)", statement_timeout: 3, timeout: 5)
     fork_lsns = history.scan(/(\d+)\t(\h+\/\h+)\t/).to_h { |timeline, lsn| [Integer(timeline, 10), lsn] }
 
-    replay_lsn, wal_timeline = run_query(
-      "SELECT pg_last_wal_replay_lsn(), (SELECT max(substr(name, 1, 8)) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$')",
-      statement_timeout: 3, timeout: 5,
-    ).split(",")
+    replay_lsn, wal_timeline = replay_position
     return false if replay_lsn.to_s.empty? || wal_timeline.to_s.empty? || wal_timeline == history[0, 8]
     return true unless (fork_lsn = fork_lsns[wal_timeline.hex])
 
     lsn_diff(replay_lsn, fork_lsn) > 0
+  end
+
+  def replay_position
+    run_query(
+      "SELECT pg_last_wal_replay_lsn(), (SELECT max(substr(name, 1, 8)) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$')",
+      statement_timeout: 3, timeout: 5,
+    ).split(",")
+  rescue Sshable::SshError
+    raise unless postgres_stopped?
+
+    data = control_data
+    timeline_number = Integer(data[/^Min recovery ending loc's timeline: +(\d+)$/, 1], 10)
+    [data[/^Minimum recovery ending location: +(\h+\/\h+)$/, 1], format("%08X", timeline_number)] unless timeline_number.zero?
   end
 
   def invalidated_logical_slots
@@ -793,6 +814,10 @@ class PostgresServer < Sequel::Model
 
   def health_monitor_socket_path
     @health_monitor_socket_path ||= File.join(Dir.tmpdir, "ubi-hm", "pg_#{ubid}")
+  end
+
+  def page_on_sshable_failure?
+    super && !retired_set?
   end
 
   def lsn2int(lsn)
@@ -962,6 +987,12 @@ class PostgresServer < Sequel::Model
     vm.vm_host ? running_on_host? : vm.sshable.available?
   end
 
+  def can_be_kept?
+    return true if strand.label == "wait_in_fence"
+
+    fenced? && !resource.lockout_mechanisms.intersect?(%w[detach_nic delete_nic])
+  end
+
   def interface_removed?
     !!strand.stack.first["interface_removed"]
   end
@@ -993,6 +1024,31 @@ class PostgresServer < Sequel::Model
     vm.decr_keep_link_down
   end
 
+  def prepare_start_without_clients
+    vm.sshable.cmd("sudo rm -f /dat/:version/data/standby.signal && { sudo postgres/bin/lockout-hba :version || true; } && sudo grep -q 'LOCKOUT MODE' /etc/postgresql/:version/main/pg_hba.conf", version:, timeout: 15)
+    set_autostart(true)
+  end
+
+  def close_client_ports
+    change_client_ports_table(<<~NFT)
+      table inet closed_client_ports {
+        chain forward {
+          type filter hook forward priority -10; policy accept;
+          tcp dport { 5432, 6432 } drop
+        }
+      }
+    NFT
+  end
+
+  def open_client_ports
+    change_client_ports_table("")
+  end
+
+  def change_client_ports_table(definition)
+    vm.vm_host.sshable.cmd("sudo ip netns exec :vm_name nft --file -", vm_name: vm.inhost_name, timeout: 15,
+      stdin: "table inet closed_client_ports;\ndelete table inet closed_client_ports;\n#{definition}")
+  end
+
   def self.mac_to_ipv6_link_local(mac)
     eui = mac.split(":").map(&:hex)
     eui.insert(3, 0xff, 0xfe)
@@ -1017,7 +1073,7 @@ class PostgresServer < Sequel::Model
   end
 
   def taking_over?
-    unplanned_take_over_set? || planned_take_over_set? || FAILOVER_LABELS.include?(strand.label)
+    unplanned_take_over_set? || planned_take_over_set? || (FAILOVER_LABELS.include?(strand.label) && !(retired_set? && LOCKOUT_LABELS.include?(strand.label)))
   end
 
   # Fenced for a planned failover or major version upgrade, or locked out by an
@@ -1271,8 +1327,8 @@ class PostgresServer < Sequel::Model
   REPLICA_LAG_HARD_THRESHOLD_BYTES = 10 * 1024 * 1024 * 1024
   REPLICA_LAG_TIME_THRESHOLD_BYTES = 8 * 1024
   REPLICA_LAG_THRESHOLD_SECONDS = 15 * 60
-  FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "verify_planned_take_over", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout", "verify_take_over"].freeze
-  TAKE_OVER_COMMITTED_LABELS = ["prepare_taking_over", "taking_over", "lockout", "wait_lockout_attempt"].freeze
+  FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "verify_planned_take_over", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout", "verify_take_over", "return_to_recovery"].freeze
+  TAKE_OVER_COMMITTED_LABELS = ["return_to_recovery", "prepare_taking_over", "taking_over", "lockout", "wait_lockout_attempt"].freeze
   CATCH_UP_LABELS = ["wait_catch_up", "wait_synchronization"].freeze
   FENCE_LABELS = ["fence", "wait_fence_stop", "wait_in_fence", "wait_locked_out"].freeze
   MIN_ARCHIVAL_RATE_BYTES_PER_SEC = 10 * 1024 * 1024

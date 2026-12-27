@@ -9,7 +9,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
 
   frame_reader :initial_cert_id
   frame_accessor :refresh_cert_id, :current_cert_id, :dns_checked_at,
-    :last_wal_to_archive, :unarchived_wal_count, :wal_server_answered_at
+    :last_wal_to_archive, :unarchived_wal_count, :wal_server_answered_at, :archiving_server_id
 
   extend Forwardable
 
@@ -524,6 +524,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
 
   WAL_ARCHIVE_PAGE_SECONDS = 15 * 60
   WAL_SERVER_PATIENCE_SECONDS = 2 * 60
+  RETIRED_SERVER_PATIENCE_SECONDS = 6 * 60
 
   label def archive_remaining_wal
     primary = representative_server
@@ -537,25 +538,61 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
       self.wal_server_answered_at = Time.now.to_i
       register_archive_deadline
     end
+    server = PostgresServer[archiving_server_id] || primary
 
     begin
-      self.last_wal_to_archive ||= primary.run_query("SELECT pg_walfile_name(pg_switch_wal())").chomp
-      count = Integer(primary.run_query(DB[<<~SQL, last: "#{last_wal_to_archive}.ready"]), 10)
-        SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready' AND name COLLATE "C" <= :last
-      SQL
-      finish_archiving if count.zero?
+      if server.primary? || (server.retired_set? && started_to_archive?(server))
+        self.last_wal_to_archive ||= server.run_query("SELECT pg_walfile_name(pg_switch_wal())").chomp
+        count = Integer(server.run_query(DB[<<~SQL, last: "#{last_wal_to_archive}.ready"]), 10)
+          SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready' AND name COLLATE "C" <= :last
+        SQL
+        finish_archiving if count.zero?
 
-      self.wal_server_answered_at = Time.now.to_i
-      register_archive_deadline if count != unarchived_wal_count
-      self.unarchived_wal_count = count
+        self.wal_server_answered_at = Time.now.to_i
+        register_archive_deadline if count != unarchived_wal_count
+        self.unarchived_wal_count = count
+      end
     rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
       Clog.emit("Could not archive the remaining WAL", Util.exception_to_hash(ex, into: {ubid: postgres_resource.ubid}))
       delete_from_stack("last_wal_to_archive") if last_wal_to_archive
     end
 
-    give_up_archiving if Time.now.to_i - wal_server_answered_at >= WAL_SERVER_PATIENCE_SECONDS
+    silent_seconds = Time.now.to_i - wal_server_answered_at
+    if archiving_server_id
+      give_up_archiving if silent_seconds >= RETIRED_SERVER_PATIENCE_SECONDS
+    elsif silent_seconds >= WAL_SERVER_PATIENCE_SECONDS
+      ask_retired_primary
+    end
 
     nap 5
+  end
+
+  def ask_retired_primary
+    retired = postgres_resource.servers.find { it.retired_set? && !it.destroy_set? && !it.destroying_set? }
+    give_up_archiving unless retired
+
+    Clog.emit("Starting the previous primary to archive the WAL of a postgres resource that is deleted", {ubid: postgres_resource.ubid, retired: retired.ubid, unarchived_wal_count:})
+    retired.vm.incr_start if retired.strand.stack.first["retired_vm_stopped"]
+    delete_from_stack("last_wal_to_archive", "unarchived_wal_count")
+    self.archiving_server_id = retired.id
+    self.wal_server_answered_at = Time.now.to_i
+    register_archive_deadline
+    nap 0
+  end
+
+  def started_to_archive?(retired)
+    if retired.vm.vm_host
+      retired.close_client_ports
+      retired.restore_host_link
+    end
+    return true unless retired.postgres_stopped?
+
+    sshable = retired.vm.sshable
+    unless sshable.d_check("start_postgres") == "InProgress"
+      retired.prepare_start_without_clients
+      sshable.d_run("start_postgres", "sudo", "pg_ctlcluster", retired.version, "main", "start")
+    end
+    false
   end
 
   def register_archive_deadline

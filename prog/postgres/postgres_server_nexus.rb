@@ -9,7 +9,8 @@ class Prog::Postgres::PostgresServerNexus < Prog::Base
     :lockout_succeeded, :fenced_by, :interface_removed, :locked_out, :lockout_abandonable, :found_available, :lsn, :take_over_mode,
     :streamed_from_id, :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since,
     :recovery_ended_lsn, :recovery_ended_since, :archive_silent_since,
-    :take_over_blocked_since, :promote_failing_since, :promote_requested, :take_over_failed
+    :take_over_blocked_since, :promote_failing_since, :promote_requested, :take_over_failed,
+    :retired_vm_stopped, :returning, :return_failing_since, :return_failed
 
   extend Forwardable
 
@@ -650,6 +651,10 @@ SQL
       when_old_primary_blocked_set? do
         unblock_old_primary?
       end
+
+      when_restart_set? do
+        restart_or_recycle { finish_requested_restart } unless recycle_unavailable_server_set?
+      end
     end
 
     following = postgres_server.read_replica? || follows_primary?
@@ -832,18 +837,7 @@ SQL
 
     when_restart_set? do
       register_deadline("complete_restart", 2 * 60, message: "finish restarting")
-      # Hold off restarting until applying the new config keeps every
-      # restart-sensitive parameter (max_connections etc.) >= its upstream and
-      # <= its downstream running values. This orders the restart wave correctly
-      # (primary-first on decreases, standby-first on increases) and avoids
-      # standbys/replicas getting stuck in recovery.
-      nap 5 unless postgres_server.restart_sensitive_params_safe?
-
-      if daemonized_restart
-        decr_restart
-        unregister_deadline("complete_restart")
-      end
-      nap 1
+      finish_requested_restart
     end
 
     when_configure_metrics_set? do
@@ -930,6 +924,28 @@ SQL
     false
   rescue *Sshable::SSH_CONNECTION_ERRORS
     false
+  end
+
+  def restart_or_recycle
+    recycle_if_diverged(postgres_server) if postgres_server.postgres_stopped?
+    nap 0 if postgres_server.recycle_unavailable_server_set?(cached: false)
+
+    yield
+  end
+
+  def finish_requested_restart
+    # Hold off restarting until applying the new config keeps every
+    # restart-sensitive parameter (max_connections etc.) >= its upstream and
+    # <= its downstream running values. This orders the restart wave correctly
+    # (primary-first on decreases, standby-first on increases) and avoids
+    # standbys/replicas getting stuck in recovery.
+    nap 5 unless postgres_server.restart_sensitive_params_safe?
+
+    if daemonized_restart
+      decr_restart
+      unregister_deadline("complete_restart")
+    end
+    nap 1
   end
 
   label def unavailable
@@ -1023,6 +1039,8 @@ SQL
   end
 
   label def wait_in_fence
+    look_after_successor if retired_set? && resource
+
     when_lockout_set? do
       self.locked_out = true
       self.lockout_succeeded = true
@@ -1122,6 +1140,7 @@ SQL
     decr_force_take_over
     delete_from_stack("take_over_blocked_since")
     resource.resolve_failover_blocked_page
+    hop_return_to_recovery if returning
     hop_prepare_taking_over
   end
 
@@ -1147,13 +1166,14 @@ SQL
 
   def leave_take_over
     decr_force_take_over
+    retire_again if returning
     clear_take_over
     hop_wait_catch_up if catching_up_standby?
     hop_wait
   end
 
   def clear_take_over
-    delete_from_stack("take_over_mode", "take_over_blocked_since", "promote_failing_since", "promote_requested", "take_over_failed")
+    delete_from_stack("take_over_mode", "take_over_blocked_since", "promote_failing_since", "promote_requested", "take_over_failed", "returning")
     decr_switch_timeline_on_promote
     decr_hold_lockout
     unregister_deadline("backfill_wal_archive")
@@ -1235,6 +1255,7 @@ SQL
       postgres_server.incr_recycle_unavailable_server
       clear_take_over
     end
+    look_after_successor if retired_set? && resource
     nap 24 * 60 * 60 unless postgres_server.is_representative
 
     decr_lockout
@@ -1248,6 +1269,128 @@ SQL
     end
 
     nap 10
+  end
+
+  UNPLACED_STANDBY_PATIENCE = 5 * 60
+
+  def look_after_successor
+    when_force_take_over_set? { prepare_return }
+    nap 5 if resource.destroy_set? || resource.destroying_set?
+
+    unregister_deadline(deadline_target) if deadline_target
+
+    if resource.fully_replicated? || holding_up_replacement?
+      incr_destroy
+      nap 0
+    end
+
+    if strand.label == "wait_locked_out" && !lockout_succeeded
+      reap(fallthrough: true, prog: "Postgres::PostgresLockout")
+      nap 5 unless strand.children_dataset.where(prog: "Postgres::PostgresLockout").empty?
+      hop_lockout
+    end
+
+    if vm.vm_host && locked_out && fenced_by != "pg_stop" && !retired_vm_stopped
+      vm.decr_start
+      vm.incr_stop
+      self.retired_vm_stopped = true
+    end
+
+    nap 5
+  end
+
+  def holding_up_replacement?
+    resource.servers.any? { it.vm.vm_host_id.nil? && it.vm.waiting_for_capacity_set? && it.created_at < Time.now - UNPLACED_STANDBY_PATIENCE }
+  end
+
+  def prepare_return
+    decr_retired
+    decr_unfence
+    self.returning = "stopped"
+    delete_from_stack("return_failed")
+    register_deadline("backfill_wal_archive", 10 * 60, message: "finish returning to service")
+    hop_prepare_for_unplanned_take_over
+  end
+
+  def retire_again
+    clear_take_over
+    incr_retired
+    hop_wait_locked_out if locked_out && lockout_succeeded
+    lock_out_again
+  end
+
+  label def return_to_recovery
+    if retired_vm_stopped
+      vm.incr_start
+      delete_from_stack("retired_vm_stopped")
+    end
+
+    begin
+      if vm.vm_host && returning == "stopped"
+        postgres_server.close_client_ports
+        postgres_server.restore_host_link
+      end
+      follow_no_newer_timeline
+      delete_from_stack("return_failing_since")
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Failed to return a retired Postgres server to recovery", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+      self.return_failing_since ||= Time.now.to_i
+      give_up_return if Time.now.to_i - return_failing_since > RETURN_PATIENCE
+    end
+
+    nap 2
+  end
+
+  RETURN_PATIENCE = 3 * 60
+
+  def give_up_return
+    self.return_failed = true
+    delete_from_stack("return_failing_since", "lockout_succeeded", "fenced_by")
+    leave_take_over
+  end
+
+  def follow_no_newer_timeline
+    if returning == "starting"
+      case vm.sshable.d_check("configure_postgres")
+      when "InProgress"
+        return
+      when "Failed", "NotStarted"
+        start_in_recovery
+        return
+      end
+
+      unless postgres_server.wal_position
+        daemonized_restart if postgres_server.postgres_stopped?
+        return
+      end
+
+      postgres_server.open_client_ports if vm.vm_host
+      vm.sshable.d_clean("configure_postgres")
+      self.returning = "recovered"
+      hop_prepare_taking_over
+    end
+
+    unless postgres_server.postgres_stopped?
+      vm.sshable.d_run("stop_postgres", "sudo", "pg_ctlcluster", version, "main", "stop", "-m", "fast") unless vm.sshable.d_check("stop_postgres") == "InProgress"
+      return
+    end
+
+    ["stop_postgres", "configure_postgres", "promote_postgres"].each { vm.sshable.d_clean(it) }
+    postgres_server.update(synchronous_standby_ids: nil, fenced_standby_lsns: nil, physical_slot_ready_id: nil)
+    delete_from_stack("locked_out", "lockout_succeeded", "fenced_by", "lockout_abandonable")
+    decr_lockout
+    decr_fence
+    decr_checkup
+    self.returning = "starting"
+    nap 0
+  end
+
+  def start_in_recovery
+    vm.sshable.cmd("sudo -u postgres touch /dat/:version/data/standby.signal", version:)
+    postgres_server.set_autostart(true)
+    configure_hash = postgres_server.configure_hash
+    configure_hash[:configs][:recovery_target_timeline] = "current"
+    vm.sshable.d_run("configure_postgres", "sudo", "postgres/bin/configure", version, stdin: JSON.generate(configure_hash))
   end
 
   def return_to_service
@@ -1360,13 +1503,18 @@ SQL
       resource.resolve_failover_blocked_page
       resource.resolve_planned_failover_aborted_page
       upgraded = postgres_server.version != resource.version
+      retire_replaced_servers(keep: !upgraded && !switch_timeline_on_promote_set?)
       resource.representative_server.update(is_representative: false, timeline_access: "fetch")
-      resource.representative_server.incr_destroy
       postgres_server.update(timeline_access: "push", is_representative: true, synchronization_status: "ready")
       resource.incr_refresh_dns_record
       resource.reconcile_private_link_service
       resource.server_incr("configure", "configure_metrics", "configure_logs")
-      resource.servers.reject(&:primary?).each { it.update(synchronization_status: "catching_up") }
+      resource.servers(reload: true).reject(&:primary?).each { it.update(synchronization_status: "catching_up", physical_slot_ready_id: nil) }
+      if returning
+        resource.servers.each { it.incr_restart unless it.id == postgres_server.id || it.retired_set? || it.destroy_set? }
+        postgres_server.timeline.incr_take_backup_for_converge
+        delete_from_stack("returning")
+      end
       resource.servers.each(&:decr_force_take_over)
       postgres_server.incr_send_failover_notification
       # An in-place upgrade already cancelled its backup before pg_upgrade.
@@ -1384,6 +1532,18 @@ SQL
     end
 
     nap 5
+  end
+
+  def retire_replaced_servers(keep:)
+    old_primary = resource.representative_server
+    keep &&= old_primary.can_be_kept?
+
+    resource.servers.each { it.incr_destroy if it.retired_set? && it.id != old_primary.id }
+    if keep
+      old_primary.incr_retired
+    else
+      old_primary.incr_destroy
+    end
   end
 
   def check_promote

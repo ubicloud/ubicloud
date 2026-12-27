@@ -270,7 +270,7 @@ class PostgresResource < Sequel::Model
   end
 
   def target_family_standbys
-    servers.reject { it.is_representative || it.image_family != target_image_family }
+    servers.reject { it.is_representative || it.retired_set? || it.image_family != target_image_family }
   end
 
   # Whether the primary must run synchronous replication (ANY-1 quorum commit).
@@ -280,7 +280,8 @@ class PostgresResource < Sequel::Model
 
   def needs_convergence?
     needs_upgrade = version.to_i < target_version.to_i && !ongoing_failover?
-    servers.any? { it.needs_recycling? } || servers.count != target_server_count || needs_upgrade
+    in_use = servers.reject(&:retired_set?)
+    in_use.any? { it.needs_recycling? } || in_use.count != target_server_count || needs_upgrade
   end
 
   def effective_timeline
@@ -514,12 +515,21 @@ class PostgresResource < Sequel::Model
     servers.any? { it.taking_over? }
   end
 
+  def fully_replicated?
+    standbys = servers.select { !it.is_representative && !it.retired_set? && !it.destroy_set? && it.strand.label == "wait" && it.synchronization_status == "ready" }
+    standbys.count >= target_standby_count && standbys.all? { representative_server.streaming_to?(it) }
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS
+    false
+  end
+
   def committed_take_over_servers_dataset
-    servers_dataset.where(is_representative: false, id: Strand.where(label: PostgresServer::TAKE_OVER_COMMITTED_LABELS).select(:id))
+    servers_dataset
+      .where(is_representative: false, id: Strand.where(label: PostgresServer::TAKE_OVER_COMMITTED_LABELS).select(:id))
+      .exclude(id: Semaphore.where(name: "retired").select(:strand_id))
   end
 
   def page_failover_blocked(reason)
-    Prog::PageNexus.assemble("#{ubid} failover is blocked: #{reason}", ["PGFailoverBlocked", id], ubid, resource_id: id, severity: "critical")
+    Prog::PageNexus.assemble("#{ubid} failover is blocked: #{[reason, *servers.filter_map(&:return_note)].join(". ")}", ["PGFailoverBlocked", id], ubid, resource_id: id, severity: "critical")
   end
 
   def resolve_failover_blocked_page
