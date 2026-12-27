@@ -5,6 +5,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
 
   BACKUP_CPU_WEIGHT = 25
   BACKUP_DEADLINE_SECONDS = 6 * 60 * 60
+  DESTROY_DEADLINE_SECONDS = 6 * 60 * 60
 
   def self.assemble(location_id:, parent_id: nil, backup_schedule: nil, backup_from_standby: false)
     if parent_id && (parent = PostgresTimeline[parent_id]).nil?
@@ -22,6 +23,12 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
       end
       Strand.create_with_id(postgres_timeline, prog: "Postgres::PostgresTimelineNexus", label: "start")
     end
+  end
+
+  def before_destroy
+    # register_deadline keeps this flag, and it would suppress the destroy page.
+    delete_from_stack("deadline_notified")
+    register_deadline(nil, DESTROY_DEADLINE_SECONDS, message: "finish destroying")
   end
 
   def before_run
@@ -79,6 +86,7 @@ class Prog::Postgres::PostgresTimelineNexus < Prog::Base
     dependent = PostgresServer[timeline_id: postgres_timeline.id]
     if dependent.nil? && postgres_timeline.backups.empty? && Time.now - postgres_timeline.created_at > 10 * 24 * 60 * 60
       Clog.emit("Self-destructing timeline as no leader or backups are present and it is older than 10 days", postgres_timeline)
+      before_destroy
       hop_destroy
     end
 

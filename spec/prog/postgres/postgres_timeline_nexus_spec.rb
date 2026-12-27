@@ -387,6 +387,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
 
       expect(Clog).to receive(:emit).with(/Self-destructing timeline/, postgres_timeline)
       expect { nx.wait }.to hop("destroy")
+      expect(Time.new(frame_value(nx, "deadline_at"))).to be_within(60).of(Time.now + described_class::DESTROY_DEADLINE_SECONDS)
     end
 
     it "hops to take_backup if backup is needed" do
@@ -448,6 +449,20 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       expect { nx.wait }.to nap(20 * 60)
       expect(Semaphore.where(strand_id: postgres_timeline.id, name: "refresh_lifecycle_policy").count).to eq(0)
       expect(postgres_timeline.reload.cached_earliest_backup_at).to be_nil
+    end
+  end
+
+  describe "#before_destroy" do
+    it "replaces an already paged backup deadline with the destroy deadline" do
+      refresh_frame(nx, new_values: {"deadline_at" => (Time.now - 60).to_s, "deadline_target" => "wait", "deadline_notified" => true})
+      nx.incr_destroy
+
+      expect { nx.before_run }.to hop("destroy")
+
+      frame = nx.strand.stack.first
+      expect(Time.new(frame["deadline_at"])).to be_within(60).of(Time.now + described_class::DESTROY_DEADLINE_SECONDS)
+      expect(frame["deadline_target"]).to be_nil
+      expect(frame).not_to have_key("deadline_notified")
     end
   end
 
@@ -826,6 +841,17 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
 
         expect { nx.destroy }.to exit({"msg" => "postgres timeline is deleted"})
         expect(postgres_timeline).not_to exist
+      end
+
+      it "keeps the destroy deadline when the first destroy run raises" do
+        s3_client.stub_responses(:list_objects_v2, "AccessDenied")
+        postgres_timeline.incr_destroy
+
+        st.unsynchronized_run
+        expect(st.reload.label).to eq("destroy")
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError)
+
+        expect(st.reload.stack.first["deadline_at"]).not_to be_nil
       end
 
       it "ignores a missing bucket (NoSuchBucket) during teardown" do
