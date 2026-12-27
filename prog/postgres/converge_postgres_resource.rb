@@ -3,7 +3,7 @@
 class Prog::Postgres::ConvergePostgresResource < Prog::Base
   subject_is :postgres_resource
   semaphore :retry_upgrade
-  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step
+  frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step, :unreachable_since
 
   label def start
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
@@ -41,6 +41,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     hop_provision_servers unless postgres_resource.has_enough_fresh_servers?
     hop_wait_for_maintenance_window if postgres_resource.has_enough_ready_servers?
 
+    nap 0 if replace_lost_servers
+
     waiting_servers = postgres_resource.servers(eager: [:semaphores, vm: [:vm_storage_volumes, :sshable]]).reject { it.is_representative || it.needs_recycling? }
     total_disk_usage = waiting_servers.sum(&:data_disk_usage)
 
@@ -55,6 +57,26 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
     end
 
     nap 60
+  end
+
+  LOST_SERVER_PATIENCE = 5 * 60
+
+  def replace_lost_servers
+    building = postgres_resource.servers.select { it.being_built? && it.vm.provisioned_at && !it.recycle_unavailable_server_set? }
+    self.unreachable_since = building.reject { reachable?(it) }.to_h { [it.id, unreachable_since.to_h[it.id] || Time.now.to_i] }
+
+    lost = building.select { (since = unreachable_since[it.id]) && Time.now.to_i - since >= LOST_SERVER_PATIENCE }
+    lost.each do |server|
+      Clog.emit("Replacing a Postgres server that was lost while it was being built", {lost_postgres_server: {resource_ubid: postgres_resource.ubid, server_ubid: server.ubid, label: server.strand.label}})
+      server.incr_recycle_unavailable_server
+    end
+    lost.any?
+  end
+
+  def reachable?(server)
+    server.vm.sshable.available?
+  rescue Sshable::SshError
+    false
   end
 
   label def wait_for_maintenance_window

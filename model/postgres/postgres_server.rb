@@ -597,6 +597,10 @@ class PostgresServer < Sequel::Model
     "#{UBID.to_ubid(ahead_id)} is ahead of #{standby.ubid}, but cannot take over" if ahead_id
   end
 
+  def being_built?
+    !is_representative && (initial_provisioning_set? || ["wait_catch_up", "wait_synchronization"].include?(strand.label))
+  end
+
   def add_fenced_standby_lsns(lsns)
     update(fenced_standby_lsns: Sequel.pg_jsonb_wrap(this.for_update.get(:fenced_standby_lsns).to_h.merge(lsns)))
   end

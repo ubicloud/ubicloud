@@ -270,7 +270,7 @@ class PostgresResource < Sequel::Model
   end
 
   def target_family_standbys
-    servers.reject { it.is_representative || it.retired_set? || it.image_family != target_image_family }
+    servers.reject { it.is_representative || it.retired_set? || it.recycle_unavailable_server_set? || it.image_family != target_image_family }
   end
 
   # Whether the primary must run synchronous replication (ANY-1 quorum commit).

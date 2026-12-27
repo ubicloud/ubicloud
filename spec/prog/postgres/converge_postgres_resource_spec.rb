@@ -333,6 +333,75 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.wait_servers_to_be_ready }.to hop("wait_for_maintenance_window")
     end
 
+    describe "with a server that is being built" do
+      let(:standby) { create_server.tap { it.strand.update(label: "wait_bootstrap_rhizome") } }
+      let(:sshable) { nx.postgres_resource.servers.find { it.id == standby.id }.vm.sshable }
+
+      before do
+        pg.update(ha_type: "async")
+        create_server(is_representative: true)
+        standby.vm.update(provisioned_at: Time.now)
+        standby.incr_initial_provisioning
+      end
+
+      it "remembers since when its VM does not answer" do
+        expect(sshable).to receive(:_cmd).with("true").and_raise(Errno::ECONNREFUSED)
+        expect(sshable).to receive(:_cmd).with(/df/).and_raise(Errno::ECONNREFUSED)
+        expect { nx.wait_servers_to_be_ready }.to nap(60)
+        expect(nx.unreachable_since).to match(standby.id => be_within(5).of(Time.now.to_i))
+        expect(standby.recycle_unavailable_server_set?).to be false
+      end
+
+      it "has it replaced if its VM has not answered for 5 minutes" do
+        refresh_frame(nx, new_values: {"unreachable_since" => {standby.id => Time.now.to_i - 301}})
+        expect(sshable).to receive(:_cmd).with("true").and_raise(Sshable::SshTimeout.new("true", "", "", nil, nil))
+        expect { nx.wait_servers_to_be_ready }.to nap(0)
+        expect(standby.recycle_unavailable_server_set?).to be true
+        expect { described_class.new(nx.strand.reload).wait_servers_to_be_ready }.to hop("provision_servers")
+      end
+
+      it "has the server that a version upgrade waits for replaced too" do
+        pg.update(target_version: "17")
+        PostgresServer.dataset.update(version: "16")
+        candidate = create_server(version: "16", upgrade_candidate: true)
+        candidate.vm.update(provisioned_at: Time.now)
+        candidate.incr_initial_provisioning
+        candidate.strand.update(label: "wait_bootstrap_rhizome")
+        standby.incr_recycle_unavailable_server
+        expect(nx.postgres_resource.upgrade_candidate_server.id).to eq(candidate.id)
+        refresh_frame(nx, new_values: {"unreachable_since" => {candidate.id => Time.now.to_i - 301}})
+        expect(nx.postgres_resource.servers.find { it.id == candidate.id }.vm.sshable).to receive(:_cmd).with("true").and_raise(Errno::ECONNREFUSED)
+        expect { nx.wait_servers_to_be_ready }.to nap(0)
+        expect(candidate.recycle_unavailable_server_set?).to be true
+        expect(PostgresResource[pg.id].has_enough_fresh_servers?).to be false
+      end
+
+      it "leaves a server alone that is not being built, such as a retired one whose VM is stopped" do
+        standby.decr_initial_provisioning
+        standby.incr_retired
+        standby.strand.update(label: "wait_locked_out")
+        refresh_frame(nx, new_values: {"unreachable_since" => {standby.id => Time.now.to_i - 301}})
+        expect(nx.replace_lost_servers).to be false
+        expect(nx.unreachable_since).to be_empty
+      end
+
+      it "starts over if the VM answers in between" do
+        refresh_frame(nx, new_values: {"unreachable_since" => {standby.id => Time.now.to_i - 299}})
+        expect(sshable).to receive(:_cmd).with("true").and_return("")
+        expect(sshable).to receive(:_cmd).with(/df/).and_return("0\n")
+        expect { nx.wait_servers_to_be_ready }.to nap(60)
+        expect(nx.unreachable_since).to be_empty
+        expect(standby.recycle_unavailable_server_set?).to be false
+      end
+
+      it "does not count the time before its VM is created" do
+        standby.vm.update(provisioned_at: nil)
+        expect(sshable).to receive(:_cmd).with(/df/).and_raise(Errno::ECONNREFUSED)
+        expect { nx.wait_servers_to_be_ready }.to nap(60)
+        expect(nx.unreachable_since).to be_empty
+      end
+    end
+
     it "waits and extends deadline if disk usage increased" do
       pg.update(ha_type: "async")
       create_server(is_representative: true)
