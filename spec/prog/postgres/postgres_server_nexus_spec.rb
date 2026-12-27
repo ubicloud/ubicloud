@@ -2639,6 +2639,14 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
         expect(old_primary.fenced_standby_lsns).to be_nil
       end
 
+      it "goes back to being a standby after a minute, so that another way can be found" do
+        refresh_frame(standby_nx, new_values: {"take_over_blocked_since" => Time.now.to_i - 61})
+        expect_lsn(sibling, nil)
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to hop("wait")
+        expect(standby_nx.take_over_blocked_since).to be_nil
+      end
+
       it "holds while the position of a synchronous standby is not known" do
         expect_lsn(sibling, nil)
         expect_lsn(standby, "1/5")
@@ -2704,6 +2712,15 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
         m.call
       }.twice
       expect { standby_nx.verify_take_over }.to hop("wait")
+    end
+
+    it "starts over if the primary returns to service at the last moment" do
+      standby_nx.incr_force_take_over
+      expect(standby_nx.resource).to receive(:lock!).and_wrap_original do |m|
+        postgres_server.strand.this.update(label: "wait")
+        m.call
+      end
+      expect { standby_nx.verify_take_over }.to hop("wait_representative_lockout")
     end
 
     it "does not replace a primary that has taken over meanwhile" do
@@ -2840,8 +2857,271 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
   end
 
   describe "#wait_locked_out" do
-    it "naps for 24 hours" do
+    let(:standby) { create_standby }
+    let(:blocked_page) { Page.from_tag_parts("PGFailoverBlocked", postgres_resource.id) }
+    let(:autostart_cmd) { "echo auto | sudo tee /etc/postgresql/18/main/start.conf > /dev/null && sudo sync /etc/postgresql/18/main/start.conf" }
+
+    before { st.update(label: "wait_locked_out", stack: [{"locked_out" => true, "lockout_succeeded" => true, "fenced_by" => "pg_stop"}]) }
+
+    it "naps for 24 hours once it is replaced" do
+      server.update(is_representative: false)
       expect { nx.wait_locked_out }.to nap(24 * 60 * 60)
+    end
+
+    it "leaves a take over that is in progress alone" do
+      standby.strand.update(label: "taking_over")
+      nx.incr_lockout
+      expect(sshable).not_to receive(:_cmd)
+      expect { nx.wait_locked_out }.to nap(10)
+      expect(nx.lockout_set?).to be false
+    end
+
+    it "starts another take over if the last one ended without a new primary" do
+      standby
+      server.lsn_monitor_ds.insert(postgres_server_id: server.id, last_known_lsn: "1/5", observed_at: Time.now)
+      postgres_resource.update(ha_type: PostgresResource::HaType::ASYNC)
+      nx.resource.reload
+      expect(nx.resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5).and_return("t,1/5,1/5,00000001\n")
+      expect { nx.wait_locked_out }.to nap(10)
+      expect(standby.unplanned_take_over_set?).to be true
+    end
+
+    it "goes back to service if no standby can take over" do
+      expect(sshable).to receive(:_cmd).with("true").and_return("")
+      expect(sshable).to receive(:_cmd).with(autostart_cmd, timeout: 15).and_return("")
+      expect { nx.wait_locked_out }.to hop("wait")
+      expect([nx.locked_out, nx.lockout_succeeded, nx.fenced_by]).to all(be_nil)
+      expect(server.restart_set?(cached: false)).to be true
+      expect(server.configure_set?(cached: false)).to be true
+    end
+
+    it "restores the network of a VM on a metal host first" do
+      server.vm.update(vm_host_id: create_vm_host(location_id:).id)
+      server.vm.incr_keep_link_down
+      add_ipv4_to_vm(server.vm, "128.0.0.1")
+      expect(server.vm.vm_host.sshable).to receive(:_cmd).with(/systemctl show/, timeout: 5).and_return("active\n")
+      expect_host_link_restored(server.vm)
+      expect(sshable).to receive(:_cmd).with(autostart_cmd, timeout: 15).and_return("")
+      expect { nx.wait_locked_out }.to hop("wait")
+      expect(server.vm.keep_link_down_set?(cached: false)).to be false
+    end
+
+    it "restores only the IPv6 route of a VM without a public IPv4 address" do
+      server.vm.update(vm_host_id: create_vm_host(location_id:).id)
+      server.vm.assigned_vm_address.destroy
+      server.vm.reload
+      expect_host_link_restored(server.vm)
+      server.restore_host_link
+    end
+
+    it "stays locked out and pages if its network interface was removed, also by an attempt that ended late" do
+      %w[detach_nic delete_nic].each do |mechanism|
+        st.update(stack: [{"locked_out" => true, "lockout_succeeded" => true, "fenced_by" => "pg_stop"}])
+        Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => mechanism}], exitval: {"mechanism" => mechanism, "outcome" => "fenced"})
+        expect(sshable).not_to receive(:_cmd)
+        locked_out = described_class.new(st)
+        expect { locked_out.wait_locked_out }.to nap(10)
+        expect(locked_out.interface_removed).to be true
+        expect(blocked_page.summary).to include("#{server.ubid} is locked out, and no standby can take over")
+      end
+    end
+
+    it "goes back to service if the attempt to remove its network interface failed" do
+      Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => "detach_nic"}], exitval: {"mechanism" => "detach_nic", "outcome" => "failed"})
+      expect(sshable).to receive(:_cmd).with("true").and_return("")
+      expect(sshable).to receive(:_cmd).with(autostart_cmd, timeout: 15).and_return("")
+      expect { nx.wait_locked_out }.to hop("wait")
+    end
+
+    it "pages if it cannot be brought back either" do
+      expect(sshable).to receive(:_cmd).with("true").and_raise(Errno::ECONNREFUSED)
+      expect { nx.wait_locked_out }.to nap(10)
+      expect(blocked_page.summary).to include("#{server.ubid} is locked out, and no standby can take over")
+    end
+
+    it "is brought back only by an operator if a standby may have acknowledged commits in its place" do
+      server.update(synchronization_status: "catching_up")
+      expect { nx.wait_locked_out }.to nap(10)
+
+      nx.incr_force_take_over
+      expect(sshable).to receive(:_cmd).with(autostart_cmd, timeout: 15).and_return("")
+      expect { nx.wait_locked_out }.to hop("wait")
+      expect(server.reload.synchronization_status).to eq("ready")
+      expect(nx.force_take_over_set?).to be false
+    end
+
+    it "waits until no lockout attempt can fence it again" do
+      Strand.create(parent_id: st.id, prog: "Postgres::PostgresLockout", label: "start", stack: [{"mechanism" => "pg_stop"}])
+      nx.incr_force_take_over
+      expect(sshable).not_to receive(:_cmd)
+      expect { nx.wait_locked_out }.to nap(1)
+    end
+
+    it "is locked out again if it cannot be brought back" do
+      nx.incr_force_take_over
+      expect(sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+      expect { nx.wait_locked_out }.to hop("lockout")
+      expect([nx.lockout_succeeded, nx.fenced_by, nx.lockout_abandonable]).to eq([nil, nil, true])
+    end
+
+    it "is locked out again if a standby has started to take over meanwhile" do
+      nx.incr_force_take_over
+      expect(sshable).to receive(:_cmd) do
+        standby.strand.update(label: "taking_over")
+        ""
+      end
+      expect { nx.wait_locked_out }.to hop("lockout")
+      expect(nx.lockout_abandonable).to be_nil
+    end
+  end
+
+  describe "a standby that cannot be promoted" do
+    let(:standby) { create_standby(label: "taking_over") }
+    let(:standby_nx) { described_class.new(standby.strand) }
+    let(:standby_sshable) { standby_nx.postgres_server.vm.sshable }
+    let(:old_primary) { standby_nx.resource.representative_server }
+    let(:blocked_page) { Page.from_tag_parts("PGFailoverBlocked", postgres_resource.id) }
+
+    before do
+      postgres_server.strand.update(label: "wait_locked_out", stack: [{"locked_out" => true, "lockout_succeeded" => true}])
+      refresh_frame(standby_nx, new_values: {"promote_failing_since" => Time.now.to_i - 61, "promote_requested" => true})
+      postgres_server.update(synchronization_status: "catching_up")
+    end
+
+    def expect_check(state)
+      expectation = expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 check promote_postgres")
+      state ? expectation.and_return(state) : expectation.and_raise(Errno::ECONNREFUSED)
+    end
+
+    def expect_stopped(control_state)
+      expect(standby_sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1", timeout: 3).and_raise(Sshable::SshError.new("", "", "", 2, nil))
+      expect(standby_sshable).to receive(:_cmd).with(/systemctl show/, timeout: 15).and_return("inactive\n").at_least(:once)
+      expect(standby_sshable).to receive(:_cmd).with(/pg_controldata/, timeout: 15).and_return("Database cluster state:               #{control_state}\n")
+    end
+
+    def expect_promote
+      expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 run promote_postgres sudo postgres/bin/promote 18", {log: true, stdin: nil})
+    end
+
+    it "keeps trying for a minute" do
+      refresh_frame(standby_nx, new_frame: {"promote_requested" => true})
+      expect_check(nil)
+      expect { standby_nx.taking_over }.to nap(2)
+      expect(standby_nx.promote_failing_since).to be_within(5).of(Time.now.to_i)
+    end
+
+    it "keeps trying while Postgres is still replaying WAL" do
+      expect_check("Failed")
+      expect(standby_sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1", timeout: 3).and_return("1\n")
+      expect_promote
+      expect { standby_nx.taking_over }.to nap(2)
+    end
+
+    it "is given up if it was lost before its promotion was requested, as the old primary can go on" do
+      postgres_server.update(synchronization_status: "ready")
+      refresh_frame(standby_nx, new_values: {"promote_requested" => nil})
+      expect_check(nil)
+      expect(old_primary.vm.sshable).to receive(:_cmd).with("true").and_return("")
+      expect { standby_nx.taking_over }.to hop("lockout")
+      expect(standby_nx.take_over_failed).to be true
+    end
+
+    it "is given up if it is down and its control file proves that it was never promoted" do
+      expect_check("Failed")
+      expect_stopped("in archive recovery")
+      expect(old_primary.vm.sshable).to receive(:_cmd).with("true").and_return("")
+      expect { standby_nx.taking_over }.to hop("lockout")
+      expect(postgres_server.reload.synchronization_status).to eq("ready")
+    end
+
+    it "is started again if it was promoted, but is down, and there is no other server to use" do
+      expect_check("Failed")
+      expect_stopped("in production")
+      expect(standby_sshable).to receive(:_cmd).with("common/bin/daemonizer2 check postgres_restart").and_return("NotStarted")
+      expect(standby_sshable).to receive(:_cmd).with(/run postgres_restart/, {log: true, stdin: nil})
+      expect_promote
+      expect { standby_nx.taking_over }.to nap(2)
+      expect(blocked_page.summary).to include("#{standby.ubid} cannot be promoted", "set force_take_over on #{postgres_server.ubid} to go back to it")
+    end
+
+    it "pages without the advice to go back if it was never promoted, and does not restart a server that is not down" do
+      postgres_server.update(synchronization_status: "ready")
+      refresh_frame(standby_nx, new_values: {"promote_requested" => nil})
+      expect_check("Failed")
+      expect(standby_sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1", timeout: 3).and_raise(Sshable::SshError.new("", "", "", 2, nil))
+      expect(standby_sshable).to receive(:_cmd).with(/systemctl show/, timeout: 15).and_return("active\n")
+      expect(old_primary.vm.sshable).to receive(:_cmd).with("true").and_raise(Errno::ECONNREFUSED)
+      expect { standby_nx.taking_over }.to nap(0)
+      expect(blocked_page.summary).to end_with("there is no other server to use")
+    end
+
+    it "makes room for a sibling that has every commit the old primary acknowledged" do
+      enable_sync_replication
+      sibling = create_standby
+      lsns = {standby.id => "00000001/1/5", sibling.id => "00000001/1/5"}
+      postgres_server.update(synchronous_standby_ids: Sequel.pg_array(lsns.keys, :uuid), fenced_standby_lsns: Sequel.pg_jsonb_wrap(lsns))
+      expect_check(nil)
+      expect(standby_nx.resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5).and_raise(Errno::ECONNREFUSED)
+      expect(standby_nx.resource.servers.find { it.id == sibling.id }.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5).and_return("t,1/5,1/5,00000001\n")
+      expect { standby_nx.taking_over }.to hop("lockout")
+    end
+
+    it "is never given up during a major version upgrade" do
+      postgres_server.update(version: "17")
+      expect_check(nil)
+      expect { standby_nx.taking_over }.to nap(2)
+      expect(blocked_page).to be_nil
+    end
+
+    it "is given up at its next failure if an operator forces another server, which waits for the lockout" do
+      refresh_frame(standby_nx, new_frame: {"promote_requested" => true})
+      sibling_nx = described_class.new(create_standby(label: "wait_representative_lockout").strand)
+      sibling_nx.incr_force_take_over
+      expect_check(nil)
+      expect { standby_nx.taking_over }.to hop("lockout")
+
+      standby.strand.update(label: "wait_lockout_attempt")
+      expect { sibling_nx.wait_representative_lockout }.to nap(1)
+      expect(blocked_page.summary).to include("has to wait for #{standby.ubid}")
+      standby.strand.update(label: "wait_locked_out")
+      expect { sibling_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+    end
+
+    it "is given up at its next failure if an operator forces the old primary" do
+      refresh_frame(standby_nx, new_frame: {"promote_requested" => true})
+      postgres_server.incr_force_take_over
+      expect_check(nil)
+      expect { standby_nx.taking_over }.to hop("lockout")
+    end
+
+    it "hands a planned failover to the lockout of the old primary, which looks for another way" do
+      postgres_server.strand.update(label: "wait_in_fence", stack: [{}])
+      postgres_server.incr_force_take_over
+      expect_check(nil)
+      expect { standby_nx.taking_over }.to hop("lockout")
+      expect { nx.wait_in_fence }.to hop("wait_locked_out")
+      expect([nx.locked_out, nx.lockout_succeeded, nx.fenced_by]).to eq([true, true, "pg_stop"])
+    end
+
+    it "is given up as well if it cannot be prepared for its promotion" do
+      postgres_server.update(synchronization_status: "ready")
+      refresh_frame(standby_nx, new_values: {"promote_requested" => nil})
+      standby_nx.incr_hold_lockout
+      expect(standby_sshable).to receive(:_cmd).with("sudo postgres/bin/lockout 18").and_raise(Errno::ECONNREFUSED)
+      expect(standby_sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1", timeout: 3).and_raise(Errno::ECONNREFUSED)
+      expect(old_primary.vm.sshable).to receive(:_cmd).with("true").and_return("")
+      expect { standby_nx.prepare_taking_over }.to hop("lockout")
+    end
+
+    it "waits to be recycled after its lockout" do
+      refresh_frame(standby_nx, new_values: {"take_over_failed" => true})
+      standby_nx.incr_hold_lockout
+      standby.update(synchronization_status: "ready")
+      expect { standby_nx.wait_locked_out }.to nap(24 * 60 * 60)
+      expect(standby.reload.synchronization_status).to eq("catching_up")
+      expect(standby.recycle_unavailable_server_set?).to be true
+      expect([standby_nx.take_over_failed, standby_nx.promote_requested, standby_nx.promote_failing_since]).to all(be_nil)
+      expect(standby_nx.hold_lockout_set?).to be false
     end
   end
 
@@ -3005,7 +3285,23 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
   end
 
   describe "#taking_over" do
+    it "triggers promote only after it is recorded that the server may be promoted from now on" do
+      expect(sshable).to receive(:d_check).with("promote_postgres").and_return("NotStarted")
+      expect(sshable).not_to receive(:d_run)
+      expect { nx.taking_over }.to nap(0)
+      expect(nx.promote_requested).to be true
+      expect(server.reload.synchronization_status).to eq("catching_up")
+    end
+
+    it "retries if the promotion cannot be started" do
+      refresh_frame(nx, new_frame: {"promote_requested" => true})
+      expect(sshable).to receive(:d_check).with("promote_postgres").and_return("NotStarted")
+      expect(sshable).to receive(:d_run).and_raise(Errno::ECONNREFUSED)
+      expect { nx.taking_over }.to nap(2)
+    end
+
     it "triggers promote if promote command is not sent yet" do
+      refresh_frame(nx, new_frame: {"promote_requested" => true})
       expect(sshable).to receive(:d_run).with("promote_postgres", "sudo", "postgres/bin/promote", "18")
 
       expect(sshable).to receive(:d_check).with("promote_postgres").and_return("NotStarted")
@@ -3013,10 +3309,11 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
 
     it "retries if promote command is failed" do
+      refresh_frame(nx, new_frame: {"promote_requested" => true})
       expect(sshable).to receive(:d_run).with("promote_postgres", "sudo", "postgres/bin/promote", "18")
 
       expect(sshable).to receive(:d_check).with("promote_postgres").and_return("Failed")
-      expect { nx.taking_over }.to nap(0)
+      expect { nx.taking_over }.to nap(2)
     end
 
     it "updates the metadata and hops to cancel_ongoing_backup if promote command is succeeded" do

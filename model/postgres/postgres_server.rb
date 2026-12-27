@@ -893,9 +893,14 @@ class PostgresServer < Sequel::Model
     end
   end
 
-  def set_autostart(enabled)
-    vm.sshable.cmd("echo :mode | sudo tee /etc/postgresql/:version/main/start.conf > /dev/null && sudo sync /etc/postgresql/:version/main/start.conf",
-      mode: enabled ? "auto" : "disabled", version:, timeout: 15)
+  def stopped_in_recovery?
+    return false unless postgres_stopped?
+
+    control_data = vm.sshable.cmd("sudo -u postgres /usr/lib/postgresql/:version/bin/pg_controldata -D /dat/:version/data", version:, timeout: 15)
+    ["in archive recovery", "shut down in recovery"].include?(control_data[/^Database cluster state: +(.+)$/, 1])
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to check whether a standby was promoted", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+    false
   end
 
   def postgres_stopped?
@@ -904,6 +909,55 @@ class PostgresServer < Sequel::Model
   rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
     Clog.emit("Failed to check whether Postgres is stopped", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
     false
+  end
+
+  def lockout_reversible?
+    return false if superseded? || interface_removed?
+
+    vm.vm_host ? running_on_host? : vm.sshable.available?
+  end
+
+  def interface_removed?
+    !!strand.stack.first["interface_removed"]
+  end
+
+  def superseded?
+    is_representative && this.get(:synchronization_status) != "ready"
+  end
+
+  def running_on_host?
+    vm.vm_host.sshable.cmd("systemctl show --property ActiveState --value :unit", unit: vm.inhost_name, timeout: 5).strip == "active"
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS
+    false
+  end
+
+  def undo_lockout
+    restore_host_link if vm.vm_host
+    set_autostart(true)
+  end
+
+  def restore_host_link
+    host_sshable = vm.vm_host.sshable
+    vm_name = vm.inhost_name
+    interface = "vetho#{vm_name}"
+
+    host_sshable.cmd("timeout 10 sudo ip link set :interface up", interface:, timeout: 15)
+    host_sshable.cmd("sudo ip route replace :net4 dev :interface", net4: vm.ip4.to_s, interface:, timeout: 15) if vm.ip4
+    mac = host_sshable.cmd("sudo ip netns exec :vm_name cat /sys/class/net/vethi:vm_name/address", vm_name:, timeout: 15).strip
+    host_sshable.cmd("sudo ip route replace :net6 via :gateway dev :interface", net6: vm.ephemeral_net6.to_s, gateway: self.class.mac_to_ipv6_link_local(mac), interface:, timeout: 15)
+    vm.decr_keep_link_down
+  end
+
+  def self.mac_to_ipv6_link_local(mac)
+    eui = mac.split(":").map(&:hex)
+    eui.insert(3, 0xff, 0xfe)
+    eui[0] ^= 0x02
+    "fe80::#{eui.each_slice(2).map { |pair| pair.map { format("%02x", it) }.join }.join(":")}"
+  end
+
+  def set_autostart(enabled)
+    vm.sshable.cmd("echo :mode | sudo tee /etc/postgresql/:version/main/start.conf > /dev/null && sudo sync /etc/postgresql/:version/main/start.conf",
+      mode: enabled ? "auto" : "disabled", version:, timeout: 15)
   end
 
   LOCKOUT_LABELS = ["lockout", "wait_lockout_attempt", "wait_locked_out"].freeze
@@ -1169,7 +1223,7 @@ class PostgresServer < Sequel::Model
   REPLICA_LAG_TIME_THRESHOLD_BYTES = 8 * 1024
   REPLICA_LAG_THRESHOLD_SECONDS = 15 * 60
   FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout", "verify_take_over"].freeze
-  TAKE_OVER_COMMITTED_LABELS = ["prepare_taking_over", "taking_over"].freeze
+  TAKE_OVER_COMMITTED_LABELS = ["prepare_taking_over", "taking_over", "lockout", "wait_lockout_attempt"].freeze
   CATCH_UP_LABELS = ["wait_catch_up", "wait_synchronization"].freeze
   FENCE_LABELS = ["fence", "wait_fence_stop", "wait_in_fence", "wait_locked_out"].freeze
   MIN_ARCHIVAL_RATE_BYTES_PER_SEC = 10 * 1024 * 1024

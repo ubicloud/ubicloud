@@ -6,9 +6,10 @@ require "yaml"
 class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
-    :lockout_succeeded, :fenced_by, :locked_out, :lockout_abandonable, :found_available, :lsn, :take_over_mode,
+    :lockout_succeeded, :fenced_by, :interface_removed, :locked_out, :lockout_abandonable, :found_available, :lsn, :take_over_mode,
     :streamed_from_id, :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since,
-    :recovery_ended_lsn, :recovery_ended_since, :archive_silent_since
+    :recovery_ended_lsn, :recovery_ended_since, :archive_silent_since,
+    :take_over_blocked_since, :promote_failing_since, :promote_requested, :take_over_failed
 
   extend Forwardable
 
@@ -984,6 +985,13 @@ SQL
   end
 
   label def wait_in_fence
+    when_lockout_set? do
+      self.locked_out = true
+      self.lockout_succeeded = true
+      self.fenced_by = "pg_stop"
+      hop_wait_locked_out
+    end
+
     when_unfence_set? do
       postgres_server.set_autostart(true)
       decr_unfence
@@ -1040,12 +1048,16 @@ SQL
 
     if sync && (reason = old_primary.unproven_take_over_reason(leader, lsns))
       resource.page_failover_blocked("#{reason}, set force_take_over on #{postgres_server.ubid} to promote it with what it has")
+      self.take_over_blocked_since ||= Time.now.to_i
+      leave_take_over if Time.now.to_i - take_over_blocked_since > TAKE_OVER_PATIENCE
       nap 2
     end
 
     hand_over_to(leader) if leader && leader.id != postgres_server.id
     commit_take_over
   end
+
+  TAKE_OVER_PATIENCE = 60
 
   def can_hand_over_to?(server)
     server.can_take_over_unplanned? && !server.destroy_set? && server.image_family == postgres_server.image_family && server.version == postgres_server.version
@@ -1055,6 +1067,10 @@ SQL
     resource.committed_take_over_servers_dataset.exclude(id: postgres_server.id).first
   end
 
+  def forced_sibling
+    resource.servers.find { !it.is_representative && it.id != postgres_server.id && it.force_take_over_set?(cached: false) }
+  end
+
   def commit_take_over
     old_primary = resource.representative_server
     resource.lock!
@@ -1062,11 +1078,13 @@ SQL
     if (rival = rival_taking_over)
       leave_take_over unless force_take_over_set?
 
-      resource.page_failover_blocked("#{postgres_server.ubid} is forced to take over, but has to wait for #{rival.ubid}, which is taking over already")
+      resource.page_failover_blocked("#{postgres_server.ubid} is forced to take over, but has to wait for #{rival.ubid}, which is taking over already, to succeed or to be given up")
       nap 1
     end
+    hop_wait_representative_lockout unless old_primary.strand.this.get(:label) == "wait_locked_out"
 
     decr_force_take_over
+    delete_from_stack("take_over_blocked_since")
     resource.resolve_failover_blocked_page
     hop_prepare_taking_over
   end
@@ -1092,13 +1110,17 @@ SQL
   end
 
   def leave_take_over
-    self.take_over_mode = nil
     decr_force_take_over
+    clear_take_over
+    hop_wait_catch_up if catching_up_standby?
+    hop_wait
+  end
+
+  def clear_take_over
+    delete_from_stack("take_over_mode", "take_over_blocked_since", "promote_failing_since", "promote_requested", "take_over_failed")
     decr_switch_timeline_on_promote
     decr_hold_lockout
     unregister_deadline("backfill_wal_archive")
-    hop_wait_catch_up if catching_up_standby?
-    hop_wait
   end
 
   label def lockout
@@ -1114,8 +1136,15 @@ SQL
 
   HARD_LOCKOUT_MECHANISMS = %w[pg_stop host_routing detach_nic delete_nic].freeze
 
+  INTERFACE_REMOVAL_MECHANISMS = %w[detach_nic delete_nic].freeze
+
+  def note_removed_interface(exitval)
+    self.interface_removed = true if exitval["outcome"] == Prog::Postgres::PostgresLockout::FENCED && INTERFACE_REMOVAL_MECHANISMS.include?(exitval["mechanism"])
+  end
+
   label def wait_lockout_attempt
     reaper = lambda do |child|
+      note_removed_interface(child.exitval)
       case child.exitval["outcome"]
       when Prog::Postgres::PostgresLockout::FENCED
         if HARD_LOCKOUT_MECHANISMS.include?(child.exitval["mechanism"])
@@ -1148,18 +1177,66 @@ SQL
     end
 
     Clog.emit("Postgres lockout called off, because the primary answers again", {lockout_called_off: {resource_ubid: resource.ubid, server_ubid: postgres_server.ubid}})
+    leave_lockout
+  end
+
+  def leave_lockout
     decr_lockout
     decr_fence
     decr_recycle_unavailable_server
+    postgres_server.update(synchronization_status: "ready")
     returning_ids = resource.servers.reject { it.id == postgres_server.id || it.destroy_set? || it.destroying_set? }.map(&:id)
     postgres_server.filter_fenced_standby_lsns { !returning_ids.include?(it) }
-    delete_from_stack("locked_out", "lockout_abandonable", "found_available")
+    delete_from_stack("locked_out", "lockout_succeeded", "fenced_by", "lockout_abandonable", "found_available", "interface_removed")
     postgres_server.incr_configure
     hop_wait
   end
 
   label def wait_locked_out
-    nap 24 * 60 * 60
+    if take_over_failed
+      postgres_server.update(synchronization_status: "catching_up")
+      postgres_server.incr_recycle_unavailable_server
+      clear_take_over
+    end
+    nap 24 * 60 * 60 unless postgres_server.is_representative
+
+    decr_lockout
+    reap(fallthrough: true, reaper: ->(child) { note_removed_interface(child.exitval) }, prog: "Postgres::PostgresLockout")
+    unless resource.ongoing_failover?
+      return_to_service if force_take_over_set?
+      unless postgres_server.trigger_failover(mode: "unplanned")
+        return_to_service if !interface_removed && postgres_server.lockout_reversible?
+        resource.page_failover_blocked("#{postgres_server.ubid} is locked out, and no standby can take over")
+      end
+    end
+
+    nap 10
+  end
+
+  def return_to_service
+    nap 1 unless strand.children_dataset.where(prog: "Postgres::PostgresLockout").empty?
+
+    begin
+      postgres_server.undo_lockout
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Failed to undo the lockout", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+      self.lockout_abandonable = true
+      lock_out_again
+    end
+
+    resource.lock!
+    lock_out_again unless postgres_server.this.get(:is_representative) && resource.committed_take_over_servers_dataset.empty?
+
+    Clog.emit("Returned a locked out Postgres primary to service", {returned_to_service: {resource_ubid: resource.ubid, server_ubid: postgres_server.ubid, forced: force_take_over_set?}})
+    decr_force_take_over
+    postgres_server.incr_restart
+    resource.resolve_failover_blocked_page
+    leave_lockout
+  end
+
+  def lock_out_again
+    delete_from_stack("lockout_succeeded", "fenced_by", "found_available")
+    hop_lockout
   end
 
   label def prepare_for_planned_take_over
@@ -1198,11 +1275,13 @@ SQL
   # Pre-promote step, run once after the old primary is fenced/locked-out and before
   # pg_promote. Allows forks to override pre-promote behavior.
   label def prepare_taking_over
-    when_old_primary_blocked_set? do
-      postgres_server.resume_archive
+    begin
+      postgres_server.resume_archive if postgres_server.old_primary_blocked_set?
+      vm.sshable.cmd("sudo postgres/bin/lockout :version", version:) if postgres_server.hold_lockout_set?
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Failed to prepare a standby for its promotion", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+      retry_take_over
     end
-
-    postgres_server.vm.sshable.cmd("sudo postgres/bin/lockout :version", version:) if postgres_server.hold_lockout_set?
 
     hop_taking_over
   end
@@ -1217,9 +1296,11 @@ SQL
       hop_configure
     end
 
-    case vm.sshable.d_check("promote_postgres")
+    case check_promote
     when "Succeeded"
       resource.lock!
+      delete_from_stack("promote_failing_since", "promote_requested")
+      resource.resolve_failover_blocked_page
       upgraded = postgres_server.version != resource.version
       resource.representative_server.update(is_representative: false, timeline_access: "fetch")
       resource.representative_server.incr_destroy
@@ -1235,15 +1316,76 @@ SQL
 
       register_deadline("wait", 10 * 60, message: "finish taking over")
       hop_finalize_taking_over
-    when "Failed"
-      vm.sshable.d_run("promote_postgres", "sudo", "postgres/bin/promote", postgres_server.version)
-      nap 0
     when "NotStarted"
-      vm.sshable.d_run("promote_postgres", "sudo", "postgres/bin/promote", postgres_server.version)
+      start_promote
       nap 0
+    when "Failed"
+      retry_take_over { start_promote }
+    when "Unreachable"
+      retry_take_over(reachable: false)
     end
 
     nap 5
+  end
+
+  def check_promote
+    vm.sshable.d_check("promote_postgres")
+  rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to check the promotion", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+    "Unreachable"
+  end
+
+  def start_promote
+    unless promote_requested
+      self.promote_requested = true
+      resource.representative_server.update(synchronization_status: "catching_up")
+      nap 0
+    end
+
+    begin
+      vm.sshable.d_run("promote_postgres", "sudo", "postgres/bin/promote", postgres_server.version)
+    rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex
+      Clog.emit("Failed to start the promotion", Util.exception_to_hash(ex, into: {postgres_server_id: postgres_server.id}))
+      nap 2
+    end
+  end
+
+  def retry_take_over(reachable: true)
+    self.promote_failing_since ||= Time.now.to_i
+    old_primary = resource.representative_server
+    forced = old_primary.force_take_over_set?(cached: false) || forced_sibling
+    give_up_take_over(old_primary, forced:, reachable:) if (forced || Time.now.to_i - promote_failing_since > TAKE_OVER_PATIENCE) && postgres_server.version == old_primary.version
+
+    yield if block_given?
+    nap 2
+  end
+
+  def give_up_take_over(old_primary, forced:, reachable:)
+    return if reachable && answers_queries?
+
+    if promote_requested && reachable && postgres_server.stopped_in_recovery?
+      delete_from_stack("promote_requested")
+      old_primary.update(synchronization_status: "ready")
+    end
+
+    unless forced || old_primary.failover_target || old_primary.lockout_reversible?
+      hint = "set force_take_over on #{old_primary.ubid} to go back to it if #{postgres_server.ubid} is certainly down and its commits can be lost" if old_primary.superseded?
+      resource.page_failover_blocked(["#{postgres_server.ubid} cannot be promoted, and there is no other server to use", hint].compact.join(", "))
+      daemonized_restart if reachable && postgres_server.postgres_stopped?
+      return
+    end
+
+    Clog.emit("Giving up on a standby that cannot be promoted", {take_over_failed: {resource_ubid: resource.ubid, standby_ubid: postgres_server.ubid, may_have_been_promoted: !!promote_requested}})
+    old_primary.incr_lockout if old_primary.strand.label == "wait_in_fence"
+    self.take_over_failed = true
+    hop_lockout
+  end
+
+  def answers_queries?
+    postgres_server.run_query("SELECT 1", statement_timeout: 2, timeout: 3)
+    true
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS
+    false
   end
 
   # Before the backfill, so a backup that cannot finish does not compete with it.

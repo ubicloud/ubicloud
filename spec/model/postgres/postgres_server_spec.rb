@@ -695,6 +695,64 @@ RSpec.describe PostgresServer do
     end
   end
 
+  describe "#stopped_in_recovery?" do
+    def expect_control_state(state)
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with("systemctl show --property ActiveState --value postgresql@16-main", timeout: 15).and_return("inactive\n")
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with("sudo -u postgres /usr/lib/postgresql/16/bin/pg_controldata -D /dat/16/data", timeout: 15).and_return("Database cluster state:               #{state}\n")
+    end
+
+    it "is true only for a standby that stopped before a promotion" do
+      {"in archive recovery" => true, "shut down in recovery" => true, "in production" => false, "shut down" => false}.each do |state, expected|
+        expect_control_state(state)
+        expect(postgres_server.stopped_in_recovery?).to be expected
+      end
+    end
+
+    it "is false while Postgres runs, as it could still be promoted" do
+      expect(postgres_server.vm.sshable).to receive(:_cmd).and_return("active\n")
+      expect(postgres_server.stopped_in_recovery?).to be false
+    end
+
+    it "is false if the server cannot be asked" do
+      expect(postgres_server.vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+      expect(postgres_server.stopped_in_recovery?).to be false
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with(/systemctl/, timeout: 15).and_return("failed\n")
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with(/pg_controldata/, timeout: 15).and_raise(Sshable::SshError.new("", "", "", 1, nil))
+      expect(postgres_server.stopped_in_recovery?).to be false
+    end
+  end
+
+  describe "#lockout_reversible?" do
+    before { Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait_locked_out") }
+
+    it "requires that a VM without a host can be reached" do
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with("true").and_return("")
+      expect(postgres_server.lockout_reversible?).to be true
+      expect(postgres_server.vm.sshable).to receive(:_cmd).with("true").and_raise(Errno::ECONNREFUSED)
+      expect(postgres_server.lockout_reversible?).to be false
+    end
+
+    it "asks the host whether the VM runs, as its link is down" do
+      vm.update(vm_host_id: create_vm_host(location_id: location.id).id)
+      expect(postgres_server.vm.vm_host.sshable).to receive(:_cmd).with("systemctl show --property ActiveState --value #{vm.inhost_name}", timeout: 5).and_return("active\n", "inactive\n")
+      expect([postgres_server.lockout_reversible?, postgres_server.lockout_reversible?]).to eq([true, false])
+      expect(postgres_server.vm.vm_host.sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+      expect(postgres_server.lockout_reversible?).to be false
+    end
+
+    it "is false without a network interface for the clients, although the VM can be reached" do
+      postgres_server.strand.update(stack: [{"interface_removed" => true}])
+      expect(postgres_server.vm.sshable).not_to receive(:_cmd)
+      expect(postgres_server.lockout_reversible?).to be false
+    end
+
+    it "is false once the promotion of another server was requested" do
+      postgres_server.update(synchronization_status: "catching_up")
+      expect(postgres_server.vm.sshable).not_to receive(:_cmd)
+      expect(postgres_server.lockout_reversible?).to be false
+    end
+  end
+
   describe "#failover_target" do
     def add_standby(name, position = nil, label: "wait", slot: true, image_family: "ubuntu-2204", family: nil, target: resource)
       standby = described_class.create(

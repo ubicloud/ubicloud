@@ -24,6 +24,16 @@ RSpec.configure do |config|
       standby
     end
 
+    def expect_host_link_restored(vm)
+      name = vm.inhost_name
+      {
+        "timeout 10 sudo ip link set vetho#{name} up" => "",
+        "sudo ip route replace #{vm.ip4} dev vetho#{name}" => ("" if vm.ip4),
+        "sudo ip netns exec #{name} cat /sys/class/net/vethi#{name}/address" => "02:00:5e:10:20:30\n",
+        "sudo ip route replace #{vm.ephemeral_net6} via fe80::0000:5eff:fe10:2030 dev vetho#{name}" => "",
+      }.compact.each { |command, output| expect(vm.vm_host.sshable).to receive(:_cmd).with(command, timeout: 15).and_return(output).ordered }
+    end
+
     def create_standby_nexus(prime_sshable: false)
       server
       standby_record = create_postgres_server(
