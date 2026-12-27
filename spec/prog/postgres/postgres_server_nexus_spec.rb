@@ -2031,6 +2031,19 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
     end
 
+    it "goes back to being a standby once the lockout was called off, but not before it has begun" do
+      standby_nx.take_over_mode = "unplanned"
+      standby_nx.incr_hold_lockout
+      postgres_server.strand.update(label: "unavailable")
+      postgres_server.incr_lockout
+      expect { standby_nx.wait_representative_lockout }.to nap(1)
+
+      postgres_server.decr_lockout
+      postgres_server.strand.update(label: "wait")
+      expect { standby_nx.wait_representative_lockout }.to hop("wait")
+      expect([standby_nx.take_over_mode, standby_nx.hold_lockout_set?]).to eq([nil, false])
+    end
+
     it "naps when representative server is not in wait_locked_out state" do
       postgres_server.strand.update(label: "wait_lockout_attempt")
       expect { standby_nx.wait_representative_lockout }.to nap(1)
@@ -2039,9 +2052,9 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
   describe "#lockout" do
     it "buds lockout child programs and hops to wait_lockout_attempt" do
-      expect(nx).to receive(:bud).with(Prog::Postgres::PostgresLockout, {"mechanism" => "pg_stop"})
-      expect(nx).to receive(:bud).with(Prog::Postgres::PostgresLockout, {"mechanism" => "hba"})
-      expect(nx).to receive(:bud).with(Prog::Postgres::PostgresLockout, {"mechanism" => "host_routing"})
+      expect(nx).to receive(:bud).with(Prog::Postgres::PostgresLockout, {"mechanism" => "pg_stop", "abandonable" => nil})
+      expect(nx).to receive(:bud).with(Prog::Postgres::PostgresLockout, {"mechanism" => "hba", "abandonable" => nil})
+      expect(nx).to receive(:bud).with(Prog::Postgres::PostgresLockout, {"mechanism" => "host_routing", "abandonable" => nil})
       expect { nx.lockout }.to hop("wait_lockout_attempt")
       expect(Semaphore.where(strand_id: server.id, name: "lockout").count).to eq(0)
     end
@@ -2114,6 +2127,28 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       Strand.create(parent_id: st.id, prog: "Postgres::Restart", label: "start", stack: [{}])
       add_lockout_child("pg_stop", "failed")
       add_lockout_child("hba", "failed")
+      expect { nx.wait_lockout_attempt }.to hop("wait_locked_out")
+    end
+
+    it "calls the lockout off if the primary answers, but only once no mechanism can fence it any more" do
+      nx.incr_lockout
+      nx.incr_fence
+      nx.incr_recycle_unavailable_server
+      nx.lockout_abandonable = true
+      running = add_lockout_child("host_routing")
+      add_lockout_child("pg_stop", "available")
+      expect { nx.wait_lockout_attempt }.to nap(0.5)
+
+      running.update(exitval: Sequel.pg_jsonb_wrap({"mechanism" => "host_routing", "outcome" => "failed"}))
+      expect { nx.wait_lockout_attempt }.to hop("wait")
+      expect([nx.lockout_set?, nx.fence_set?, nx.found_available, nx.lockout_abandonable]).to eq([false, false, nil, nil])
+      expect(server.configure_set?(cached: false)).to be true
+      expect(server.needs_recycling?).to be false
+    end
+
+    it "keeps a primary fenced that answered one mechanism if another one has succeeded" do
+      add_lockout_child("pg_stop", "available")
+      add_lockout_child("host_routing", "fenced")
       expect { nx.wait_lockout_attempt }.to hop("wait_locked_out")
     end
   end

@@ -318,9 +318,9 @@ LOCK
     end
   end
 
-  def start_fresh_session(&block)
+  def start_fresh_session(timeout: COMMON_SSH_ARGS[:timeout], &block)
     new_host_keys = []
-    args = {**COMMON_SSH_ARGS, key_data: keys.map(&:private_key)}
+    args = {**COMMON_SSH_ARGS, timeout:, key_data: keys.map(&:private_key)}
     unless unix_user == "runneradmin"
       args[:known_hosts] = KnownHosts.new(host_keys || [], new_host_keys)
       args[:verify_host_key] = :always if host_keys

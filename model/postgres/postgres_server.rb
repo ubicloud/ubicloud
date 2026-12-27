@@ -724,6 +724,13 @@ class PostgresServer < Sequel::Model
     end
   end
 
+  LOCKOUT_LABELS = ["lockout", "wait_lockout_attempt", "wait_locked_out"].freeze
+
+  def lockout_called_off?
+    requested = lockout_set?(cached: false)
+    !requested && !LOCKOUT_LABELS.include?(Strand[id].label)
+  end
+
   def taking_over?
     unplanned_take_over_set? || planned_take_over_set? || FAILOVER_LABELS.include?(strand.label)
   end

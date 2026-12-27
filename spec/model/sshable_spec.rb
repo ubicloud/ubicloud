@@ -310,6 +310,11 @@ LOCK
 
     before { sa.save_changes }
 
+    it "can wait for the connection for a shorter time" do
+      expect(Net::SSH).to receive(:start).with("test.localhost", "testuser", hash_including(timeout: 2)).and_return(ssh_session)
+      sa.start_fresh_session(timeout: 2)
+    end
+
     it "does not record host keys for runner sshables" do
       sa.update(unix_user: "runneradmin")
       session = ssh_session

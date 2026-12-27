@@ -6,7 +6,7 @@ require "yaml"
 class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
-    :lockout_succeeded, :lsn, :take_over_mode, :streamed_from_id
+    :lockout_succeeded, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id
 
   extend Forwardable
 
@@ -851,6 +851,7 @@ SQL
 
   label def unavailable
     when_lockout_set? do
+      self.lockout_abandonable = true
       hop_lockout
     end
 
@@ -947,16 +948,27 @@ SQL
   end
 
   label def wait_representative_lockout
-    hop_prepare_taking_over if resource.representative_server.strand.label == "wait_locked_out"
+    representative_server = resource.representative_server
+    hop_prepare_taking_over if representative_server.strand.label == "wait_locked_out"
+    abandon_take_over if representative_server.lockout_called_off?
 
     nap 1
+  end
+
+  def abandon_take_over
+    Clog.emit("Postgres take over called off, because the primary answers again", {take_over_called_off: {resource_ubid: resource.ubid, primary_ubid: resource.representative_server.ubid, standby_ubid: postgres_server.ubid}})
+    self.take_over_mode = nil
+    decr_switch_timeline_on_promote
+    decr_hold_lockout
+    unregister_deadline("backfill_wal_archive")
+    hop_wait
   end
 
   label def lockout
     decr_lockout
 
     resource.lockout_mechanisms.each do |mechanism|
-      bud Prog::Postgres::PostgresLockout, {"mechanism" => mechanism}
+      bud Prog::Postgres::PostgresLockout, {"mechanism" => mechanism, "abandonable" => lockout_abandonable}
     end
 
     hop_wait_lockout_attempt
@@ -966,15 +978,33 @@ SQL
 
   label def wait_lockout_attempt
     reaper = lambda do |child|
-      if child.exitval["outcome"] == Prog::Postgres::PostgresLockout::FENCED && HARD_LOCKOUT_MECHANISMS.include?(child.exitval["mechanism"])
-        self.lockout_succeeded = true
+      case child.exitval["outcome"]
+      when Prog::Postgres::PostgresLockout::FENCED
+        self.lockout_succeeded = true if HARD_LOCKOUT_MECHANISMS.include?(child.exitval["mechanism"])
+      when Prog::Postgres::PostgresLockout::AVAILABLE
+        self.found_available = true
       end
     end
 
-    reap(:wait_locked_out, fallthrough: true, reaper:, prog: "Postgres::PostgresLockout")
+    reap(fallthrough: true, reaper:, prog: "Postgres::PostgresLockout")
     hop_wait_locked_out if lockout_succeeded
 
+    if strand.children_dataset.where(prog: "Postgres::PostgresLockout").empty?
+      hop_wait_locked_out unless found_available
+      call_off_lockout
+    end
+
     nap 0.5
+  end
+
+  def call_off_lockout
+    Clog.emit("Postgres lockout called off, because the primary answers again", {lockout_called_off: {resource_ubid: resource.ubid, server_ubid: postgres_server.ubid}})
+    decr_lockout
+    decr_fence
+    decr_recycle_unavailable_server
+    delete_from_stack("lockout_abandonable", "found_available")
+    postgres_server.incr_configure
+    hop_wait
   end
 
   label def wait_locked_out

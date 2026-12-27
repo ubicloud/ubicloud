@@ -48,6 +48,74 @@ RSpec.describe Prog::Postgres::PostgresLockout do
     end
   end
 
+  describe "a lockout started by a failed health check" do
+    let(:look) { [/\APGOPTIONS=-c\\ statement_timeout\\=8s psql -U postgres -d postgres/, {stdin: "SELECT 1", timeout: 10}] }
+
+    before { refresh_frame(nx, new_frame: {"mechanism" => "pg_stop", "abandonable" => true}) }
+
+    def expect_look(**extra)
+      expect(sshable).to receive(:_cmd).with(look[0], **look[1], **extra).ordered
+    end
+
+    def expect_connected
+      expect(sshable).to receive(:_cmd).with("true", timeout: 15).and_return("").ordered
+    end
+
+    it "leaves a primary that answers again alone" do
+      ["pg_stop", "hba"].each do |mechanism|
+        refresh_frame(nx, new_values: {"mechanism" => mechanism})
+        expect_connected
+        expect_look.and_return("1\n")
+        expect { nx.start }.to exit({"mechanism" => mechanism, "outcome" => "available"})
+      end
+    end
+
+    it "locks out a primary that does not answer" do
+      {"pg_stop" => "timeout 10 sudo pg_ctlcluster 18 main stop -m immediate", "hba" => "timeout 10 sudo postgres/bin/lockout-hba 18"}.each do |mechanism, command|
+        refresh_frame(nx, new_values: {"mechanism" => mechanism})
+        expect_connected
+        expect_look.and_raise(Sshable::SshTimeout.new("psql", "", "", nil, nil))
+        expect(sshable).to receive(:_cmd).with(command, timeout: 15).and_return("").ordered
+        expect { nx.start }.to exit({"mechanism" => mechanism, "outcome" => "fenced"})
+      end
+    end
+
+    it "looks only once it is connected, so that a network that comes back meanwhile is seen" do
+      network = false
+      expect(sshable).to receive(:_cmd).with("true", timeout: 15) { network = true }
+      expect(sshable).to receive(:_cmd).with(look[0], **look[1]) { network ? "1\n" : raise(Sshable::SshTimeout.new("psql", "", "", nil, nil)) }
+      expect { nx.start }.to exit({"mechanism" => "pg_stop", "outcome" => "available"})
+    end
+
+    describe "that cuts the primary off from outside" do
+      let(:session) { instance_double(Net::SSH::Connection::Session, shutdown!: nil) }
+      let(:link_down) { "timeout 10 sudo ip link set vetho#{server.vm.inhost_name} down" }
+
+      before do
+        server.vm.update(vm_host_id: create_vm_host(location_id:).id)
+        refresh_frame(nx, new_values: {"mechanism" => "host_routing"})
+      end
+
+      it "looks from outside once the host is reached, and leaves a primary that answers alone" do
+        reached = false
+        expect(server.vm.vm_host.sshable).to receive(:_cmd).with("true", timeout: 15) { reached = true }
+        expect(sshable).to receive(:start_fresh_session).with(timeout: 2) { reached ? session : raise(Net::SSH::ConnectionTimeout) }
+        expect(session).to receive(:shutdown!)
+        expect_look(session:).and_return("1\n")
+        expect { nx.start }.to exit({"mechanism" => "host_routing", "outcome" => "available"})
+      end
+
+      it "cuts off a primary that cannot be reached, or does not answer" do
+        [Net::SSH::ConnectionTimeout.new, Net::SSH::AuthenticationFailed.new("boom")].each do |error|
+          expect(server.vm.vm_host.sshable).to receive(:_cmd).with("true", timeout: 15).and_return("").ordered
+          expect(sshable).to receive(:start_fresh_session).with(timeout: 2).and_raise(error).ordered
+          expect(server.vm.vm_host.sshable).to receive(:_cmd).with(link_down, timeout: 15).and_return("").ordered
+          expect { nx.start }.to exit({"mechanism" => "host_routing", "outcome" => "fenced"})
+        end
+      end
+    end
+  end
+
   describe "#lockout_with_host_routing" do
     let(:vm_host) { create_vm_host(location_id:) }
     let(:vm_host_sshable) { vm_host.sshable }
@@ -91,6 +159,20 @@ RSpec.describe Prog::Postgres::PostgresLockout do
 
     def stub_attachment(attachment)
       ec2_client.stub_responses(:describe_network_interfaces, network_interfaces: [{network_interface_id: "eni-abc", attachment:}])
+    end
+
+    it "leaves a primary that answers again attached, but does not go back on a detachment that was started" do
+      refresh_frame(aws_nx, new_frame: {"mechanism" => "detach_nic", "abandonable" => true})
+      sshable = aws_nx.postgres_server.vm.sshable
+      session = instance_double(Net::SSH::Connection::Session, shutdown!: nil)
+      expect(sshable).to receive(:start_fresh_session).with(timeout: 2).and_return(session)
+      expect(sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1", timeout: 10, session:).and_return("1\n")
+      stub_attachment({attachment_id: "eni-attach-123", status: "attached"})
+      expect(ec2_client).not_to receive(:detach_network_interface)
+      expect { aws_nx.start }.to exit({"mechanism" => "detach_nic", "outcome" => "available"})
+
+      stub_attachment({attachment_id: "eni-attach-123", status: "detaching"})
+      expect { aws_nx.start }.to nap(1)
     end
 
     it "detaches the tracked ENI, and reports the server fenced only once AWS reports it detached" do
@@ -159,6 +241,20 @@ RSpec.describe Prog::Postgres::PostgresLockout do
 
     def instance_with(*nic_names)
       v1::Instance.new(network_interfaces: nic_names.map { v1::NetworkInterface.new(name: it) })
+    end
+
+    it "leaves a primary that answers again its Dynamic NIC, but does not go back on a deletion that was started" do
+      refresh_frame(gcp_nx, new_values: {"abandonable" => true})
+      sshable = gcp_nx.postgres_server.vm.sshable
+      session = instance_double(Net::SSH::Connection::Session, shutdown!: nil)
+      expect(sshable).to receive(:start_fresh_session).with(timeout: 2).and_return(session)
+      expect(sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1", timeout: 10, session:).and_return("1\n")
+      expect(compute).to receive(:get).with(**request).and_return(instance_with("nic0", "nic0.2")).twice
+      expect { gcp_nx.start }.to exit({"mechanism" => "delete_nic", "outcome" => "available"})
+
+      refresh_frame(gcp_nx, new_values: {"nic_removal_checks" => 1})
+      expect(compute).to receive(:delete_network_interface)
+      expect { gcp_nx.start }.to nap(1)
     end
 
     it "deletes the Dynamic NIC with the strand id as request id, and reports the server fenced once it is gone" do
