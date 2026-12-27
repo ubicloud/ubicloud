@@ -514,6 +514,18 @@ class PostgresResource < Sequel::Model
     servers.any? { it.taking_over? }
   end
 
+  def committed_take_over_servers_dataset
+    servers_dataset.where(is_representative: false, id: Strand.where(label: PostgresServer::TAKE_OVER_COMMITTED_LABELS).select(:id))
+  end
+
+  def page_failover_blocked(reason)
+    Prog::PageNexus.assemble("#{ubid} failover is blocked: #{reason}", ["PGFailoverBlocked", id], ubid, resource_id: id, severity: "critical")
+  end
+
+  def resolve_failover_blocked_page
+    Page.from_tag_parts("PGFailoverBlocked", id)&.incr_resolve
+  end
+
   def server_incr(*semaphores)
     server_ids = servers.map(&:id)
     semaphores.map do

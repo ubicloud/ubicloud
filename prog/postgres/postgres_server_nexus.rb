@@ -7,7 +7,7 @@ class Prog::Postgres::PostgresServerNexus < Prog::Base
   subject_is :postgres_server
   frame_accessor :disk_usage, :initialize_database_from_backup_try_count, :previous_lsn, :previous_disk_usage,
     :lockout_succeeded, :lockout_abandonable, :found_available, :lsn, :take_over_mode, :streamed_from_id,
-    :pending_synchronous_standby_ids, :pending_synchronous_lsn
+    :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since
 
   extend Forwardable
 
@@ -612,6 +612,8 @@ SQL
     # after we can check if the lsn is caught up.
     decr_initial_provisioning
 
+    hop_wait if unplanned_take_over_set? || force_take_over_set?
+
     if catching_up_standby?
       when_configure_set? do
         decr_configure
@@ -657,7 +659,7 @@ SQL
   end
 
   label def wait_synchronization
-    hop_wait if unplanned_take_over_set?
+    hop_wait if unplanned_take_over_set? || force_take_over_set?
 
     register_deadline("wait", 5 * 60, message: "finish synchronization")
 
@@ -739,6 +741,15 @@ SQL
     when_unplanned_take_over_set? do
       register_deadline("backfill_wal_archive", 5 * 60, message: "finish preparing for unplanned take over")
       hop_prepare_for_unplanned_take_over
+    end
+
+    when_force_take_over_set? do
+      if postgres_server.is_representative
+        decr_force_take_over
+      else
+        register_deadline("backfill_wal_archive", 5 * 60, message: "finish preparing for forced take over")
+        hop_prepare_for_unplanned_take_over
+      end
     end
 
     when_planned_take_over_set? do
@@ -888,6 +899,7 @@ SQL
     if available?
       decr_checkup
       decr_recycle_unavailable_server
+      resource.resolve_failover_blocked_page if postgres_server.is_representative
       hop_wait
     end
 
@@ -970,7 +982,8 @@ SQL
     decr_unplanned_take_over
     self.take_over_mode = "unplanned"
 
-    resource.representative_server.incr_lockout
+    representative_server = resource.representative_server
+    representative_server.incr_lockout unless representative_server.strand.label == "wait_locked_out"
 
     hop_wait_representative_lockout
   end
@@ -979,11 +992,72 @@ SQL
     representative_server = resource.representative_server
     if representative_server.strand.label == "wait_locked_out"
       cut_off_from_primary(representative_server) unless representative_server.fenced?
-      hop_prepare_taking_over
+      commit_take_over if force_take_over_set? || postgres_server.read_replica?
+      hop_verify_take_over
     end
     abandon_take_over if representative_server.lockout_called_off?
 
     nap 1
+  end
+
+  label def verify_take_over
+    commit_take_over if force_take_over_set?
+    leave_take_over if rival_taking_over
+
+    old_primary = resource.representative_server
+    hop_wait_representative_lockout unless old_primary.strand.label == "wait_locked_out"
+
+    sync = old_primary.synchronous_commits_provable?
+    siblings = resource.servers.reject { it.is_representative || it.id == postgres_server.id }
+    observed = siblings.select { sync ? old_primary.synchronous_standby_ids.include?(it.id) : can_hand_over_to?(it) }
+    commit_take_over if observed.empty? && !sync
+
+    positions = [postgres_server, *observed].to_h { [it.id, it.wal_position] }.compact
+    resource.lock!
+    old_primary.add_fenced_standby_lsns(positions) if old_primary.fenced?
+    lsns = old_primary.fenced_standby_lsns.to_h.merge(positions)
+
+    leader = [postgres_server, *siblings.select { can_hand_over_to?(it) }]
+      .select { lsns[it.id] }
+      .max_by { [it.lsn2int(lsns[it.id]), (it.id == postgres_server.id) ? 1 : 0] }
+
+    if sync && (reason = old_primary.unproven_take_over_reason(leader, lsns))
+      resource.page_failover_blocked("#{reason}, set force_take_over on #{postgres_server.ubid} to promote it with what it has")
+      nap 2
+    end
+
+    hand_over_to(leader) if leader && leader.id != postgres_server.id
+    commit_take_over
+  end
+
+  def can_hand_over_to?(server)
+    server.can_take_over_unplanned? && !server.destroy_set? && server.image_family == postgres_server.image_family && server.version == postgres_server.version
+  end
+
+  def rival_taking_over
+    resource.committed_take_over_servers_dataset.exclude(id: postgres_server.id).first
+  end
+
+  def commit_take_over
+    old_primary = resource.representative_server
+    resource.lock!
+    leave_take_over unless old_primary.this.get(:is_representative)
+    if (rival = rival_taking_over)
+      leave_take_over unless force_take_over_set?
+
+      resource.page_failover_blocked("#{postgres_server.ubid} is forced to take over, but has to wait for #{rival.ubid}, which is taking over already")
+      nap 1
+    end
+
+    decr_force_take_over
+    resource.resolve_failover_blocked_page
+    hop_prepare_taking_over
+  end
+
+  def hand_over_to(standby)
+    Clog.emit("Handing the take over to a standby that is ahead", {take_over_handed_over: {resource_ubid: resource.ubid, from: postgres_server.ubid, to: standby.ubid}})
+    standby.incr_unplanned_take_over
+    leave_take_over
   end
 
   def cut_off_from_primary(old_primary)
@@ -996,10 +1070,17 @@ SQL
 
   def abandon_take_over
     Clog.emit("Postgres take over called off, because the primary answers again", {take_over_called_off: {resource_ubid: resource.ubid, primary_ubid: resource.representative_server.ubid, standby_ubid: postgres_server.ubid}})
+    resource.resolve_failover_blocked_page
+    leave_take_over
+  end
+
+  def leave_take_over
     self.take_over_mode = nil
+    decr_force_take_over
     decr_switch_timeline_on_promote
     decr_hold_lockout
     unregister_deadline("backfill_wal_archive")
+    hop_wait_catch_up if catching_up_standby?
     hop_wait
   end
 
@@ -1041,6 +1122,8 @@ SQL
     decr_lockout
     decr_fence
     decr_recycle_unavailable_server
+    returning_ids = resource.servers.reject { it.id == postgres_server.id || it.destroy_set? || it.destroying_set? }.map(&:id)
+    postgres_server.filter_fenced_standby_lsns { !returning_ids.include?(it) }
     delete_from_stack("lockout_abandonable", "found_available")
     postgres_server.incr_configure
     hop_wait
@@ -1107,6 +1190,7 @@ SQL
 
     case vm.sshable.d_check("promote_postgres")
     when "Succeeded"
+      resource.lock!
       upgraded = postgres_server.version != resource.version
       resource.representative_server.update(is_representative: false)
       resource.representative_server.incr_destroy
@@ -1115,6 +1199,7 @@ SQL
       resource.reconcile_private_link_service
       resource.server_incr("configure", "configure_metrics", "configure_logs")
       resource.servers.reject(&:primary?).each { it.update(synchronization_status: "catching_up") }
+      resource.servers.each(&:decr_force_take_over)
       postgres_server.incr_send_failover_notification
       # An in-place upgrade already cancelled its backup before pg_upgrade.
       hop_cancel_ongoing_backup unless upgraded
@@ -1170,9 +1255,33 @@ SQL
   end
 
   label def destroy
+    unless left_synchronous_standbys?
+      register_deadline("destroy_vm_and_pg", 10 * 60, message: "leave the synchronous standbys")
+      nap 5
+    end
+
     decr_destroy
     Semaphore.incr(strand.children_dataset.exclude(prog: "Postgres::PostgresServerNexus").select(:id), "destroy")
     hop_wait_children_destroy
+  end
+
+  LEAVE_PATIENCE = 2 * 60
+
+  def left_synchronous_standbys?
+    return true if resource.nil? || resource.destroy_set? || resource.destroying_set?
+
+    primaries = resource.servers.select {
+      it.id != postgres_server.id && it.synchronous_standby_ids&.include?(postgres_server.id) &&
+        !it.fenced_standby_lsns.to_h.key?(postgres_server.id) && !it.destroy_set? && !it.destroying_set?
+    }
+    lsns = primaries.map { [it, postgres_server.follow_new_primary(old_primary: it, new_primary: postgres_server) && postgres_server.wal_position] }
+    if lsns.all?(&:last)
+      lsns.each { |primary, lsn| primary.add_fenced_standby_lsns({postgres_server.id => lsn}) }
+      return true
+    end
+
+    self.leaving_since ||= Time.now.to_i
+    Time.now.to_i - leaving_since > LEAVE_PATIENCE && resource.representative_server.strand.label != "unavailable" && !resource.ongoing_failover?
   end
 
   label def wait_children_destroy
@@ -1254,6 +1363,7 @@ SQL
     return false unless postgres_server.synchronous_standby_flushed?(pending_synchronous_standby_ids, pending_synchronous_lsn)
 
     postgres_server.update(synchronous_standby_ids: Sequel.pg_array(pending_synchronous_standby_ids, :uuid))
+    postgres_server.filter_fenced_standby_lsns { pending_synchronous_standby_ids.include?(it) }
     delete_from_stack("pending_synchronous_standby_ids", "pending_synchronous_lsn")
     true
   rescue Sshable::SshError, *Sshable::SSH_CONNECTION_ERRORS => ex

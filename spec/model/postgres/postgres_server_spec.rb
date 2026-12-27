@@ -90,6 +90,22 @@ RSpec.describe PostgresServer do
       expect(postgres_server.configure_hash[:configs]).to include(synchronous_standby_names: "'ANY 1 (#{standby2.ubid})'")
     end
 
+    it "does not wait for a standby that is being deleted, unless no other one is ready" do
+      postgres_server
+      resource.update(ha_type: PostgresResource::HaType::SYNC)
+      standbys = Array.new(3) do |i|
+        standby = create_postgres_server(resource:, timeline:, is_representative: false)
+        standby.incr_destroy if i == 0
+        standby.incr_destroying if i == 1
+        standby
+      end
+      names = -> { described_class[postgres_server.id].configure_hash[:configs][:synchronous_standby_names] }
+
+      expect(names.call).to eq("'ANY 1 (#{standbys[2].ubid})'")
+      standbys[2].update(synchronization_status: "catching_up")
+      expect(names.call).to include(standbys[0].ubid, standbys[1].ubid)
+    end
+
     it "sets synchronous_standby_names as empty if there is no caught up standby" do
       resource.update(ha_type: PostgresResource::HaType::SYNC)
 
@@ -557,7 +573,7 @@ RSpec.describe PostgresServer do
         synchronization_status: "ready", timeline_access: "fetch", version: "16",
       )
       Strand.create_with_id(standby, prog: "Postgres::PostgresServerNexus", label: "wait")
-      expect(resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).and_return("1/5\n")
+      expect(resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).and_return("t,1/5,1/5,00000001\n")
       expect(postgres_server.trigger_failover(mode: "unplanned", lockout: true)).to be true
       expect(standby.hold_lockout_set?).to be true
       expect(standby.unplanned_take_over_set?).to be true
@@ -674,161 +690,323 @@ RSpec.describe PostgresServer do
   end
 
   describe "#failover_target" do
-    let(:standby_vm) { instance_double(Vm, family: "standard", display_size: "standard-4") }
+    def add_standby(name, position = nil, label: "wait", slot: true, image_family: "ubuntu-2204", family: nil, target: resource)
+      standby = described_class.create(
+        timeline:, resource_id: target.id, vm_id: create_hosted_vm(project, private_subnet, name).id,
+        synchronization_status: "ready", timeline_access: "fetch", version: "16", image_family:,
+        physical_slot_ready_id: (postgres_server.id if slot),
+      )
+      standby.vm.update(family:) if family
+      Strand.create_with_id(standby, prog: "Postgres::PostgresServerNexus", label:)
+      positions[standby.id] = position
+      standby
+    end
+
+    def failover_target(mode: "unplanned")
+      server = described_class[postgres_server.id]
+      server.resource.servers.each do |s|
+        case (position = positions[s.id])
+        when nil
+          expect(s.vm.sshable).not_to receive(:_cmd)
+        when Exception
+          expect(s.vm.sshable).to receive(:_cmd).and_raise(position)
+        else
+          expect(s.vm.sshable).to receive(:_cmd).with(/statement_timeout\\=3s psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5).and_return("t,#{position},00000001\n")
+        end
+      end
+      server.failover_target(mode:)
+    end
+
+    def synchronous(*standbys)
+      postgres_server.update(synchronous_standby_ids: Sequel.pg_array(standbys.map(&:id), :uuid))
+    end
+
+    def blocked_page
+      Page.from_tag_parts("PGFailoverBlocked", resource.id)
+    end
+
+    let(:positions) { {} }
 
     before do
-      postgres_server.is_representative = true
-      allow(postgres_server).to receive(:read_replica?).and_return(false)
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, strand: instance_double(Strand, label: "wait_catch_up"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm),
-        instance_double(described_class, ubid: "pgubidstandby2", is_representative: false, current_lsn: "1/5", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204"),
-        instance_double(described_class, ubid: "pgubidstandby3", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204"),
-      ])
+      resource.update(target_version: "16", target_vm_size: "standard-2", target_storage_size_gib: 0, target_image_family: "ubuntu-2204")
+      Strand.create_with_id(postgres_server, prog: "Postgres::PostgresServerNexus", label: "wait")
     end
 
     it "returns nil if there is no standby" do
-      expect(resource).to receive(:servers).and_return([postgres_server]).at_least(:once)
-      expect(postgres_server.failover_target).to be_nil
+      expect(failover_target).to be_nil
+      expect(blocked_page).to be_nil
     end
 
-    it "returns nil for planned failover if there is no fresh standby" do
-      expect(postgres_server).to receive(:is_representative).and_return(true)
-      standby_server = described_class.new { it.id = "c068cac7-ed45-82db-bf38-a003582b36ef" }
-      expect(standby_server).to receive(:resource).at_least(:once).and_return(resource)
-      expect(standby_server).to receive(:is_representative).and_return(false).at_least(:once)
-      expect(standby_server).to receive(:strand).and_return(instance_double(Strand, label: "wait"))
-      expect(standby_server).to receive(:vm).and_return(instance_double(Vm, display_size: "standard-4", sshable: Sshable.new)).at_least(:once)
-
-      expect(resource).to receive(:servers).and_return([postgres_server, standby_server]).at_least(:once)
-      expect(resource).to receive(:target_vm_size).and_return("standard-2")
-      expect(postgres_server.failover_target(mode: "planned")).to be_nil
+    it "does not consider standbys that are still catching up" do
+      add_standby("s1", label: "wait_catch_up")
+      expect(failover_target).to be_nil
     end
 
-    it "returns the standby with highest lsn in sync replication" do
-      expect(postgres_server).to receive(:is_representative).and_return(true)
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgubidstandby3")
-    end
-
-    it "returns nil when last_known_lsn is unknown for async replication" do
-      resource.update(ha_type: PostgresResource::HaType::ASYNC)
-      expect(postgres_server.failover_target).to be_nil
-    end
-
-    it "returns nil if lsn difference is too hign for async replication" do
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::ASYNC)
-      DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "2/0")
-      expect(postgres_server.failover_target).to be_nil
-    end
-
-    it "returns the standby with highest lsn if lsn difference is not high in async replication" do
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::ASYNC)
-      DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "1/11")
-      expect(postgres_server.failover_target.ubid).to eq("pgubidstandby3")
-    end
-
-    it "returns standby with physical_slot_ready_id nil as fallback for unplanned failover" do
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: nil, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgubidstandby1")
+    it "pages if the only standby is still catching up, and names it" do
+      catching_up = add_standby("s1", label: "wait_catch_up")
+      expect(failover_target(mode: "planned")).to be_nil
+      expect(blocked_page).to be_nil
+      expect(failover_target).to be_nil
+      expect(blocked_page.summary).to include("no standby is ready, set force_take_over on #{catching_up.ubid}")
     end
 
     it "takes a ready standby that waits for the primary to confirm it, but only if the primary is down" do
-      standby = instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait_synchronization"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204")
-      allow(standby).to receive(:synchronization_status).and_return("ready", "catching_up")
-      allow(resource).to receive_messages(servers: [postgres_server, standby], ha_type: PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target(mode: "planned")).to be_nil
-      expect(postgres_server.failover_target).to eq(standby)
-      expect(postgres_server.failover_target).to be_nil
+      waiting = add_standby("s1", "1/5,1/5", label: "wait_synchronization")
+      expect(failover_target.id).to eq(waiting.id)
+
+      positions[waiting.id] = nil
+      expect(failover_target(mode: "planned")).to be_nil
+
+      waiting.update(synchronization_status: "catching_up")
+      expect(failover_target).to be_nil
     end
 
-    it "considers a standby needing recycling for unplanned failover" do
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidrecycling", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: true, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgubidrecycling")
+    it "prefers the newer timeline, because a standby left on an old one can have a higher LSN" do
+      diverged = add_standby("s1", "1/9,1/9")
+      following = add_standby("s2", "1/5,1/5")
+      server = described_class[postgres_server.id]
+      {diverged => "t,1/9,1/9,00000009\n", following => "t,1/5,1/5,0000000A\n"}.each do |standby, position|
+        expect(server.resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).and_return(position)
+      end
+      expect(server.failover_target.id).to eq(following.id)
     end
 
-    it "skips a standby needing recycling for planned failover" do
-      standby = instance_double(described_class, ubid: "pgubidrecycling", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: true, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm)
-      expect(resource).to receive(:servers).and_return([postgres_server, standby]).at_least(:once)
-      expect(postgres_server.failover_target(mode: "planned")).to be_nil
+    it "prefers the highest LSN over a ready physical slot" do
+      add_standby("s1", "1/5,1/5")
+      ahead = add_standby("s2", "1/10,1/10", slot: false)
+      expect(failover_target.id).to eq(ahead.id)
     end
 
-    it "returns nil for planned failover when no standby has physical_slot_ready" do
-      expect(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: nil, synchronization_status: "ready"),
-      ]).at_least(:once)
-      expect(postgres_server.failover_target(mode: "planned")).to be_nil
+    it "prefers a ready physical slot, then a server that needs no recycling, then the newer family at equal LSNs" do
+      add_standby("s1", "1/5,1/5", slot: false)
+      slot_ready = add_standby("s2", "1/5,1/5")
+      expect(failover_target.id).to eq(slot_ready.id)
+
+      slot_ready.incr_recycle
+      fresh = add_standby("s3", "1/5,1/5")
+      expect(failover_target.id).to eq(fresh.id)
+
+      fresh.incr_ignore_instance_size_mismatch
+      intended = add_standby("s4", "1/5,1/5")
+      expect(failover_target.id).to eq(intended.id)
+
+      newer = add_standby("s5", "1/5,1/5")
+      [slot_ready, fresh, intended].each { it.vm.update(family: "r6gd") }
+      newer.vm.update(family: "r8gd")
+      [fresh, intended, newer].each(&:incr_recycle)
+      fresh.decr_ignore_instance_size_mismatch
+      expect(failover_target.id).to eq(newer.id)
     end
 
-    it "returns nil for planned failover when logical slots not synced on standby" do
-      standby = instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm)
-      expect(resource).to receive(:servers).and_return([postgres_server, standby]).at_least(:once)
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server).to receive(:unsynced_logical_failover_slots).with(standby).and_return(["slot1"])
-      expect(postgres_server.failover_target(mode: "planned")).to be_nil
+    it "ignores a standby whose position is not known, instead of raising or reading it as zero" do
+      readable = add_standby("s1", "1/5,1/5")
+      add_standby("s2", Errno::ECONNREFUSED.new)
+      add_standby("s3", Sshable::SshTimeout.new("", "", "", nil, nil))
+      add_standby("s4", ",1/10")
+      add_standby("s5", ",")
+      expect(failover_target.id).to eq(readable.id)
     end
 
-    it "returns standby for planned failover when logical slots are synced" do
-      standby = instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm)
-      expect(resource).to receive(:servers).and_return([postgres_server, standby]).at_least(:once)
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server).to receive(:unsynced_logical_failover_slots).with(standby).and_return([])
-      expect(postgres_server.failover_target(mode: "planned").ubid).to eq("pgubidstandby1")
+    it "returns nil if no position is known" do
+      add_standby("s1", Errno::ECONNREFUSED.new)
+      expect(failover_target).to be_nil
     end
 
-    it "prefers standby with physical_slot_ready_id set over higher lsn without" do
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/5", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204"),
-        instance_double(described_class, ubid: "pgubidstandby2", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: nil, synchronization_status: "ready", fallback_active?: false, vm: standby_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgubidstandby1")
+    it "does not take a server that is no longer in recovery" do
+      add_standby("s1", nil)
+      server = described_class[postgres_server.id]
+      expect(server.resource.servers.last.vm.sshable).to receive(:_cmd).and_return("f,1/5,1/5,00000001\n")
+      expect(server.failover_target).to be_nil
     end
 
-    it "prefers higher lsn over intended-type when both slot-ready" do
-      fallback_vm = instance_double(Vm, family: "r6gd", display_size: "r6gd.large")
-      intended_vm = instance_double(Vm, family: "r8gd", display_size: "r8gd.large")
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgFallbackHighLsn", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: true, vm: fallback_vm, image_family: "ubuntu-2204"),
-        instance_double(described_class, ubid: "pgIntendedLowLsn", is_representative: false, current_lsn: "1/5", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: intended_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgFallbackHighLsn")
+    it "only considers standbys on the image family of the representative" do
+      resource.update(target_image_family: "ubuntu-2604")
+      add_standby("s1", image_family: "ubuntu-2604")
+      old_family = add_standby("s2", "1/5,1/5")
+      expect(failover_target.id).to eq(old_family.id)
     end
 
-    it "prefers intended-type over family rank at equal lsn" do
-      intended_vm = instance_double(Vm, family: "r6gd", display_size: "r6gd.large")
-      fallback_vm = instance_double(Vm, family: "r8gd", display_size: "r8gd.large")
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgIntendedOld", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: intended_vm, image_family: "ubuntu-2204"),
-        instance_double(described_class, ubid: "pgFallbackNew", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: true, vm: fallback_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgIntendedOld")
+    describe "with sync replication" do
+      before { resource.update(ha_type: PostgresResource::HaType::SYNC) }
+
+      it "returns the standby that has everything any synchronous standby has" do
+        behind = add_standby("s1", "1/5,1/5")
+        ahead = add_standby("s2", "1/0,1/10")
+        synchronous(behind, ahead)
+        expect(failover_target.id).to eq(ahead.id)
+        expect(blocked_page).to be_nil
+      end
+
+      it "returns nil and pages if a synchronous standby that may be ahead cannot be read" do
+        known = add_standby("s1", "1/5,1/5")
+        unknown = add_standby("s2", Errno::ECONNREFUSED.new)
+        synchronous(known, unknown)
+        expect(failover_target).to be_nil
+        expect(blocked_page.severity).to eq("critical")
+        expect(blocked_page.summary).to include("cannot read the position of #{unknown.ubid}")
+      end
+
+      it "counts a synchronous standby that cannot take over itself" do
+        known = add_standby("s1", "1/5,1/5")
+        ["unavailable", "wait"].each do |label|
+          other = add_standby("s2-#{label}", "1/6,1/6", label:, image_family: (label == "wait") ? "ubuntu-2604" : "ubuntu-2204")
+          synchronous(known, other)
+          expect(failover_target).to be_nil
+          expect(blocked_page.summary).to include("#{other.ubid} is ahead of #{known.ubid}, but cannot take over")
+          positions[other.id] = "1/5,1/5"
+          expect(failover_target.id).to eq(known.id) if label == "unavailable"
+          positions[other.id] = nil
+        end
+      end
+
+      it "returns nil if a synchronous standby was deleted before the primary stopped waiting for it" do
+        known = add_standby("s1", "1/5,1/5")
+        synchronous(known, described_class.new_with_id)
+        expect(failover_target).to be_nil
+      end
+
+      it "goes by the position that a deleted synchronous standby left behind" do
+        known = add_standby("s1", "1/5,1/5")
+        deleted_id = described_class.generate_uuid
+        postgres_server.update(synchronous_standby_ids: Sequel.pg_array([known.id, deleted_id], :uuid))
+        {"00000001/1/6" => nil, "00000001/1/5" => known.id}.each do |lsn, target_id|
+          postgres_server.update(fenced_standby_lsns: Sequel.pg_jsonb_wrap({deleted_id => lsn}))
+          expect(failover_target&.id).to eq(target_id)
+        end
+      end
+
+      it "ignores the position of a standby that could not acknowledge anything" do
+        known = add_standby("s1", "1/5,1/5")
+        add_standby("s2", Errno::ECONNREFUSED.new)
+        synchronous(known)
+        expect(failover_target.id).to eq(known.id)
+      end
+
+      it "takes the best standby it can read if the primary never had a synchronous one, as its commits were not protected" do
+        add_standby("s1", "1/5,1/5")
+        ahead = add_standby("s2", "1/6,1/6")
+        add_standby("s3", Errno::ECONNREFUSED.new)
+        expect(failover_target.id).to eq(ahead.id)
+        expect(blocked_page).to be_nil
+      end
+
+      it "does not take a standby that has not caught up with the new primary yet" do
+        add_standby("s1").update(synchronization_status: "catching_up")
+        expect(failover_target).to be_nil
+      end
+
+      it "returns nil if every position is known, but no candidate can be promoted" do
+        candidate = add_standby("s1", Errno::ECONNREFUSED.new)
+        other = add_standby("s2", "1/5,1/5", label: "unavailable")
+        synchronous(other)
+        expect(candidate.strand.label).to eq("wait")
+        expect(failover_target).to be_nil
+        expect(blocked_page.summary).to include("no standby can take over")
+      end
     end
 
-    it "prefers newer family rank as final tiebreaker at equal lsn and intended-type" do
-      new_vm = instance_double(Vm, family: "r8gd", display_size: "r8gd.large")
-      old_vm = instance_double(Vm, family: "r6gd", display_size: "r6gd.large")
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgNewerFamily", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: new_vm, image_family: "ubuntu-2204"),
-        instance_double(described_class, ubid: "pgOlderFamily", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: false, physical_slot_ready_id: postgres_server.id, synchronization_status: "ready", fallback_active?: false, vm: old_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(resource).to receive(:ha_type).and_return(PostgresResource::HaType::SYNC)
-      expect(postgres_server.failover_target.ubid).to eq("pgNewerFamily")
+    describe "with async replication" do
+      before { resource.update(ha_type: PostgresResource::HaType::ASYNC) }
+
+      it "returns nil when last_known_lsn is unknown" do
+        add_standby("s1", "1/10,1/10")
+        expect(failover_target).to be_nil
+      end
+
+      it "returns nil if the lsn difference is too high" do
+        add_standby("s1", "1/10,1/10")
+        DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "2/0")
+        expect(failover_target).to be_nil
+      end
+
+      it "returns the standby with the highest lsn if the lsn difference is not high" do
+        add_standby("s1", "1/5,1/5")
+        ahead = add_standby("s2", "1/10,1/10")
+        DB[:postgres_lsn_monitor].insert(postgres_server_id: postgres_server.id, last_known_lsn: "1/11")
+        expect(failover_target.id).to eq(ahead.id)
+      end
+    end
+
+    describe "for a planned failover" do
+      it "skips a standby needing recycling" do
+        add_standby("s1").incr_recycle
+        expect(failover_target(mode: "planned")).to be_nil
+      end
+
+      it "returns nil when no standby has its physical slot ready" do
+        add_standby("s1", slot: false)
+        expect(failover_target(mode: "planned")).to be_nil
+      end
+
+      it "waits for the logical slots to be synced on the standby" do
+        standby = add_standby("s1")
+        postgres_server.update(version: "17")
+        standby.update(version: "17")
+        resource.update(target_version: "17")
+        slots = "slot1,1/5,\n"
+        ["", "slot1,1/5\n"].each do |synced|
+          server = described_class[postgres_server.id]
+          server.resource.representative_server
+          expect(server.vm.sshable).to receive(:_cmd).and_return(slots)
+          expect(server.resource.servers.find { it.id == standby.id }.vm.sshable).to receive(:_cmd).and_return("t,1/5,1/5,00000001\n", synced).twice
+          expect(server.failover_target(mode: "planned")&.id).to eq((standby.id unless synced.empty?))
+        end
+      end
+    end
+
+    describe "after an upgrade" do
+      let(:upgraded) { add_standby("s1", slot: false).update(version: "17", timeline_access: "push") }
+
+      before do
+        resource.update(target_version: "17", ha_type: PostgresResource::HaType::ASYNC)
+        postgres_server.strand.update(label: "wait_in_fence")
+        postgres_server.update_last_known_lsn("1/5")
+        upgraded
+      end
+
+      def answered_target(answer, mode: "planned")
+        server = described_class[postgres_server.id]
+        expectation = expect(server.resource.servers.find { it.id == upgraded.id }.vm.sshable).to receive(:_cmd).with(/statement_timeout\\=3s psql/, stdin: /\ASELECT pg_is_in_recovery\(\)/, timeout: 5)
+        answer.is_a?(Exception) ? expectation.and_raise(answer) : expectation.and_return(answer)
+        server.failover_target(mode:)
+      end
+
+      it "returns the upgraded server, although it does not follow the fenced primary any more" do
+        expect(answered_target("f\n").id).to eq(upgraded.id)
+        upgraded.incr_recycle
+        expect(answered_target("f\n").id).to eq(upgraded.id)
+      end
+
+      it "waits until the upgraded server answers that it accepts writes" do
+        expect(answered_target("t\n")).to be_nil
+        expect(answered_target(Errno::ECONNREFUSED.new)).to be_nil
+        expect(blocked_page).to be_nil
+      end
+
+      it "does not return the upgraded server in an unplanned failover" do
+        expect(answered_target("f,,,00000001\n", mode: "unplanned")).to be_nil
+      end
+
+      it "does not return it while the primary is in service, or a server that is out of recovery without an upgrade" do
+        postgres_server.strand.update(label: "wait")
+        expect(failover_target(mode: "planned")).to be_nil
+
+        postgres_server.strand.update(label: "wait_in_fence")
+        resource.update(target_version: "16")
+        upgraded.update(version: "16", physical_slot_ready_id: postgres_server.id)
+        expect(answered_target("f,,,00000001\n")).to be_nil
+      end
+    end
+
+    describe "for a read replica" do
+      before { resource.update(parent_id: create_postgres_resource(project:, location_id: location.id).id, ha_type: PostgresResource::HaType::SYNC) }
+
+      it "returns the replica with the highest lsn, also when it only follows the archive and has no slot" do
+        add_standby("s1", "1/5,1/5", slot: false)
+        ahead = add_standby("s2", ",1/10", slot: false)
+        expect(failover_target.id).to eq(ahead.id)
+        expect(failover_target(mode: "planned").id).to eq(ahead.id)
+      end
     end
   end
 
@@ -933,67 +1111,6 @@ RSpec.describe PostgresServer do
       expect(standby.vm.sshable).not_to receive(:_cmd)
       expect(Clog).to receive(:emit).with("Skipping invalidated logical failover slots", {ubid: postgres_server.ubid, invalid_slots: ["slot1"]}).and_call_original
       expect(postgres_server.unsynced_logical_failover_slots(standby)).to be_empty
-    end
-  end
-
-  describe "#failover_target during an image family migration" do
-    it "only considers standbys on the image family of the representative for unplanned failover" do
-      resource.update(target_image_family: "ubuntu-2604")
-      old_family, new_family = %w[ubuntu-2204 ubuntu-2604].map do |image_family|
-        standby = described_class.create(
-          timeline:, resource:, vm_id: create_hosted_vm(project, private_subnet, "standby-#{image_family}").id,
-          synchronization_status: "ready", timeline_access: "fetch", version: "16", image_family:,
-        )
-        Strand.create_with_id(standby, prog: "Postgres::PostgresServerNexus", label: "wait")
-        standby
-      end
-      expect(resource.servers.find { it.id == old_family.id }.vm.sshable).to receive(:_cmd).and_return("1/5\n")
-      expect(resource.servers.find { it.id == new_family.id }.vm.sshable).not_to receive(:_cmd)
-
-      expect(postgres_server.failover_target.id).to eq(old_family.id)
-    end
-  end
-
-  describe "#failover_target read_replica" do
-    let(:replica_vm) { instance_double(Vm, family: "standard", display_size: "standard-4") }
-
-    before do
-      expect(postgres_server).to receive(:is_representative).and_return(true)
-      allow(postgres_server).to receive(:read_replica?).and_return(true)
-
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, strand: instance_double(Strand, label: "wait_catch_up"), needs_recycling?: false, read_replica?: true, physical_slot_ready_id: nil, synchronization_status: "ready", fallback_active?: false, vm: replica_vm),
-        instance_double(described_class, ubid: "pgubidstandby2", is_representative: false, current_lsn: "1/5", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: true, physical_slot_ready_id: nil, synchronization_status: "ready", fallback_active?: false, vm: replica_vm, image_family: "ubuntu-2204"),
-        instance_double(described_class, ubid: "pgubidstandby3", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: true, physical_slot_ready_id: nil, synchronization_status: "ready", fallback_active?: false, vm: replica_vm, image_family: "ubuntu-2204"),
-      ])
-    end
-
-    it "returns nil if there is no replica to failover" do
-      expect(resource).to receive(:servers).and_return([postgres_server]).at_least(:once)
-      expect(postgres_server.failover_target).to be_nil
-    end
-
-    it "returns nil for planned failover if there is no fresh read_replica" do
-      replica_server = described_class.new { it.id = "c068cac7-ed45-82db-bf38-a003582b36ef" }
-      expect(replica_server).to receive(:resource).at_least(:once).and_return(resource)
-      expect(replica_server).to receive(:strand).and_return(instance_double(Strand, label: "wait"))
-      expect(replica_server).to receive(:vm).and_return(instance_double(Vm, display_size: "standard-4")).at_least(:once)
-      expect(resource).to receive(:servers).and_return([postgres_server, replica_server]).at_least(:once)
-      expect(resource).to receive(:target_vm_size).and_return("standard-2")
-      expect(postgres_server.failover_target(mode: "planned")).to be_nil
-    end
-
-    it "returns the replica with highest lsn" do
-      expect(postgres_server.failover_target.ubid).to eq("pgubidstandby3")
-    end
-
-    it "returns the replica even if physical_slot_ready_id is nil" do
-      allow(resource).to receive(:servers).and_return([
-        postgres_server,
-        instance_double(described_class, ubid: "pgubidstandby1", is_representative: false, current_lsn: "1/10", strand: instance_double(Strand, label: "wait"), needs_recycling?: false, read_replica?: true, physical_slot_ready_id: nil, synchronization_status: "ready", fallback_active?: false, vm: replica_vm, image_family: "ubuntu-2204"),
-      ])
-      expect(postgres_server.failover_target.ubid).to eq("pgubidstandby1")
     end
   end
 

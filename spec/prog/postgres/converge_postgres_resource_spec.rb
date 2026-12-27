@@ -40,7 +40,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
   def expect_failover_queries
     psql = %(PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1')
     expect(nx.postgres_resource.servers.find { !it.is_representative }.vm.sshable).to receive(:_cmd)
-      .with(psql, stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
+      .with(/statement_timeout\\=3s psql -U postgres/, stdin: "SELECT pg_is_in_recovery(), pg_last_wal_receive_lsn(), GREATEST(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), (SELECT max(substr(name, 1, 8)) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$')", timeout: 5).and_return("t,0/1234567,0/1234567,00000001")
     expect(nx.postgres_resource.representative_server.vm.sshable).to receive(:_cmd)
       .with(psql, stdin: "SELECT slot_name, confirmed_flush_lsn, invalidation_reason FROM pg_replication_slots WHERE slot_type = 'logical' AND failover").and_return("")
   end
@@ -471,7 +471,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       standby = create_server(is_representative: false)
       standby.update(physical_slot_ready_id: server.id)
       standby_from_assoc = nx.postgres_resource.servers.find { !it.is_representative }
-      expect(standby_from_assoc.vm.sshable).to receive(:_cmd).and_return("0/1234567")
+      expect(standby_from_assoc.vm.sshable).to receive(:_cmd).and_return("t,0/1234567,0/1234567,00000001")
       representative = nx.postgres_resource.representative_server
       expect(representative.vm.sshable).to receive(:_cmd).and_return("")
       expect { nx.recycle_representative_server }.to nap(60)
@@ -517,7 +517,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       standby = create_server(is_representative: false)
       standby.update(physical_slot_ready_id: server.id, image_family: "ubuntu-2604")
       standby_from_assoc = nx.postgres_resource.servers.find { !it.is_representative }
-      expect(standby_from_assoc.vm.sshable).to receive(:_cmd).and_return("0/1234567")
+      expect(standby_from_assoc.vm.sshable).to receive(:_cmd).and_return("t,0/1234567,0/1234567,00000001")
       representative = nx.postgres_resource.representative_server
       expect(representative.vm.sshable).to receive(:_cmd).and_return("")
       expect { nx.recycle_representative_server }.to nap(60)

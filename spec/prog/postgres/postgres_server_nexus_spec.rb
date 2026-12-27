@@ -1302,6 +1302,35 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(nx.pending_synchronous_standby_ids).to be_nil
     end
 
+    it "lets a standby whose deletion was requested leave once another one has everything it may have acknowledged alone" do
+      server.update(synchronous_standby_ids: Sequel.pg_array([standby1.id, standby2.id], :uuid))
+      standby2.incr_destroy
+
+      expect_configure("NotStarted")
+      expect { nx.configure }.to nap(0)
+      expect_configure("NotStarted", synchronous_standby_names: [standby1])
+      expect { nx.configure }.to nap(5)
+      expect(server.synchronous_standby_ids).to contain_exactly(standby1.id, standby2.id)
+
+      expect(server).to receive(:_run_query).with("SELECT pg_current_wal_lsn()", user: "postgres", dbname: "postgres").and_return("0/5000000")
+      expect_flushed([standby1], "0/5000000", "")
+      expect { nx.wait }.to nap(5)
+      expect(server.synchronous_standby_ids).to contain_exactly(standby1.id, standby2.id)
+
+      expect_flushed([standby1], "0/5000000", standby1.ubid)
+      expect { nx.wait }.to nap(6 * 60 * 60)
+      expect(server.synchronous_standby_ids).to eq([standby1.id])
+    end
+
+    it "goes on waiting for the only ready standby although its deletion was requested" do
+      server.update(synchronous_standby_ids: Sequel.pg_array([standby1.id], :uuid))
+      standby1.incr_destroy
+
+      expect_configure("NotStarted", synchronous_standby_names: [standby1])
+      expect { nx.configure }.to nap(5)
+      expect(server.synchronous_standby_ids).to eq([standby1.id])
+    end
+
     it "does not claim that a standby has the acknowledged commits before it has caught up with them" do
       expect_configure("NotStarted")
       expect { nx.configure }.to nap(0)
@@ -1634,6 +1663,22 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
   end
 
+  describe "#wait_catch_up during a failover" do
+    let(:standby_nx) { described_class.new(create_standby(label: "wait_catch_up", synchronization_status: "catching_up").strand) }
+
+    it "leaves for a take over without asking the primary, and comes back if that is abandoned" do
+      expect(standby_nx.resource.representative_server.vm.sshable).not_to receive(:_cmd)
+      standby_nx.incr_unplanned_take_over
+      expect { standby_nx.wait_catch_up }.to hop("wait")
+      expect { standby_nx.abandon_take_over }.to hop("wait_catch_up")
+    end
+
+    it "leaves for a take over that an operator forces" do
+      standby_nx.incr_force_take_over
+      expect { standby_nx.wait_catch_up }.to hop("wait")
+    end
+  end
+
   describe "#wait_synchronization" do
     let(:standby_nx) { @standby_nx }
     let(:representative_sshable) { @representative_sshable }
@@ -1643,9 +1688,13 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
 
     it "leaves for a take over without asking the primary, which may be unreachable" do
-      standby_nx.incr_unplanned_take_over
       expect(representative_sshable).not_to receive(:_cmd)
-      expect { standby_nx.wait_synchronization }.to hop("wait")
+      ["unplanned_take_over", "force_take_over"].each do |semaphore|
+        Semaphore.where(strand_id: standby_nx.strand.id).delete
+        standby_nx.postgres_server.send(:"incr_#{semaphore}")
+        nexus = described_class.new(Strand[standby_nx.strand.id])
+        expect { nexus.wait_synchronization }.to hop("wait")
+      end
     end
 
     it "hops to wait if the primary cannot be reached, so that the standby can replace it" do
@@ -1982,6 +2031,19 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
   end
 
+  describe "#wait when an operator forces a take over" do
+    it "starts a forced take over on a standby" do
+      standby_nx = create_standby_nexus
+      standby_nx.incr_force_take_over
+      expect { standby_nx.wait }.to hop("prepare_for_unplanned_take_over")
+    end
+
+    it "ignores a forced take over on the representative server" do
+      nx.incr_force_take_over
+      expect { nx.wait }.to nap(6 * 60 * 60)
+    end
+  end
+
   describe "#wait of a server that was cut off the old primary" do
     describe "with the old primary blocked" do
       let(:unblock_cmd) { "grep -qxF #{"#{postgres_server.vm.private_ipv4} #{postgres_resource.private_hostname}".shellescape} /etc/hosts && sudo rm -f /etc/postgresql/18/main/conf.d/210-cut-off.conf && { sudo pkill -HUP -u postgres -f \\^/usr/lib/postgresql/18/bin/postgres\\  || true; } && sudo ip -4 route flush type unreachable" }
@@ -2036,6 +2098,17 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(nx).to receive(:available?).and_return(true)
       expect(nx).to receive(:decr_recycle_unavailable_server)
       expect { nx.unavailable }.to hop("wait")
+    end
+
+    it "resolves the page of a held failover only if the primary itself is back" do
+      postgres_resource.page_failover_blocked("no standby is ready")
+      page = Page.from_tag_parts("PGFailoverBlocked", postgres_resource.id)
+      standby_nx = create_standby_nexus
+      {standby_nx => false, nx => true}.each do |nexus, resolved|
+        expect(nexus.vm.sshable).to receive(:_cmd).with(/psql/, stdin: "SELECT 1").and_return("1\n")
+        expect { nexus.unavailable }.to hop("wait")
+        expect(page.resolve_set?(cached: false)).to be resolved
+      end
     end
 
     it "calls daemonized_restart if the server is not available" do
@@ -2176,6 +2249,12 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(Semaphore.where(strand_id: standby_nx.postgres_server.id, name: "unplanned_take_over").count).to eq(0)
       expect(standby_nx.take_over_mode).to eq("unplanned")
     end
+
+    it "does not lock the primary out again if that was done already" do
+      postgres_server.strand.update(label: "wait_locked_out")
+      expect { standby_nx.prepare_for_unplanned_take_over }.to hop("wait_representative_lockout")
+      expect(postgres_server.lockout_set?).to be false
+    end
   end
 
   describe "#wait_representative_lockout" do
@@ -2186,9 +2265,9 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       @standby_nx = create_standby_nexus
     end
 
-    it "hops to prepare_taking_over when representative server is in wait_locked_out state" do
+    it "hops to verify_take_over when representative server is in wait_locked_out state" do
       postgres_server.strand.update(label: "wait_locked_out")
-      expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+      expect { standby_nx.wait_representative_lockout }.to hop("verify_take_over")
     end
 
     it "goes back to being a standby once the lockout was called off, but not before it has begun" do
@@ -2226,20 +2305,20 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
       it "cuts the other standbys off a primary that could not be fenced, before the promotion" do
         expect_cut_off.and_return("")
-        expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+        expect { standby_nx.wait_representative_lockout }.to hop("verify_take_over")
         expect(sibling.old_primary_blocked_set?(cached: false)).to be true
       end
 
       it "marks a standby only once that is still cut off from an earlier primary" do
         sibling.incr_old_primary_blocked
         expect_cut_off.and_return("")
-        expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+        expect { standby_nx.wait_representative_lockout }.to hop("verify_take_over")
         expect(Semaphore.where(strand_id: sibling.id, name: "old_primary_blocked").count).to eq(1)
       end
 
       it "goes on if a standby cannot be cut off" do
         expect_cut_off.and_raise(Errno::ECONNREFUSED)
-        expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+        expect { standby_nx.wait_representative_lockout }.to hop("verify_take_over")
       end
 
       it "leaves a standby alone that could not acknowledge commits, and every standby if the primary is fenced" do
@@ -2248,7 +2327,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
           postgres_server.strand.update(stack: [frame])
           nexus = described_class.new(Strand[@standby_nx.strand.id])
           expect(nexus.resource.servers.find { it.id == sibling.id }.vm.sshable).not_to receive(:_cmd)
-          expect { nexus.wait_representative_lockout }.to hop("prepare_taking_over")
+          expect { nexus.wait_representative_lockout }.to hop("verify_take_over")
         end
       end
     end
@@ -2256,6 +2335,163 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "naps when representative server is not in wait_locked_out state" do
       postgres_server.strand.update(label: "wait_lockout_attempt")
       expect { standby_nx.wait_representative_lockout }.to nap(1)
+    end
+  end
+
+  describe "#verify_take_over" do
+    let(:standby) { create_standby(label: "verify_take_over") }
+    let(:sibling) { create_standby }
+    let(:standby_nx) { described_class.new(standby.strand) }
+    let(:blocked_page) { Page.from_tag_parts("PGFailoverBlocked", postgres_resource.id) }
+
+    before do
+      postgres_server.strand.update(label: "wait_locked_out", stack: [{"lockout_succeeded" => true}])
+      standby
+    end
+
+    def expect_lsn(server, lsn)
+      sshable = standby_nx.resource.servers.find { it.id == server.id }.vm.sshable
+      sshable = standby_nx.postgres_server.vm.sshable if server.id == standby.id
+      expectation = expect(sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5)
+      lsn ? expectation.and_return("t,#{lsn},#{lsn},00000001\n") : expectation.and_raise(Errno::ECONNREFUSED)
+    end
+
+    it "takes over at once if there is no other standby" do
+      expect(standby_nx.postgres_server.vm.sshable).not_to receive(:_cmd)
+      expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+    end
+
+    it "starts over if the server that it is to replace is not the primary any more" do
+      postgres_server.strand.update(label: "wait")
+      expect { standby_nx.verify_take_over }.to hop("wait_representative_lockout")
+    end
+
+    describe "with async replication" do
+      before { postgres_resource.update(ha_type: PostgresResource::HaType::ASYNC) }
+
+      it "hands over to a standby that got further before the primary was fenced" do
+        sibling
+        expect_lsn(standby, "1/5")
+        expect_lsn(sibling, "1/6")
+        expect { standby_nx.verify_take_over }.to hop("wait")
+        expect(sibling.unplanned_take_over_set?).to be true
+      end
+
+      it "takes over if the other standby is not ahead, is not known, or cannot take over" do
+        sibling
+        create_standby(label: "unavailable")
+        ["1/5", nil].each do |lsn|
+          expect_lsn(standby, "1/5")
+          expect_lsn(sibling, lsn)
+          expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+        end
+      end
+
+      it "takes over if no position can be read" do
+        sibling
+        expect_lsn(standby, nil)
+        expect_lsn(sibling, nil)
+        expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+      end
+    end
+
+    describe "with sync replication" do
+      let(:old_primary) { standby_nx.resource.representative_server }
+
+      before do
+        enable_sync_replication
+        postgres_server.update(synchronous_standby_ids: Sequel.pg_array([standby.id, sibling.id], :uuid))
+      end
+
+      it "takes over if it has everything that the other synchronous standby has, and keeps the positions" do
+        expect_lsn(sibling, "1/5")
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+        expect(old_primary.fenced_standby_lsns).to eq({standby.id => "00000001/1/5", sibling.id => "00000001/1/5"})
+      end
+
+      it "goes by positions that may still change only while they are read if the primary could not be fenced" do
+        postgres_server.strand.update(stack: [{}])
+        expect_lsn(sibling, "1/5")
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+        expect(old_primary.fenced_standby_lsns).to be_nil
+      end
+
+      it "holds while the position of a synchronous standby is not known" do
+        expect_lsn(sibling, nil)
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to nap(2)
+        expect(blocked_page.summary).to include("cannot read the position of #{sibling.ubid}", "set force_take_over on #{standby.ubid}")
+
+        standby_nx.incr_force_take_over
+        expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+        expect(standby_nx.force_take_over_set?).to be false
+        expect(blocked_page.resolve_set?).to be true
+      end
+
+      it "remembers the final position of a standby that is lost later" do
+        old_primary.update(fenced_standby_lsns: Sequel.pg_jsonb_wrap({sibling.id => "00000001/1/4"}))
+        expect_lsn(sibling, nil)
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+        expect(old_primary.fenced_standby_lsns).to eq({sibling.id => "00000001/1/4", standby.id => "00000001/1/5"})
+      end
+
+      it "takes over without proof if the primary never had a synchronous standby" do
+        old_primary.update(synchronous_standby_ids: nil)
+        expect_lsn(sibling, nil)
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to hop("prepare_taking_over")
+        expect(blocked_page).to be_nil
+      end
+
+      it "hands over to a standby that is ahead" do
+        expect_lsn(sibling, "1/6")
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to hop("wait")
+        expect(sibling.unplanned_take_over_set?).to be true
+      end
+
+      it "waits for a standby that is ahead, but cannot take over now" do
+        sibling.strand.update(label: "configure")
+        expect_lsn(sibling, "1/6")
+        expect_lsn(standby, "1/5")
+        expect { standby_nx.verify_take_over }.to nap(2)
+        expect(blocked_page.summary).to include("#{sibling.ubid} is ahead of #{standby.ubid}")
+      end
+    end
+
+    it "does not take over next to another standby that already does, not even if it is forced" do
+      rival = create_standby(label: "taking_over")
+      expect { standby_nx.verify_take_over }.to hop("wait")
+
+      standby_nx.incr_force_take_over
+      expect { standby_nx.wait_representative_lockout }.to nap(1)
+      expect(blocked_page.summary).to include("#{standby.ubid} is forced to take over, but has to wait for #{rival.ubid}")
+
+      rival.strand.update(label: "wait")
+      expect { standby_nx.wait_representative_lockout }.to hop("prepare_taking_over")
+    end
+
+    it "notices another take over that starts while the positions are read" do
+      rival = create_standby
+      expect_lsn(standby, "1/5")
+      expect_lsn(rival, "1/5")
+      expect(standby_nx.resource).to receive(:lock!).and_wrap_original { |m|
+        rival.strand.update(label: "taking_over")
+        m.call
+      }.twice
+      expect { standby_nx.verify_take_over }.to hop("wait")
+    end
+
+    it "does not replace a primary that has taken over meanwhile" do
+      standby_nx.incr_force_take_over
+      rival = create_standby
+      standby_nx.resource.representative_server
+      postgres_server.this.update(is_representative: false)
+      rival.this.update(is_representative: true)
+      expect { standby_nx.verify_take_over }.to hop("wait")
     end
   end
 
@@ -2353,6 +2589,15 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect([nx.lockout_set?, nx.fence_set?, nx.found_available, nx.lockout_abandonable]).to eq([false, false, nil, nil])
       expect(server.configure_set?(cached: false)).to be true
       expect(server.needs_recycling?).to be false
+    end
+
+    it "keeps positions that do not change when the lockout is called off, because the server is not coming back" do
+      deleted, following = create_standby, create_standby
+      deleted.incr_destroy
+      gone_id = PostgresServer.generate_uuid
+      server.update(fenced_standby_lsns: Sequel.pg_jsonb_wrap({deleted.id => "00000001/1/2", gone_id => "00000001/1/3", following.id => "00000001/1/5"}))
+      expect { nx.call_off_lockout }.to hop("wait")
+      expect(server.fenced_standby_lsns).to eq({deleted.id => "00000001/1/2", gone_id => "00000001/1/3"})
     end
 
     it "keeps a primary fenced that answered one mechanism if another one has succeeded" do
@@ -2639,6 +2884,69 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
         expect { replica_nx.taking_over }.to hop("configure")
         expect(pls.reconcile_set?).to be true
       end
+    end
+  end
+
+  describe "#destroy of a synchronous standby" do
+    let(:standby) { create_standby(label: "destroy") }
+    let(:sibling) { create_standby }
+    let(:standby_nx) { described_class.new(standby.strand) }
+    let(:standby_sshable) { standby_nx.postgres_server.vm.sshable }
+
+    before do
+      enable_sync_replication
+      postgres_server.update(synchronous_standby_ids: Sequel.pg_array([standby.id, sibling.id], :uuid))
+    end
+
+    def expect_cut_off
+      expect(standby_sshable).to receive(:_cmd).with(/sudo ip route replace unreachable #{postgres_server.vm.private_ipv4_string} && .*#{standby.vm.private_ipv4}/, timeout: 10)
+    end
+
+    def expect_position
+      expect(standby_sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_receive_lsn/, timeout: 5)
+    end
+
+    it "leaves its final position behind, so that the primary can still be replaced" do
+      postgres_server.update(fenced_standby_lsns: Sequel.pg_jsonb_wrap({sibling.id => "00000001/1/4"}))
+      expect_cut_off.and_return("")
+      expect_position.and_return("t,1/5,1/5,00000001\n")
+      expect { standby_nx.destroy }.to hop("wait_children_destroy")
+      expect(postgres_server.reload.fenced_standby_lsns).to eq({sibling.id => "00000001/1/4", standby.id => "00000001/1/5"})
+      expect(postgres_server.unproven_take_over_reason(sibling, {sibling.id => "00000001/1/5", **postgres_server.fenced_standby_lsns.slice(standby.id)})).to be_nil
+      expect { described_class.new(standby.strand.reload).destroy }.to hop("wait_children_destroy")
+    end
+
+    it "waits while its position is not known, until the primary has stopped counting on it" do
+      expect_cut_off.and_raise(Errno::ECONNREFUSED)
+      expect { standby_nx.destroy }.to nap(5)
+      expect(standby_nx.deadline_target).to eq("destroy_vm_and_pg")
+
+      postgres_server.update(synchronous_standby_ids: Sequel.pg_array([sibling.id], :uuid))
+      expect { described_class.new(standby.strand.reload).destroy }.to hop("wait_children_destroy")
+    end
+
+    it "does not wait for a primary that is in service for more than two minutes" do
+      refresh_frame(standby_nx, new_frame: {"leaving_since" => Time.now.to_i - 121})
+      {"unavailable" => false, "wait_lockout_attempt" => false, "wait" => true}.each do |label, leaves|
+        postgres_server.strand.update(label:)
+        nexus = described_class.new(standby.strand.reload)
+        expect(nexus.postgres_server.vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED)
+        expect { nexus.destroy }.to(leaves ? hop("wait_children_destroy") : nap(5))
+      end
+    end
+
+    it "does not wait if the primary or the whole resource is deleted as well" do
+      expect(standby_sshable).not_to receive(:_cmd)
+      postgres_server.incr_destroy
+      expect { standby_nx.destroy }.to hop("wait_children_destroy")
+      postgres_server.decr_destroy
+      postgres_resource.incr_destroy
+      expect { described_class.new(standby.strand.reload).destroy }.to hop("wait_children_destroy")
+      postgres_resource.decr_destroy
+      postgres_resource.incr_destroying
+      expect { described_class.new(standby.strand.reload).destroy }.to hop("wait_children_destroy")
+      PostgresResource.dataset.where(id: postgres_resource.id).delete(force: true)
+      expect { described_class.new(standby.strand.reload).destroy }.to hop("wait_children_destroy")
     end
   end
 

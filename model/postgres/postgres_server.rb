@@ -19,7 +19,7 @@ class PostgresServer < Sequel::Model
     :destroy, :recycle, :recycle_lagging_read_replica, :recycle_unavailable_server, :recycle_by_user_request,
     :promote_read_replica, :refresh_walg_credentials, :configure_s3_new_timeline, :lockout, :use_physical_slot,
     :configure_logs, :ignore_instance_size_mismatch, :install_rhizome, :unarchive, :send_failover_notification,
-    :switch_timeline_on_promote, :hold_lockout, :old_primary_blocked
+    :switch_timeline_on_promote, :hold_lockout, :force_take_over, :old_primary_blocked
   include HealthMonitorMethods
   include MetricsTargetMethods
 
@@ -190,11 +190,21 @@ class PostgresServer < Sequel::Model
   def synchronous_standbys
     return [] unless primary? && timeline.blob_storage && resource.needs_sync_replication?
 
-    resource.servers.select { it.standby? && it.synchronization_status == "ready" }
+    ready = resource.servers.select { it.standby? && it.synchronization_status == "ready" }
+    staying = ready.reject { it.destroy_set? || it.destroying_set? }
+    staying.empty? ? ready : staying
   end
 
   def tracked_synchronous_standbys
-    resource.user_config.key?("synchronous_standby_names") ? [] : synchronous_standbys
+    synchronous_standby_names_overridden? ? [] : synchronous_standbys
+  end
+
+  def synchronous_standby_names_overridden?
+    resource.user_config.key?("synchronous_standby_names")
+  end
+
+  def synchronous_commits_provable?
+    resource.needs_sync_replication? && !read_replica? && !synchronous_standby_ids.nil?
   end
 
   def synchronous_standby_flushed?(standby_ids, lsn)
@@ -412,12 +422,16 @@ class PostgresServer < Sequel::Model
   end
 
   def failover_target(mode: "unplanned")
+    if mode == "planned" && (upgraded = upgraded_successor)
+      return upgraded.accepts_writes? ? upgraded : nil
+    end
+
     standbys = resource.servers.reject { it.is_representative }
 
     candidates = if mode == "planned"
       standbys.select { it.strand.label == "wait" && !it.needs_recycling? }
     else
-      standbys.select { (it.strand.label == "wait" || (it.strand.label == "wait_synchronization" && it.synchronization_status == "ready")) && it.image_family == image_family }
+      standbys.select { it.image_family == image_family && it.can_take_over_unplanned? }
     end
 
     if mode == "planned" && !read_replica?
@@ -428,31 +442,92 @@ class PostgresServer < Sequel::Model
       candidates = ready
     end
 
+    if candidates.empty?
+      if mode == "unplanned" && !read_replica? && (catching_up = standbys.find { it.strand.label == "wait_catch_up" })
+        resource.page_failover_blocked("no standby is ready, set force_take_over on #{catching_up.ubid} to promote it with what it has if #{ubid} is certainly down")
+      end
+      return
+    end
+
+    must_prove = mode == "unplanned" && synchronous_commits_provable?
+    observed = must_prove ? candidates | synchronous_standby_servers : candidates
+    readable_lsns = observed.to_h { [it.id, it.wal_position] }.compact
+    lsns = fenced_standby_lsns.to_h.merge(readable_lsns)
+
     target = candidates
-      .map { {server: it, lsn: it.current_lsn} }
+      .select { readable_lsns[it.id] }
       .max_by {
-        slot_score = (it[:server].physical_slot_ready_id == resource.representative_server.id) ? 1 : 0
-        recycle_score = it[:server].needs_recycling? ? 0 : 1
-        type_score = it[:server].fallback_active? ? 0 : 1
-        rank_score = Option.postgres_family_rank(it[:server].vm.family)
-        [slot_score, lsn2int(it[:lsn]), recycle_score, type_score, rank_score]
+        slot_score = (it.physical_slot_ready_id == resource.representative_server.id) ? 1 : 0
+        recycle_score = it.needs_recycling? ? 0 : 1
+        type_score = it.fallback_active? ? 0 : 1
+        rank_score = Option.postgres_family_rank(it.vm.family)
+        [lsn2int(lsns[it.id]), slot_score, recycle_score, type_score, rank_score]
       }
 
-    return nil if target.nil?
+    if must_prove && (reason = unproven_take_over_reason(target, lsns))
+      Clog.emit("Unplanned failover cannot be proven safe", {unproven_failover: {resource_ubid: resource.ubid, primary_ubid: ubid, reason:, lsns: lsns.transform_keys { |id| UBID.to_ubid(id) }}})
+      resource.page_failover_blocked("#{reason}, set force_take_over on a standby to promote it with what it has")
+      return
+    end
+
+    return if target.nil?
 
     if resource.ha_type == PostgresResource::HaType::ASYNC
-      return if (lsn = last_known_lsn).nil? || lsn_diff(lsn, target[:lsn]) > 80 * 1024 * 1024 # 80 MB or ~5 WAL files
+      return if (lsn = last_known_lsn).nil? || lsn_diff(lsn, lsns[target.id].split("/", 2).last) > 80 * 1024 * 1024 # 80 MB or ~5 WAL files
     end
 
     if mode == "planned"
-      missing = unsynced_logical_failover_slots(target[:server])
+      missing = unsynced_logical_failover_slots(target)
       unless missing.empty?
-        Clog.emit("Planned failover waiting for logical slot sync", {ubid:, standby: target[:server].ubid, missing_slots: missing})
+        Clog.emit("Planned failover waiting for logical slot sync", {ubid:, standby: target.ubid, missing_slots: missing})
         return
       end
     end
 
-    target[:server]
+    target
+  end
+
+  def upgraded_successor
+    return unless strand.label == "wait_in_fence"
+
+    resource.servers.find { !it.is_representative && it.primary? && it.version.to_i > version.to_i && it.strand.label == "wait" }
+  end
+
+  def accepts_writes?
+    run_query("SELECT pg_is_in_recovery()", statement_timeout: 3, timeout: 5) == "f"
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to check whether an upgraded server accepts writes", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+    false
+  end
+
+  def can_take_over_unplanned?
+    ["wait", "wait_synchronization"].include?(strand.label) && (read_replica? || synchronization_status == "ready")
+  end
+
+  SYNCHRONOUS_QUORUM = 1
+
+  def synchronous_standby_servers
+    resource.servers.select { synchronous_standby_ids.include?(it.id) }
+  end
+
+  def unproven_take_over_reason(standby, lsns)
+    unknown_ids = synchronous_standby_ids - lsns.keys
+    unless unknown_ids.size < SYNCHRONOUS_QUORUM
+      return "cannot read the position of #{unknown_ids.map { UBID.to_ubid(it) }.join(", ")}, which may have commits #{ubid} acknowledged"
+    end
+    return "no standby can take over" unless standby
+
+    ahead_id = (synchronous_standby_ids & lsns.keys).find { lsn_diff(lsns[it], lsns[standby.id]) > 0 }
+    "#{UBID.to_ubid(ahead_id)} is ahead of #{standby.ubid}, but cannot take over" if ahead_id
+  end
+
+  def add_fenced_standby_lsns(lsns)
+    update(fenced_standby_lsns: Sequel.pg_jsonb_wrap(this.for_update.get(:fenced_standby_lsns).to_h.merge(lsns)))
+  end
+
+  def filter_fenced_standby_lsns
+    lsns = this.for_update.get(:fenced_standby_lsns).to_h.select { |server_id, _| yield server_id }
+    update(fenced_standby_lsns: lsns.empty? ? nil : Sequel.pg_jsonb_wrap(lsns))
   end
 
   def follow_new_primary(old_primary:, new_primary:)
@@ -484,6 +559,20 @@ class PostgresServer < Sequel::Model
 
   def postmaster_pattern
     "^/usr/lib/postgresql/#{version}/bin/postgres "
+  end
+
+  def wal_position
+    in_recovery, receive_lsn, lsn, wal_timeline = run_query(
+      "SELECT pg_is_in_recovery(), pg_last_wal_receive_lsn(), GREATEST(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), (SELECT max(substr(name, 1, 8)) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$')",
+      statement_timeout: 3, timeout: 5,
+    ).split(",")
+    return if in_recovery != "t" || lsn.empty? || wal_timeline.to_s.empty?
+    return if receive_lsn.empty? && !read_replica?
+
+    "#{wal_timeline}/#{lsn}"
+  rescue Sshable::SshError, Net::SSH::Exception, *Sshable::SSH_CONNECTION_ERRORS => ex
+    Clog.emit("Failed to read the WAL position of a standby", Util.exception_to_hash(ex, into: {postgres_server_id: id}))
+    nil
   end
 
   def fenced?
@@ -1027,7 +1116,8 @@ class PostgresServer < Sequel::Model
   REPLICA_LAG_HARD_THRESHOLD_BYTES = 10 * 1024 * 1024 * 1024
   REPLICA_LAG_TIME_THRESHOLD_BYTES = 8 * 1024
   REPLICA_LAG_THRESHOLD_SECONDS = 15 * 60
-  FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout"].freeze
+  FAILOVER_LABELS = ["prepare_for_unplanned_take_over", "prepare_for_planned_take_over", "wait_fencing_of_old_primary", "prepare_taking_over", "taking_over", "cancel_ongoing_backup", "backfill_wal_archive", "lockout", "wait_lockout_attempt", "wait_representative_lockout", "verify_take_over"].freeze
+  TAKE_OVER_COMMITTED_LABELS = ["prepare_taking_over", "taking_over"].freeze
   CATCH_UP_LABELS = ["wait_catch_up", "wait_synchronization"].freeze
   FENCE_LABELS = ["fence", "wait_fence_stop", "wait_in_fence", "wait_locked_out"].freeze
   MIN_ARCHIVAL_RATE_BYTES_PER_SEC = 10 * 1024 * 1024
