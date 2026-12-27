@@ -1484,6 +1484,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       standby_nx = described_class.new(standby.strand)
       expect(standby_nx.vm.sshable).to receive(:_cmd).with(/\Agrep -qxF .* && sudo rm -f .*210-cut-off.conf/, timeout: 10).and_return("")
       expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /"state" = 'streaming'/).and_return("standby\n")
+      expect_postgres_unit(standby_nx, "active")
       expect(standby_nx.vm.sshable).to receive(:_cmd).with(/\Adf /).and_return("5\n")
       expect { standby_nx.wait_catch_up }.to nap(5)
       expect(standby.old_primary_blocked_set?(cached: false)).to be false
@@ -1532,11 +1533,18 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       replica_resource = create_read_replica_resource(parent: postgres_resource)
       replica_server = create_postgres_server(resource: replica_resource, timeline: postgres_timeline, timeline_access: "fetch", is_representative: true)
       replica_server.update_last_known_lsn("0/1000000")
-      expect { described_class.new(replica_server.strand).wait_catch_up }.to nap(30)
+      replica_nx = described_class.new(replica_server.strand)
+      expect_postgres_unit(replica_nx, "active")
+      expect { replica_nx.wait_catch_up }.to nap(30)
+
+      refresh_frame(replica_nx, new_values: {"starting_stopped_postgres" => true})
+      expect(replica_nx.vm.sshable).to receive(:d_check).with("postgres_restart").and_return("InProgress")
+      expect { replica_nx.wait_catch_up }.to nap(5)
     end
 
     it "naps if the lag is too high and extends deadline when lsn progresses" do
       expect(server).to receive(:lsn_caught_up).and_return(false)
+      expect_postgres_unit(nx, "active")
       expect(server).to receive(:last_known_lsn).and_return("0/1000000")
       expect(nx).to receive(:register_deadline).with("wait", 10 * 60, allow_extension: 24 * 60 * 60, message: "finish catching up")
       expect { nx.wait_catch_up }.to nap(5)
@@ -1546,6 +1554,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "naps without extending deadline when lsn has not progressed" do
       refresh_frame(nx, new_values: {"previous_lsn" => "0/1000000"})
       expect(server).to receive(:lsn_caught_up).and_return(false)
+      expect_postgres_unit(nx, "active")
       expect(server).to receive(:last_known_lsn).and_return("0/1000000")
       expect(server).to receive(:lsn_diff).with("0/1000000", "0/1000000").and_return(0)
       expect(nx).not_to receive(:register_deadline)
@@ -1554,6 +1563,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
     it "extends deadline based on disk growth when no lsn has been recorded yet" do
       expect(server).to receive(:lsn_caught_up).and_return(false)
+      expect_postgres_unit(nx, "active")
       expect(server).to receive(:last_known_lsn).and_return(nil)
       expect(server).to receive(:data_disk_usage).and_return(1024)
       expect(nx).to receive(:register_deadline).with("wait", 10 * 60, allow_extension: 24 * 60 * 60, message: "finish catching up")
@@ -1564,10 +1574,26 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "naps without extending deadline when no lsn is available and disk has not grown" do
       refresh_frame(nx, new_values: {"previous_disk_usage" => 1024})
       expect(server).to receive(:lsn_caught_up).and_return(false)
+      expect_postgres_unit(nx, "active")
       expect(server).to receive(:last_known_lsn).and_return(nil)
       expect(server).to receive(:data_disk_usage).and_return(1024)
       expect(nx).not_to receive(:register_deadline)
       expect { nx.wait_catch_up }.to nap(5)
+    end
+
+    it "starts Postgres again if it has stopped, and goes on once that is complete" do
+      standby_nx = create_standby_nexus
+      server.update_last_known_lsn("1/0")
+      standby_nx.postgres_server.update_last_known_lsn("0/0")
+      expect_postgres_unit(standby_nx, "failed", "active", "active", "active", "active")
+      expect { standby_nx.wait_catch_up }.to nap(0)
+      expect(standby_nx.vm.sshable).to receive(:d_check).with("postgres_restart").and_return("NotStarted", "InProgress", "Succeeded")
+      expect(standby_nx.vm.sshable).to receive(:d_run).with("postgres_restart", "sudo", "postgres/bin/restart", server.version)
+      2.times { expect { standby_nx.wait_catch_up }.to nap(5) }
+      expect(standby_nx.vm.sshable).to receive(:d_clean).with("postgres_restart")
+      expect { standby_nx.wait_catch_up }.to nap(5)
+      expect(standby_nx.starting_stopped_postgres).to be_nil
+      expect(standby_nx.previous_lsn).to eq("0/0")
     end
 
     context "when the representative server disk is almost full" do
@@ -1582,6 +1608,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
       it "stops extending the deadline after 2 hours" do
         refresh_frame(standby_nx, new_values: {"deadline_start" => (Time.now - 2 * 60 * 60 - 1).to_s})
+        expect_postgres_unit(standby_nx, "active")
         expect { standby_nx.wait_catch_up }.to nap(5)
         frame = standby_nx.strand.stack.first
         expect(Time.new(frame["deadline_at"])).to be < Time.now
@@ -1591,6 +1618,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       it "extends the deadline for up to a day when the disk has room" do
         server.disk_usage_monitor_ds.update(data_disk_usage_percent: 94)
         refresh_frame(standby_nx, new_values: {"deadline_start" => (Time.now - 2 * 60 * 60 - 1).to_s})
+        expect_postgres_unit(standby_nx, "active")
         expect { standby_nx.wait_catch_up }.to nap(5)
         frame = standby_nx.strand.stack.first
         expect(Time.new(frame["deadline_at"])).to be > Time.now + 9 * 60
@@ -1646,6 +1674,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
 
     it "is recycled instead of becoming ready, although its LSN looks caught up" do
+      expect_postgres_unit(standby_nx, "active")
       expect_primary("startup", history: "0/31FFFF88")
       expect_replayed("0/32000000")
       expect { standby_nx.wait_catch_up }.to nap(5)
@@ -1656,6 +1685,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     end
 
     it "is not recycled while it has not replayed past the fork, but does not become ready without streaming either" do
+      expect_postgres_unit(standby_nx, "active")
       expect_primary("startup", history: "0/32000000")
       expect_replayed("0/32000000")
       expect { standby_nx.wait_catch_up }.to nap(5)
@@ -1679,6 +1709,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "becomes ready without the primary if that was lost after it had streamed to the standby" do
       postgres_resource.update(ha_type: PostgresResource::HaType::ASYNC)
       standby.update_last_known_lsn("0/1000000")
+      expect_postgres_unit(standby_nx, "active", "active")
       expect_primary("streaming")
       expect_primary("streaming")
       2.times { expect { standby_nx.wait_catch_up }.to nap(5) }
@@ -1691,6 +1722,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
     it "is recycled from wait_synchronization" do
       standby.update(synchronization_status: "ready")
+      expect_postgres_unit(standby_nx, "active")
       expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /sync_state/).and_return("")
       expect_primary("startup", history: "0/31FFFF88")
       expect_replayed("0/32000000")
@@ -1700,6 +1732,7 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
 
     it "keeps catching up if the primary cannot be asked" do
       expect(standby_nx.resource.representative_server.vm.sshable).to receive(:_cmd).and_raise(Errno::ECONNREFUSED).twice
+      expect_postgres_unit(standby_nx, "active")
       expect { standby_nx.wait_catch_up }.to nap(5)
       expect(standby.recycle_unavailable_server_set?).to be false
     end
@@ -1770,6 +1803,36 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "naps and registers a deadline while sync replication is not established" do
       expect(standby_nx).to receive(:register_deadline).with("wait", 5 * 60, message: "finish synchronization")
       expect(representative_sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U postgres -d postgres -t --csv -v 'ON_ERROR_STOP=1'", stdin: anything).and_return("")
+      expect_postgres_unit(standby_nx, "active")
+      expect { standby_nx.wait_synchronization }.to nap(30)
+    end
+
+    it "starts Postgres again if it has stopped, before it asks the primary the next time" do
+      expect(representative_sshable).to receive(:_cmd).with(/psql/, stdin: /sync_state/).and_return("", "quorum")
+      expect_postgres_unit(standby_nx, "failed", "active", "active")
+      expect { standby_nx.wait_synchronization }.to nap(0)
+      expect(standby_nx.vm.sshable).to receive(:d_check).with("postgres_restart").and_return("NotStarted", "Succeeded")
+      expect(standby_nx.vm.sshable).to receive(:d_run).with("postgres_restart", "sudo", "postgres/bin/restart", server.version)
+      expect { standby_nx.wait_synchronization }.to nap(5)
+      expect(standby_nx.vm.sshable).to receive(:d_clean).with("postgres_restart")
+      expect { standby_nx.wait_synchronization }.to hop("wait")
+      expect(standby_nx.starting_stopped_postgres).to be_nil
+    end
+
+    it "is replaced if Postgres does not start because it has more WAL than the primary" do
+      refresh_frame(standby_nx, new_values: {"starting_stopped_postgres" => true})
+      expect(representative_sshable).to receive(:_cmd).with(/psql/, stdin: /pg_read_file/, timeout: 5).and_return("00000004,\"2\t0/3000000\tx\n\"\n")
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with(/psql/, stdin: /pg_last_wal_replay_lsn/, timeout: 5).and_raise(Sshable::SshError.new("psql", "", "", 2, nil))
+      expect_postgres_unit(standby_nx, "failed", "failed")
+      expect(standby_nx.vm.sshable).to receive(:_cmd).with(/pg_controldata/, timeout: 15).and_return("Minimum recovery ending location:     0/3000001\nMin recovery ending loc's timeline:   3\n")
+      expect { standby_nx.wait_synchronization }.to nap(0)
+      expect(standby_nx.postgres_server.recycle_unavailable_server_set?(cached: false)).to be true
+    end
+
+    it "leaves the stopped Postgres of a server alone that is about to be replaced" do
+      standby_nx.incr_recycle_unavailable_server
+      expect(representative_sshable).to receive(:_cmd).with(/psql/, stdin: /sync_state/).and_return("")
+      expect(standby_nx.vm.sshable).not_to receive(:_cmd)
       expect { standby_nx.wait_synchronization }.to nap(30)
     end
 
@@ -1788,11 +1851,13 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
     it "naps without hopping back while a ready standby is only a potential sync candidate" do
       standby_nx.postgres_server.update(synchronization_status: "ready")
       expect(representative_sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U postgres -d postgres -t --csv -v 'ON_ERROR_STOP=1'", stdin: anything).and_return("potential")
+      expect_postgres_unit(standby_nx, "active")
       expect { standby_nx.wait_synchronization }.to nap(30)
     end
 
     it "naps if sync replication is not established" do
       expect(representative_sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U postgres -d postgres -t --csv -v 'ON_ERROR_STOP=1'", stdin: anything).and_return("")
+      expect_postgres_unit(standby_nx, "active")
       expect { standby_nx.wait_synchronization }.to nap(30)
     end
   end

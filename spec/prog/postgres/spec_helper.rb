@@ -24,6 +24,10 @@ RSpec.configure do |config|
       standby
     end
 
+    def expect_postgres_unit(nx, *states)
+      expect(nx.postgres_server.vm.sshable).to receive(:_cmd).with("systemctl show --property ActiveState --value postgresql@#{nx.postgres_server.version}-main", timeout: 15).and_return(*states.map { "#{it}\n" }).exactly(states.size).times
+    end
+
     def expect_host_link_restored(vm)
       name = vm.inhost_name
       {

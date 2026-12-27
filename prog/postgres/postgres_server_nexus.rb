@@ -10,7 +10,8 @@ class Prog::Postgres::PostgresServerNexus < Prog::Base
     :streamed_from_id, :pending_synchronous_standby_ids, :pending_synchronous_lsn, :leaving_since,
     :recovery_ended_lsn, :recovery_ended_since, :archive_silent_since,
     :take_over_blocked_since, :promote_failing_since, :promote_requested, :take_over_failed,
-    :retired_vm_stopped, :returning, :return_failing_since, :return_failed
+    :retired_vm_stopped, :returning, :return_failing_since, :return_failed,
+    :starting_stopped_postgres
 
   extend Forwardable
 
@@ -657,6 +658,8 @@ SQL
       end
     end
 
+    finish_starting_postgres
+
     following = postgres_server.read_replica? || follows_primary?
     if following && postgres_server.lsn_caught_up
       delete_from_stack("previous_lsn", "previous_disk_usage")
@@ -672,6 +675,8 @@ SQL
       hop_wait_synchronization if resource.needs_sync_replication?
       hop_wait
     end
+
+    start_stopped_postgres
 
     recycle_if_diverged(postgres_server) unless following
 
@@ -690,6 +695,21 @@ SQL
     nap(postgres_server.read_replica? ? 30 : 5)
   end
 
+  def start_stopped_postgres
+    return if recycle_unavailable_server_set? || !postgres_server.postgres_stopped?
+
+    Clog.emit("Starting Postgres on a server that is not ready yet", {started_stopped_postgres: {resource_ubid: resource.ubid, server_ubid: postgres_server.ubid, label: strand.label}})
+    self.starting_stopped_postgres = true
+    nap 0
+  end
+
+  def finish_starting_postgres
+    return if starting_stopped_postgres.nil? || recycle_unavailable_server_set?
+
+    restart_or_recycle { nap 5 unless daemonized_restart }
+    delete_from_stack("starting_stopped_postgres")
+  end
+
   label def wait_synchronization
     hop_wait if unplanned_take_over_set? || force_take_over_set?
 
@@ -701,6 +721,8 @@ SQL
         hop_configure
       end
     end
+
+    finish_starting_postgres
 
     query = DB["SELECT sync_state FROM pg_stat_replication WHERE application_name = :ubid", ubid: postgres_server.ubid]
     sync_state = begin
@@ -720,6 +742,7 @@ SQL
       end
     end
 
+    start_stopped_postgres
     recycle_if_diverged(postgres_server) unless follows_primary?
 
     nap 30
@@ -927,7 +950,7 @@ SQL
   end
 
   def restart_or_recycle
-    recycle_if_diverged(postgres_server) if postgres_server.postgres_stopped?
+    recycle_if_diverged(postgres_server) if !postgres_server.read_replica? && postgres_server.postgres_stopped?
     nap 0 if postgres_server.recycle_unavailable_server_set?(cached: false)
 
     yield
