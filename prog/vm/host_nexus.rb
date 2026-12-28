@@ -726,13 +726,15 @@ TIMER
   end
 
   def destroy_runners_and_pool_vms
+    pool_vm_ids = vm_host.vms_dataset.exclude(pool_id: nil).for_no_key_update.select_map(:id)
+
     runners = GithubRunner.where(vm_id: vm_host.vms_dataset.select(:id)).eager(:semaphores, installation: :project).all
     runners.each do |runner|
       runner.provision_spare_runner
       runner.incr_destroy
     end
 
-    pool_vms = vm_host.vms_dataset.exclude(pool_id: nil).exclude(id: runners.map(&:vm_id))
+    pool_vms = Vm.where(id: pool_vm_ids).exclude(id: runners.map(&:vm_id))
     pool_subnets = PrivateSubnet.where(id: Nic.where(vm_id: pool_vms.select(:id)).select(:private_subnet_id))
     pool_subnets.all { it.firewalls_dataset.destroy }
     PrivateSubnet.incr_destroy(pool_subnets.select(:id))
