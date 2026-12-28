@@ -730,7 +730,13 @@ TIMER
       runner.provision_spare_runner
       runner.incr_destroy
     end
-    vm_host.vms_dataset.exclude(pool_id: nil).exclude(id: runners.map(&:vm_id)).each(&:incr_destroy)
+
+    pool_vms = vm_host.vms_dataset.exclude(pool_id: nil).exclude(id: runners.map(&:vm_id))
+    pool_subnets = PrivateSubnet.where(id: Nic.where(vm_id: pool_vms.select(:id)).select(:private_subnet_id))
+    pool_subnets.all { it.firewalls_dataset.destroy }
+    PrivateSubnet.incr_destroy(pool_subnets.select(:id))
+    pool_vms.update(display_state: "deleting")
+    Vm.incr_destroy(pool_vms.select(:id))
   end
 
   def clock_source_recovery_needed?

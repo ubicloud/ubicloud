@@ -1154,9 +1154,16 @@ RSpec.describe Prog::Vm::HostNexus do
       runner = GithubRunner.create(installation_id: installation.id, vm_id: runner_vm.id, location_id: Location::GITHUB_RUNNERS_ID, repository_name: "test-repo", label: "ubicloud-standard-4")
       Strand.create_with_id(runner, prog: "Github::GithubRunnerNexus", label: "wait")
 
+      subnet = Prog::Vnet::SubnetNexus.assemble(pool_vm.project_id, allow_only_ssh: true).subject
+      Nic.create(private_subnet_id: subnet.id, vm_id: pool_vm.id, name: "pool-nic", mac: "00:00:00:00:00:01", private_ipv4: "10.0.0.2/32", private_ipv6: "fd10::2/128", state: "active")
+
       expect { nx.destroy_runners_and_pool_vms }.to change(GithubRunner, :count).from(1).to(2)
+        .and change { subnet.firewalls_dataset.count }.from(1).to(0)
       expect(runner.destroy_set?).to be true
       expect(pool_vm.destroy_set?).to be true
+      expect(pool_vm.reload.display_state).to eq("deleting")
+      expect(subnet.destroy_set?).to be true
+      expect(runner_vm.reload.display_state).to eq("running")
       expect(runner_vm.destroy_set?).to be false
       expect(staff_vm.destroy_set?).to be false
     end
