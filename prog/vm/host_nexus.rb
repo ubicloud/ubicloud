@@ -249,6 +249,7 @@ class Prog::Vm::HostNexus < Prog::Base
     vm_host.update(allocation_state: "draining")
     destroy_runners_and_pool_vms
 
+    delete_from_stack("deadline_notified")
     register_deadline("prep_reboot", 3 * 60 * 60, message: "destroy runners before clock source reboot")
     hop_prep_graceful_reboot
   end

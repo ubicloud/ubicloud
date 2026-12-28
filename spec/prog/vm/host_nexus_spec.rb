@@ -1125,11 +1125,13 @@ RSpec.describe Prog::Vm::HostNexus do
     end
 
     it "recover_clock_source drains the host and replaces its runners on a bad clock source" do
+      refresh_frame(nx, new_values: {"deadline_notified" => true})
       expect_clock_source(false)
       expect(nx).to receive(:destroy_runners_and_pool_vms)
       expect { nx.recover_clock_source }.to hop("prep_graceful_reboot")
       expect(vm_host.reload.allocation_state).to eq("draining")
       expect(nx.strand.stack.first).to include("clock_source_reboots" => 1, "allocation_state_before_clock_source_reboot" => "accepting", "deadline_target" => "prep_reboot")
+      expect(nx.strand.stack.first).not_to have_key("deadline_notified")
     end
 
     it "recover_clock_source keeps the saved allocation state on the second reboot" do
