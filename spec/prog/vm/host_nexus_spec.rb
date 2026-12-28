@@ -1046,6 +1046,19 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.unavailable }.to nap(30)
     end
 
+    it "includes the reason in the page if the host does not become available within the deadline" do
+      st.update(label: "unavailable")
+      expect(Net::SSH).to receive(:start).and_raise(Errno::ECONNREFUSED.new("connect(2) for 192.168.0.1:22")).twice
+
+      st.unsynchronized_run
+      expect(Page.count).to eq(0)
+
+      refresh_frame(nx, new_values: {"deadline_at" => st.time_string(Time.now - 1)})
+      st.unsynchronized_run
+
+      expect(Page.select_map(:summary)).to eq(["#{vm_host.ubid} did not become available (Errno::ECONNREFUSED: Connection refused - connect(2) for 192.168.0.1:22) within deadline! Vm::HostNexus.unavailable did not reach wait on time"])
+    end
+
     it "checks the boot_id, repopulates its vms' nics that skipped a rekey and hops to wait if an available host did not reboot" do
       nx.incr_checkup
       expect(nx).to receive(:unavailable_reason).and_return(nil)
