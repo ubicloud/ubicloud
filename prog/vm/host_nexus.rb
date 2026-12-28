@@ -3,7 +3,10 @@
 class Prog::Vm::HostNexus < Prog::Base
   subject_is :sshable, :vm_host
   frame_reader :custom_kernel_version, :install_os
-  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot, :vhost_block_backend_version, :default_boot_images
+  frame_accessor :accepting_before_patch, :hardware_reset_after_reboot, :vhost_block_backend_version, :default_boot_images,
+    :clock_source_reboots, :allocation_state_before_clock_source_reboot
+
+  MAX_CLOCK_SOURCE_REBOOTS = 2
 
   # Kernels from https://github.com/ubicloud/ubuntu-kernel-build, with the
   # SHA-256 digest of the tarball in the R2 images bucket.
@@ -232,7 +235,22 @@ class Prog::Vm::HostNexus < Prog::Base
 
     vm_host.update(last_boot_id: new_boot_id)
     delete_from_stack("hardware_reset_after_reboot")
+    hop_recover_clock_source if clock_source_reboots
     hop_verify_hugepages
+  end
+
+  label def recover_clock_source
+    hop_verify_hugepages if vm_host.check_clock_source(sshable.connect)
+    hop_unavailable if clock_source_reboots.to_i >= MAX_CLOCK_SOURCE_REBOOTS
+
+    Clog.emit("Rebooting host to recover clock source", {clock_source_reboot: {vm_host: vm_host.ubid}})
+    self.allocation_state_before_clock_source_reboot ||= vm_host.allocation_state
+    self.clock_source_reboots = clock_source_reboots.to_i + 1
+    vm_host.update(allocation_state: "draining")
+    destroy_runners_and_pool_vms
+
+    register_deadline("prep_reboot", 3 * 60 * 60, message: "destroy runners before clock source reboot")
+    hop_prep_graceful_reboot
   end
 
   label def prep_hardware_reset
@@ -354,12 +372,16 @@ class Prog::Vm::HostNexus < Prog::Base
       end
     end
 
+    if (allocation_state = allocation_state_before_clock_source_reboot)
+      vm_host.update(allocation_state:)
+    end
+
     if vm_host.allocation_state == "unprepared"
       vm_host.update(allocation_state: "accepting")
       incr_enable_packet_loss_probe
     end
 
-    delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version")
+    delete_from_stack("install_os", "default_boot_images", "vhost_block_backend_version", "clock_source_reboots", "allocation_state_before_clock_source_reboot")
     hop_configure_metrics
   end
 
@@ -629,6 +651,8 @@ TIMER
       hop_wait
     end
 
+    hop_recover_clock_source if clock_source_recovery_needed?
+
     register_deadline("wait", 90, message: "become available")
     nap 30
   end
@@ -696,6 +720,24 @@ TIMER
   def available?
     session = sshable.connect
     vm_host.perform_health_checks(session, test_file_suffix: "respirate")
+  rescue
+    false
+  end
+
+  def destroy_runners_and_pool_vms
+    runners = GithubRunner.where(vm_id: vm_host.vms_dataset.select(:id)).eager(:semaphores, installation: :project).all
+    runners.each do |runner|
+      runner.provision_spare_runner
+      runner.incr_destroy
+    end
+    vm_host.vms_dataset.exclude(pool_id: nil).exclude(id: runners.map(&:vm_id)).each(&:incr_destroy)
+  end
+
+  def clock_source_recovery_needed?
+    return false unless vm_host.location_id == Location::GITHUB_RUNNERS_ID && vm_host.last_boot_id
+    return false if clock_source_reboots.to_i >= MAX_CLOCK_SOURCE_REBOOTS
+
+    get_boot_id != vm_host.last_boot_id && !vm_host.check_clock_source(sshable.connect)
   rescue
     false
   end

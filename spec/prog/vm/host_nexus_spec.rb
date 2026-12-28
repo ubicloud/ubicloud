@@ -1107,6 +1107,119 @@ RSpec.describe Prog::Vm::HostNexus do
     end
   end
 
+  describe "clock source recovery" do
+    let(:session) { Net::SSH::Connection::Session.allocate }
+
+    def expect_clock_source(ok)
+      expect(sshable).to receive(:connect).and_return(session)
+      expect(vm_host).to receive(:check_clock_source).with(session).and_return(ok)
+    end
+
+    before do
+      vm_host.update(location_id: Location::GITHUB_RUNNERS_ID, allocation_state: "accepting")
+    end
+
+    it "recover_clock_source hops to verify_hugepages on a good clock source" do
+      expect_clock_source(true)
+      expect { nx.recover_clock_source }.to hop("verify_hugepages")
+    end
+
+    it "recover_clock_source drains the host and replaces its runners on a bad clock source" do
+      expect_clock_source(false)
+      expect(nx).to receive(:destroy_runners_and_pool_vms)
+      expect { nx.recover_clock_source }.to hop("prep_graceful_reboot")
+      expect(vm_host.reload.allocation_state).to eq("draining")
+      expect(nx.strand.stack.first).to include("clock_source_reboots" => 1, "allocation_state_before_clock_source_reboot" => "accepting", "deadline_target" => "prep_reboot")
+    end
+
+    it "recover_clock_source keeps the saved allocation state on the second reboot" do
+      vm_host.update(allocation_state: "draining")
+      refresh_frame(nx, new_values: {"clock_source_reboots" => 1, "allocation_state_before_clock_source_reboot" => "accepting"})
+      expect_clock_source(false)
+      expect { nx.recover_clock_source }.to hop("prep_graceful_reboot")
+      expect(nx.strand.stack.first).to include("clock_source_reboots" => 2, "allocation_state_before_clock_source_reboot" => "accepting")
+    end
+
+    it "recover_clock_source hops to unavailable when reboots did not help" do
+      refresh_frame(nx, new_values: {"clock_source_reboots" => 2})
+      expect_clock_source(false)
+      expect(nx).not_to receive(:destroy_runners_and_pool_vms)
+      expect { nx.recover_clock_source }.to hop("unavailable")
+    end
+
+    it "destroy_runners_and_pool_vms provisions spares and destroys runners and pool VMs" do
+      installation = GithubInstallation.create(installation_id: 123, project_id: Project.create(name: "customer").id, name: "ubicloud", type: "Organization")
+      pool = VmPool.create(size: 1, vm_size: "standard-2", boot_image: "github-ubuntu-2204", location_id: Location::GITHUB_RUNNERS_ID, storage_size_gib: 86)
+      runner_vm, pool_vm, staff_vm = [pool.id, pool.id, nil].map { |pool_id| create_vm(vm_host_id: vm_host.id, pool_id:).tap { Strand.create_with_id(it, prog: "Vm::Nexus", label: "wait") } }
+      runner = GithubRunner.create(installation_id: installation.id, vm_id: runner_vm.id, location_id: Location::GITHUB_RUNNERS_ID, repository_name: "test-repo", label: "ubicloud-standard-4")
+      Strand.create_with_id(runner, prog: "Github::GithubRunnerNexus", label: "wait")
+
+      expect { nx.destroy_runners_and_pool_vms }.to change(GithubRunner, :count).from(1).to(2)
+      expect(runner.destroy_set?).to be true
+      expect(pool_vm.destroy_set?).to be true
+      expect(runner_vm.destroy_set?).to be false
+      expect(staff_vm.destroy_set?).to be false
+    end
+
+    it "start_vms restores the allocation state and ends the recovery" do
+      vm_host.update(allocation_state: "draining")
+      refresh_frame(nx, new_values: {"clock_source_reboots" => 2, "allocation_state_before_clock_source_reboot" => "accepting"})
+      expect { nx.start_vms }.to hop("configure_metrics")
+      expect(vm_host.reload.allocation_state).to eq("accepting")
+      expect(nx.strand.stack.first.keys).not_to include("clock_source_reboots", "allocation_state_before_clock_source_reboot")
+    end
+
+    describe "#unavailable" do
+      before do
+        expect(nx).to receive(:available?).and_return(false)
+        vm_host.update(last_boot_id: "oldboot")
+      end
+
+      it "hops to recover_clock_source on a bad clock source after an out-of-band reboot" do
+        expect(nx).to receive(:get_boot_id).and_return("newboot")
+        expect_clock_source(false)
+        expect { nx.unavailable }.to hop("recover_clock_source")
+      end
+
+      it "naps on a good clock source after an out-of-band reboot" do
+        expect(nx).to receive(:get_boot_id).and_return("newboot")
+        expect_clock_source(true)
+        expect { nx.unavailable }.to nap(30)
+        expect(nx.strand.stack.first).to include("deadline_target" => "wait")
+      end
+
+      it "naps if the host did not reboot" do
+        expect(nx).to receive(:get_boot_id).and_return("oldboot")
+        expect(sshable).not_to receive(:connect)
+        expect { nx.unavailable }.to nap(30)
+      end
+
+      it "naps if the boot id was never recorded" do
+        vm_host.update(last_boot_id: nil)
+        expect(nx).not_to receive(:get_boot_id)
+        expect { nx.unavailable }.to nap(30)
+      end
+
+      it "naps if reboots did not help before" do
+        refresh_frame(nx, new_values: {"clock_source_reboots" => 2})
+        expect(nx).not_to receive(:get_boot_id)
+        expect { nx.unavailable }.to nap(30)
+      end
+
+      it "naps outside the runner location" do
+        vm_host.update(location_id: Location::HETZNER_FSN1_ID)
+        expect(nx).not_to receive(:get_boot_id)
+        expect { nx.unavailable }.to nap(30)
+      end
+
+      it "naps and registers the deadline if the host can not be reached" do
+        expect(nx).to receive(:get_boot_id).and_raise(Sshable::SshError.new("cmd", "", "", 1, nil))
+        expect { nx.unavailable }.to nap(30)
+        expect(nx.strand.stack.first).to include("deadline_target" => "wait")
+      end
+    end
+  end
+
   describe "host graceful reboot" do
     it "prep_graceful_reboot sets allocation_state to draining if it is in accepting" do
       vm_host.update(allocation_state: "accepting")
@@ -1226,6 +1339,16 @@ RSpec.describe Prog::Vm::HostNexus do
       expect(sshable).to receive(:_cmd).with("sudo host/bin/reboot-host xyz").and_return ""
 
       expect { nx.reboot }.to nap(30)
+    end
+
+    it "reboot hops to recover_clock_source while recovering the clock source" do
+      refresh_frame(nx, new_values: {"clock_source_reboots" => 1})
+      expect(sshable).to receive(:available?).and_return(true)
+      vm_host.update(last_boot_id: "xyz")
+      expect(sshable).to receive(:_cmd).with("sudo host/bin/reboot-host xyz").and_return "pqr\n"
+
+      expect { nx.reboot }.to hop("recover_clock_source")
+      expect(vm_host.reload.last_boot_id).to eq("pqr")
     end
 
     it "reboot updates last_boot_id and hops to verify_hugepages" do
