@@ -276,9 +276,9 @@ module Config
   override :github_ubuntu_2204_arm64_aws_ami_version, "ami-06baea6506a3f0175", string
   override :github_ubuntu_2404_arm64_aws_ami_version, "ami-06e468e3f87a12e3f", string
   override :github_ubuntu_2604_arm64_aws_ami_version, "ami-01e4e92fd3e81ff0c", string
-  override :github_ubuntu_2204_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2204-20261124-0-1", string
-  override :github_ubuntu_2404_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2404-20261124-0-1", string
-  override :github_ubuntu_2604_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2604-20261124-0-1", string
+  override :github_ubuntu_2204_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2204-20261224-1-1", string
+  override :github_ubuntu_2404_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2404-20261224-1-1", string
+  override :github_ubuntu_2604_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2604-20261224-1-1", string
   override :postgres_gce_image_gcp_project_id, "ubicloud-images", string
 
   # Allocator
