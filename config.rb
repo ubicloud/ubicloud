@@ -270,12 +270,12 @@ module Config
   optional :ubicloud_images_r2_access_key, string, clear: true
   optional :ubicloud_images_r2_secret_key, string, clear: true
 
-  override :github_ubuntu_2204_x64_aws_ami_version, "ami-07c382512acb28097", string
-  override :github_ubuntu_2404_x64_aws_ami_version, "ami-04a39b939966cddfe", string
-  override :github_ubuntu_2604_x64_aws_ami_version, "ami-018f829e11b9e9952", string
-  override :github_ubuntu_2204_arm64_aws_ami_version, "ami-0d5dafd38d506fa00", string
-  override :github_ubuntu_2404_arm64_aws_ami_version, "ami-022049c9683cb3351", string
-  override :github_ubuntu_2604_arm64_aws_ami_version, "ami-07050887582e851f6", string
+  override :github_ubuntu_2204_x64_aws_ami_version, "ami-0c44860d708d1a368", string
+  override :github_ubuntu_2404_x64_aws_ami_version, "ami-0c790f20c76386a7a", string
+  override :github_ubuntu_2604_x64_aws_ami_version, "ami-06a9c24508d74f205", string
+  override :github_ubuntu_2204_arm64_aws_ami_version, "ami-06baea6506a3f0175", string
+  override :github_ubuntu_2404_arm64_aws_ami_version, "ami-06e468e3f87a12e3f", string
+  override :github_ubuntu_2604_arm64_aws_ami_version, "ami-01e4e92fd3e81ff0c", string
   override :github_ubuntu_2204_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2204-20261124-0-1", string
   override :github_ubuntu_2404_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2404-20261124-0-1", string
   override :github_ubuntu_2604_x64_gce_image, "projects/ubicloud-images/global/images/github-ubuntu-2604-20261124-0-1", string
