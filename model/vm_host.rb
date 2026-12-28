@@ -347,7 +347,7 @@ class VmHost < Sequel::Model
     provider.api.power_status
   end
 
-  def check_storage_smart(ssh_session, devices)
+  def storage_smart_failure_reason(ssh_session, devices)
     failures = devices.filter_map { |device_name|
       # readlink -f prints the path itself for a missing link
       if device_name.start_with?("disk/by-id/")
@@ -355,15 +355,15 @@ class VmHost < Sequel::Model
         Clog.emit("Storage device is missing", {storage_device_missing: {vm_host_ubid: ubid, device_id:}})
         "storage device #{device_id} is missing"
       elsif device_name.start_with?("nvme")
-        check_nvme_smart(ssh_session, device_name)
+        nvme_smart_failure_reason(ssh_session, device_name)
       else
-        check_non_nvme_smart(ssh_session, device_name)
+        non_nvme_smart_failure_reason(ssh_session, device_name)
       end
     }
     failures.join(", ") unless failures.empty?
   end
 
-  def check_non_nvme_smart(ssh_session, device_name)
+  def non_nvme_smart_failure_reason(ssh_session, device_name)
     command = ["sudo smartctl -j -H /dev/:device_name"]
     command << "-d scsi" if device_name.start_with?("sd")
     command << "| jq .smart_status.passed"
@@ -374,7 +374,7 @@ class VmHost < Sequel::Model
     "#{device_name} failed smartctl check"
   end
 
-  def check_nvme_smart(ssh_session, device_name)
+  def nvme_smart_failure_reason(ssh_session, device_name)
     smart = JSON.parse(ssh_session.exec!("sudo nvme smart-log -o json /dev/:device_name", device_name:))
     cw = Integer(smart["critical_warning"])
     avail_spare = Integer(smart["avail_spare"])
@@ -396,7 +396,7 @@ class VmHost < Sequel::Model
     "#{device_name} failed nvme smart-log check (critical_warning: #{cw}, avail_spare: #{avail_spare}, spare_thresh: #{spare_thresh})"
   end
 
-  def check_storage_read_write(ssh_session, devices, test_file_suffix:)
+  def storage_read_write_failure_reason(ssh_session, devices, test_file_suffix:)
     lsblk_json_info = ssh_session.exec!("lsblk --json")
     devices_with_mount_points = devices.map { |device| SystemParser.get_device_mount_points_from_lsblk_json(lsblk_json_info, device) }
 
@@ -432,7 +432,7 @@ class VmHost < Sequel::Model
     nil
   end
 
-  def check_storage_kernel_logs(ssh_session, devices)
+  def storage_kernel_logs_failure_reason(ssh_session, devices)
     kernel_logs = ssh_session.exec!("sudo journalctl -kS -1min --no-pager")
     return "kernel logs are not readable" unless kernel_logs.exitstatus == 0
 
@@ -443,7 +443,7 @@ class VmHost < Sequel::Model
     "buffer I/O errors on #{error_count.keys.join(", ")} in kernel logs"
   end
 
-  def check_clock_source(ssh_session)
+  def clock_source_failure_reason(ssh_session)
     clock_source = ssh_session.exec!("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").strip
     clock_status = if arch == "arm64"
       clock_source == "arch_sys_counter"
@@ -576,14 +576,14 @@ class VmHost < Sequel::Model
 
   def health_check_failure_reason(ssh_session, test_file_suffix: "monitor")
     device_names = disk_device_names(ssh_session)
-    check_storage_smart(ssh_session, device_names) ||
-      check_storage_read_write(ssh_session, device_names, test_file_suffix:) ||
-      check_storage_kernel_logs(ssh_session, device_names) ||
-      check_clock_source(ssh_session) ||
-      check_systemd_responds(ssh_session)
+    storage_smart_failure_reason(ssh_session, device_names) ||
+      storage_read_write_failure_reason(ssh_session, device_names, test_file_suffix:) ||
+      storage_kernel_logs_failure_reason(ssh_session, device_names) ||
+      clock_source_failure_reason(ssh_session) ||
+      systemd_failure_reason(ssh_session)
   end
 
-  def check_systemd_responds(ssh_session)
+  def systemd_failure_reason(ssh_session)
     return if ssh_session.exec!("timeout 10 sudo systemctl show --property=SystemState --value").exitstatus == 0
 
     Clog.emit("systemd does not respond", {systemd_not_responding: {vm_host_ubid: ubid}})
