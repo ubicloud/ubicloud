@@ -1176,6 +1176,11 @@ RSpec.describe Prog::Vm::HostNexus do
       end
 
       it "hops to recover_clock_source on a bad clock source after an out-of-band reboot" do
+        pool = VmPool.create(size: 1, vm_size: "standard-2", boot_image: "github-ubuntu-2204", location_id: Location::GITHUB_RUNNERS_ID, storage_size_gib: 86)
+        create_vm(vm_host_id: vm_host.id, pool_id: pool.id)
+        installation = GithubInstallation.create(installation_id: 123, project_id: Project.create(name: "customer").id, name: "ubicloud", type: "Organization")
+        GithubRunner.create(installation_id: installation.id, vm_id: create_vm(vm_host_id: vm_host.id).id, location_id: Location::GITHUB_RUNNERS_ID, repository_name: "test-repo", label: "ubicloud-standard-4")
+        GithubRunner.create(installation_id: installation.id, repository_name: "test-repo", label: "ubicloud-standard-4")
         expect(nx).to receive(:get_boot_id).and_return("newboot")
         expect_clock_source(false)
         expect { nx.unavailable }.to hop("recover_clock_source")
@@ -1202,6 +1207,12 @@ RSpec.describe Prog::Vm::HostNexus do
 
       it "naps if reboots did not help before" do
         refresh_frame(nx, new_values: {"clock_source_reboots" => 2})
+        expect(nx).not_to receive(:get_boot_id)
+        expect { nx.unavailable }.to nap(30)
+      end
+
+      it "naps if the host has a VM that is neither a runner nor a pool VM" do
+        create_vm(vm_host_id: vm_host.id)
         expect(nx).not_to receive(:get_boot_id)
         expect { nx.unavailable }.to nap(30)
       end

@@ -736,6 +736,7 @@ TIMER
   def clock_source_recovery_needed?
     return false unless vm_host.location_id == Location::GITHUB_RUNNERS_ID && vm_host.last_boot_id
     return false if clock_source_reboots.to_i >= MAX_CLOCK_SOURCE_REBOOTS
+    return false unless vm_host.vms_dataset.where(pool_id: nil).exclude(id: GithubRunner.exclude(vm_id: nil).select(:vm_id)).empty?
 
     get_boot_id != vm_host.last_boot_id && !vm_host.check_clock_source(sshable.connect)
   rescue
