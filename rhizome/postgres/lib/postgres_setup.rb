@@ -129,6 +129,20 @@ class PostgresSetup
     safe_write_to_file(NEEDRESTART_CONF_PATH, NEEDRESTART_CONF)
   end
 
+  POSTGRES_SERVICE_OVERRIDE = <<~CONF
+    [Service]
+    ExecStartPre=/home/ubi/postgres/bin/configure-hugepages %i
+    ExecStartPost=/bin/sh -c 'v=%i; pgrep -f "^/usr/lib/postgresql/$${v%%-*}/bin/postgres " > /dev/null; [ $$? -ne 1 ]'
+    # Enable cgroup delegation to allow I/O throttling with child cgroups
+    Delegate=yes
+    LimitNOFILE=65536
+  CONF
+
+  def configure_postgres_service
+    r "mkdir -p /etc/systemd/system/postgresql@.service.d"
+    safe_write_to_file("/etc/systemd/system/postgresql@.service.d/override.conf", POSTGRES_SERVICE_OVERRIDE)
+  end
+
   def configure_service_slice
     safe_write_to_file("/etc/systemd/system/system-go_services.slice", <<~SLICE)
       [Slice]

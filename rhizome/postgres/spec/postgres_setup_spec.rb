@@ -305,6 +305,30 @@ RSpec.describe PostgresSetup do
     end
   end
 
+  describe "#configure_postgres_service" do
+    it "writes the override, which fails a start that leaves no postmaster of that version behind" do
+      expect(pg_setup).to receive(:_run_command).with("mkdir -p /etc/systemd/system/postgresql@.service.d").ordered
+      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/systemd/system/postgresql@.service.d/override.conf", <<~CONF).ordered
+        [Service]
+        ExecStartPre=/home/ubi/postgres/bin/configure-hugepages %i
+        ExecStartPost=/bin/sh -c 'v=%i; pgrep -f "^/usr/lib/postgresql/$${v%%-*}/bin/postgres " > /dev/null; [ $$? -ne 1 ]'
+        # Enable cgroup delegation to allow I/O throttling with child cgroups
+        Delegate=yes
+        LimitNOFILE=65536
+      CONF
+
+      pg_setup.configure_postgres_service
+    end
+
+    {"finds a postmaster" => [0, true], "finds none" => [1, false], "cannot look" => [3, true]}.each do |result, (exit_code, success)|
+      it "#{success ? "lets the start go on" : "fails the start"} if pgrep #{result}" do
+        script = PostgresSetup::POSTGRES_SERVICE_OVERRIDE[/^ExecStartPost=\/bin\/sh -c '(.*)'$/, 1].gsub("$$", "$").gsub("%%", "%").sub("%i", "17-main")
+        pgrep = "pgrep() { [ \"$2\" = '^/usr/lib/postgresql/17/bin/postgres ' ] && return #{exit_code}; return 1; }"
+        expect(system("/bin/sh", "-c", "#{pgrep}; #{script}")).to be success
+      end
+    end
+  end
+
   describe "#configure_service_slice" do
     def override_for(svc, lim)
       content = <<~OVERRIDE
