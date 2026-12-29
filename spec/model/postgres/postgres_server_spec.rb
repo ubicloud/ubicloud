@@ -158,6 +158,14 @@ RSpec.describe PostgresServer do
       expect(postgres_server.configure_hash[:configs]).to include(:recovery_target_time, :restore_command)
     end
 
+    it "keeps the fraction of a second in the recovery target" do
+      postgres_server.update(timeline_access: "fetch")
+      resource.update(restore_target: Time.utc(2026, 12, 28, 13, 24, 56, 745123))
+      target = postgres_server.configure_hash[:configs][:recovery_target_time]
+      expect(target).to match(/\A'2026-12-28 \d\d:\d\d:56\.745123 [+-]\d{4}'\z/)
+      expect(Time.parse(target.delete("'"))).to eq(Time.utc(2026, 12, 28, 13, 24, 56, 745123))
+    end
+
     it "omits recovery targets for unarchive: archive tail may sit in unarchived segment" do
       postgres_server.update(timeline_access: "fetch")
       postgres_server.incr_unarchive

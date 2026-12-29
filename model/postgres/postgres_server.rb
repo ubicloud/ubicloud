@@ -156,7 +156,7 @@ class PostgresServer < Sequel::Model
         # unarchive_set? path skips this: archive tail can sit inside an
         # unarchived segment, making a target LSN unreachable. recovery.signal
         # terminates when WAL is exhausted, then promotes.
-        configs[:recovery_target_time] = "'#{resource.restore_target}'"
+        configs[:recovery_target_time] = "'#{resource.restore_target.strftime("%F %T.%6N %z")}'"
       end
 
       if standby? || doing_pitr?
