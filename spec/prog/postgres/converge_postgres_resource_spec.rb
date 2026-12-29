@@ -513,6 +513,35 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.recycle_representative_server }.to hop("provision_servers")
     end
 
+    describe "after an upgrade" do
+      let(:candidate) { create_server(version: pg.target_version, upgrade_candidate: true) }
+
+      before do
+        create_server(is_representative: true, version: "16").strand.update(label: "wait_in_fence")
+        candidate.strand.update(label: "configure")
+      end
+
+      it "waits for the upgraded server instead of going back, and pages if that takes long" do
+        expect { nx.recycle_representative_server }.to nap(5)
+        expect(strand.stack.first["deadline_target"]).to eq("prune_servers")
+      end
+
+      it "switches once the upgraded server is ready" do
+        candidate.strand.update(label: "wait")
+        expect(nx.postgres_resource.representative_server).to receive(:trigger_failover).with(mode: "planned", switch_timeline: false, lockout: false)
+        expect { nx.recycle_representative_server }.to nap(60)
+      end
+
+      it "goes back if the server was not upgraded, or is gone" do
+        candidate.update(version: "16")
+        expect { nx.recycle_representative_server }.to hop("provision_servers")
+
+        fresh = described_class.new(Strand[strand.id])
+        expect(fresh.postgres_resource).to receive(:upgrade_candidate_server).at_least(:once).and_return(nil)
+        expect { fresh.recycle_representative_server }.to hop("provision_servers")
+      end
+    end
+
     it "hops to prune_servers if storage auto-scale was canceled" do
       server = create_server(is_representative: true)
       server.incr_recycle

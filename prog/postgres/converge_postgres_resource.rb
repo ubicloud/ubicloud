@@ -233,6 +233,11 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
         hop_prune_servers
       end
       hop_prune_servers if postgres_resource.storage_auto_scale_canceled_set?
+      # The old primary stays fenced after an upgrade, so the only way is on.
+      if upgraded_candidate_busy?
+        register_deadline("prune_servers", 10 * 60, message: "finish failing over representative server")
+        nap 5
+      end
       hop_provision_servers unless postgres_resource.has_enough_ready_servers?
 
       # Acquire advisory lock to prevent race with cancel_storage_auto_scale
@@ -330,6 +335,10 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
 
   def upgrade_candidate
     @upgrade_candidate ||= postgres_resource.upgrade_candidate_server
+  end
+
+  def upgraded_candidate_busy?
+    upgrading? && upgrade_candidate&.version == postgres_resource.target_version && upgrade_candidate.strand.label != "wait"
   end
 
   # Read replicas skip the in-place upgrade, so they are never upgrading here.
