@@ -31,7 +31,7 @@ class Serializers::PrivateLinkService < Serializers::Base
       nat_cidrs: gcp.nat_subnets.map { it.cidr.to_s },
       private_dns_state: gcp.private_dns_state,
       private_dns_error: gcp.private_dns_error,
-      accept_list: gcp.accept_entries.map { |value, connection_limit| {value:, connection_limit:} },
+      accept_list: gcp.accept_entries.map! { |value, connection_limit| {value:, connection_limit:} },
       approved_endpoints: gcp.approved_endpoints,
       approved_psc_connections: gcp.approved_psc_connections,
       approved_projects: gcp.approved_projects,

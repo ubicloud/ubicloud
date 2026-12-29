@@ -69,7 +69,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   end
 
   def zones
-    @zones ||= private_link_service.location.azs.map { "#{gcp_region}-#{it.az}" }.sort
+    @zones ||= private_link_service.location.azs.map { "#{gcp_region}-#{it.az}" }.sort!
   end
 
   # The servers that carry the guest route: all but the standbys that are
@@ -77,7 +77,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   # state, since it is the target.
   def routed_server_vms
     servers = private_link_service.postgres_resource&.servers || [].freeze
-    servers.reject { !it.is_representative && (it.needs_recycling? || it.destroy_set?) }.map(&:vm)
+    servers.reject { !it.is_representative && (it.needs_recycling? || it.destroy_set?) }.map!(&:vm)
   end
 
   def vm_zone(vm)
@@ -161,10 +161,10 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
 
   def allocate_nat_subnet
     pool = NetAddr::IPv4Net.parse(PSC_NAT_POOL)
-    taken = PrivateLinkServiceGcpNatSubnet.where(gcp_vpc_id: gcp.gcp_vpc_id).select_map(:cidr).map(&:to_s) + (frame["psc_cidr_conflicts"] || [].freeze)
+    taken = PrivateLinkServiceGcpNatSubnet.where(gcp_vpc_id: gcp.gcp_vpc_id).select_map(:cidr).map!(&:to_s) + (frame["psc_cidr_conflicts"] || [].freeze)
     existing = credential.subnetworks_client.list(project: gcp_project_id, region: gcp_region)
       .select { it.network.end_with?("/networks/#{gcp.gcp_vpc.name}") && !it.ip_cidr_range.empty? }
-      .map { NetAddr::IPv4Net.parse(it.ip_cidr_range) }
+      .map! { NetAddr::IPv4Net.parse(it.ip_cidr_range) }
     # The servers' management NIC sits in this range in another VPC, so a
     # NAT subnet there would mix consumer and management addresses.
     existing << NetAddr::IPv4Net.parse(Config.gcp_postgres_mgmt_net4)
@@ -184,7 +184,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
 
     # Only the ports the project allows are opened. They were checked when
     # the service was created; this covers a list changed since.
-    ports = gcp.exposed_ports.map(&:to_s)
+    ports = gcp.exposed_ports.map!(&:to_s)
     refused = private_link_service.ports.map { it.target_port.to_s } - ports
     unless refused.empty?
       Clog.emit("private link service ports not allowed", {private_link_service_ports_refused: {ubid: private_link_service.ubid, refused:, exposed: ports}})
@@ -219,7 +219,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       priority: gcp.firewall_priority + 1,
       direction: "INGRESS",
       action: "allow",
-      src_ip_ranges: gcp.nat_subnets.select(&:created).map { it.cidr.to_s },
+      src_ip_ranges: gcp.nat_subnets.select(&:created).map! { it.cidr.to_s },
       dest_ip_ranges:,
       layer4_configs: [{ip_protocol: "tcp", ports:}],
       target_secure_tags:,
@@ -455,7 +455,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   end
 
   def nat_subnet_urls
-    gcp.nat_subnets_dataset.where(created: true).select_map(:name).map { "#{region_path}/subnetworks/#{it}" }
+    gcp.nat_subnets_dataset.where(created: true).select_map(:name).map! { "#{region_path}/subnetworks/#{it}" }
   end
 
   # Created closed: nothing is accepted until the owner approves a consumer.
@@ -494,7 +494,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   # reconcile_accept_list returns. An entry that is not an endpoint comes
   # out blank, so it never equals the desired list and is replaced.
   def attachment_accept_list(attachment)
-    attachment.consumer_accept_lists.map { PrivateLinkServiceGcpResource.normalize(it.endpoint_url) }.sort
+    attachment.consumer_accept_lists.map { PrivateLinkServiceGcpResource.normalize(it.endpoint_url) }.sort!
   end
 
   # The accept list is always endpoints that are connected right now and
@@ -507,7 +507,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
     as_wanted = attachment.connection_preference == "ACCEPT_MANUAL" &&
       attachment_accept_list(attachment) == accept &&
       attachment.consumer_reject_lists.empty? &&
-      attachment.nat_subnets.map(&normalize).sort == nat_subnet_urls.sort
+      attachment.nat_subnets.map(&normalize).sort! == nat_subnet_urls.sort!
     if as_wanted
       Clog.emit("private link service reconciled", private_link_service)
       hop_wait
@@ -523,9 +523,9 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
         fingerprint: attachment.fingerprint,
         connection_preference: "ACCEPT_MANUAL",
         reconcile_connections: true,
-        consumer_accept_lists: accept.map { V1::ServiceAttachmentConsumerProjectLimit.new(endpoint_url: PrivateLinkServiceGcpResource::COMPUTE_URL_PREFIX + it) },
+        consumer_accept_lists: accept.map! { V1::ServiceAttachmentConsumerProjectLimit.new(endpoint_url: PrivateLinkServiceGcpResource::COMPUTE_URL_PREFIX + it) },
         consumer_reject_lists: [],
-        nat_subnets: nat_subnet_urls.map { PrivateLinkServiceGcpResource::COMPUTE_URL_PREFIX + it },
+        nat_subnets: nat_subnet_urls.map! { PrivateLinkServiceGcpResource::COMPUTE_URL_PREFIX + it },
       ),
     )
     save_gcp_op("service_attachment_config", op_name: op.name, scope: "region", scope_value: gcp_region)

@@ -8,16 +8,31 @@ class PrivateLinkServiceGcpResource < Sequel::Model
   one_to_many :nat_subnets, class: :PrivateLinkServiceGcpNatSubnet, order: :cidr, read_only: true
   one_to_many :allowed_endpoints, class: :PrivateLinkServiceGcpAllowedEndpoint, order: [:position, :id], read_only: true
 
-  plugin :association_dependencies, nat_subnets: :destroy, allowed_endpoints: :destroy
   plugin ResourceMethods, referencing: UBID::TYPE_PRIVATE_LINK_SERVICE
 
   # The ways an owner names consumers and the kind of row each is stored
   # as. A service holds one kind, as a GCP accept list does.
-  CONSUMER_WAYS = {"psc_connection" => "endpoint", "endpoint" => "endpoint", "project" => "project", "network" => "network"}.freeze
+  CONSUMER_WAYS = {
+    "psc_connection" => "endpoint",
+    "endpoint" => "endpoint",
+    "project" => "project",
+    "network" => "network",
+  }.freeze
+  # The columns of an approved row besides its service, kind and position.
+  CONSUMER_COLUMNS = [:psc_connection_id, :value, :connection_limit, :connected, :status, :description].freeze
   COMPUTE_URL_PREFIX = "https://www.googleapis.com/compute/v1/"
   DEFAULT_CONNECTION_LIMIT = 10
-  CONSUMER_LABELS = {"psc_connection" => "PSC connection", "endpoint" => "PSC endpoint", "project" => "project", "network" => "VPC network"}.freeze
-  KIND_LABELS = {"endpoint" => "PSC endpoints and PSC connection IDs", "project" => "projects", "network" => "VPC networks"}.freeze
+  CONSUMER_LABELS = {
+    "psc_connection" => "PSC connection",
+    "endpoint" => "PSC endpoint",
+    "project" => "project",
+    "network" => "VPC network",
+  }.freeze
+  KIND_LABELS = {
+    "endpoint" => "PSC endpoints and PSC connection IDs",
+    "project" => "projects",
+    "network" => "VPC networks",
+  }.freeze
   ENDPOINT_WITH_ID = %r{/forwardingRules/\d+\z}
   PSC_CONNECTION_ID = /\A\d{1,20}\z/
 
@@ -34,7 +49,11 @@ class PrivateLinkServiceGcpResource < Sequel::Model
   # Stored when the row is made and never derived again.
   def self.initial_names(ubid)
     prefix = name_prefix_for(ubid)
-    {health_check_name: "#{prefix}-hc", backend_service_name: "#{prefix}-bs", forwarding_rule_name: "#{prefix}-fr"}
+    {
+      health_check_name: "#{prefix}-hc",
+      backend_service_name: "#{prefix}-bs",
+      forwarding_rule_name: "#{prefix}-fr",
+    }
   end
 
   # The forwarding rule takes every port, so this list is what keeps SSH
@@ -44,7 +63,7 @@ class PrivateLinkServiceGcpResource < Sequel::Model
     ports = project.get_ff_private_link_service_gcp_allowed_ports
     return DEFAULT_ALLOWED_PORTS unless ports.is_a?(Array) && ports.all? { it.is_a?(Integer) && it.between?(1, 65535) }
 
-    ports.uniq.sort
+    ports.uniq.sort!
   end
 
   def exposed_ports
@@ -89,11 +108,11 @@ class PrivateLinkServiceGcpResource < Sequel::Model
 
   # [value, connection limit] of the approved rows that have a value.
   def accept_entries
-    allowed_endpoints.select(&:matched?).map { [it.value, it.connection_limit] }
+    allowed_endpoints.select(&:matched?).map! { [it.value, it.connection_limit] }
   end
 
   def accept_values
-    accept_entries.map(&:first)
+    accept_entries.map!(&:first)
   end
 
   def fetch_service_attachment
@@ -120,15 +139,16 @@ class PrivateLinkServiceGcpResource < Sequel::Model
     end
 
     replaced = allowed_endpoints.select { lists.key?(it.way) }
-    rows = allowed_endpoints.group_by(&:way).transform_values { |list| list.map { it.values.slice(:psc_connection_id, :value, :connection_limit, :connected, :status, :description) } }
+    rows = allowed_endpoints.group_by(&:way).transform_values! { |list| list.map! { it.values.slice(*CONSUMER_COLUMNS) } }
     # PSC connection IDs first: the endpoints are checked against them.
     (CONSUMER_WAYS.keys & lists.keys).each do |way|
       rows[way] = consumer_rows(way, lists[way], rows, keys[way] || "consumer_access")
     end
-    kinds = rows.reject { |_, list| list.empty? }.keys.map { CONSUMER_WAYS[it] }.uniq
+    kinds = rows.filter_map { |way, list| CONSUMER_WAYS[way] unless list.empty? }
+    kinds.uniq!
     if kinds.size > 1
       added = (CONSUMER_WAYS.keys & lists.keys).find { !rows[it].empty? }
-      has = (kinds - [CONSUMER_WAYS[added]]).map { KIND_LABELS[it] }.join(" and ")
+      has = (kinds - [CONSUMER_WAYS[added]]).map! { KIND_LABELS[it] }.join(" and ")
       fail Validation::ValidationFailed.new(keys[added] || "consumer_access" => "A service accepts consumers of one kind: PSC endpoints (by endpoint or PSC connection ID), projects or VPC networks. This one has #{has}, so #{KIND_LABELS[CONSUMER_WAYS[added]]} cannot be added; empty the other lists first, or in the same request")
     end
     if rows.sum { |_, list| list.size } > 5000
@@ -137,13 +157,15 @@ class PrivateLinkServiceGcpResource < Sequel::Model
 
     DB.transaction do
       # The rows carry nothing worth archiving, so skip the destroy hooks.
-      allowed_endpoints_dataset.where(id: replaced.map(&:id)).delete(force: true)
-      # Every row with every column: multi_insert takes the columns of the first.
-      blank = {psc_connection_id: nil, value: nil, connection_limit: nil}
+      allowed_endpoints_dataset.where(id: replaced.map!(&:id)).delete(force: true)
       inserts = lists.keys.flat_map do |way|
-        rows[way].each_with_index.map { |row, position| blank.merge(row, private_link_service_gcp_resource_id: id, kind: CONSUMER_WAYS[way], position:) }
+        kind = CONSUMER_WAYS[way]
+        rows[way].each_with_index.map { |row, position| [id, kind, position, *row.values_at(*CONSUMER_COLUMNS)] }
       end
-      PrivateLinkServiceGcpAllowedEndpoint.multi_insert(inserts)
+      PrivateLinkServiceGcpAllowedEndpoint.import(
+        [:private_link_service_gcp_resource_id, :kind, :position, *CONSUMER_COLUMNS],
+        inserts,
+      )
       associations.delete(:allowed_endpoints)
       private_link_service.incr_update_permissions
     end
@@ -151,7 +173,8 @@ class PrivateLinkServiceGcpResource < Sequel::Model
 
   def consumer_rows(way, entries, rows, key)
     kind = CONSUMER_WAYS.fetch(way)
-    entries = entries.map { |value, *rest| [self.class.normalize(value), *rest] }.reject { |value, *| value.empty? }
+    entries = entries.map { |value, *rest| [self.class.normalize(value), *rest] }
+    entries.reject! { |value, *| value.empty? }
     descriptions = entries.map { it.last.to_s.strip }
     unless descriptions.all? { it.match?(Validation::AWS_VPC_ENDPOINT_DESCRIPTION) }
       fail Validation::ValidationFailed.new(key => "A description is one line of at most 255 printable characters")
@@ -168,8 +191,14 @@ class PrivateLinkServiceGcpResource < Sequel::Model
         fail Validation::ValidationFailed.new(key => "Each PSC connection can be listed once; repeated: #{inputs.tally.select { |_, n| n > 1 }.keys.join(", ")}")
       end
       known = current.to_h { [it[:psc_connection_id], it] }
-      inputs.zip(descriptions).map do |id, description|
-        {psc_connection_id: id, value: known.dig(id, :value), connected: known.dig(id, :connected) || false, status: known.dig(id, :status), description:}
+      inputs.zip(descriptions).map! do |id, description|
+        {
+          psc_connection_id: id,
+          value: known.dig(id, :value),
+          connected: known.dig(id, :connected) || false,
+          status: known.dig(id, :status),
+          description:,
+        }
       end
     when "endpoint"
       unless (by_id = inputs.grep(PSC_CONNECTION_ID)).empty?
@@ -183,13 +212,24 @@ class PrivateLinkServiceGcpResource < Sequel::Model
         fail Validation::ValidationFailed.new(key => "Already approved by PSC connection ID #{by_psc.map { it[:psc_connection_id] }.join(", ")}: #{by_psc.map { it[:value] }.join(", ")}")
       end
       known = current.to_h { [it[:value], it] }
-      inputs.zip(descriptions).map do |value, description|
-        {value:, connected: known.dig(value, :connected) || false, status: known.dig(value, :status), description:}
+      inputs.zip(descriptions).map! do |value, description|
+        {
+          value:,
+          connected: known.dig(value, :connected) || false,
+          status: known.dig(value, :status),
+          description:,
+        }
       end
     else
       known = current.to_h { [it[:value], it] }
-      entries.zip(descriptions).map do |(value, limit, _), description|
-        {value:, connection_limit: limit.to_s.strip.empty? ? DEFAULT_CONNECTION_LIMIT : Integer(limit.to_s, 10, exception: false) || 0, connected: known.dig(value, :connected) || false, status: known.dig(value, :status), description:}
+      entries.zip(descriptions).map! do |(value, limit, _), description|
+        {
+          value:,
+          connection_limit: limit.to_s.strip.empty? ? DEFAULT_CONNECTION_LIMIT : Integer(limit.to_s, 10, exception: false) || 0,
+          connected: known.dig(value, :connected) || false,
+          status: known.dig(value, :status),
+          description:,
+        }
       end
     end
 
@@ -213,9 +253,15 @@ class PrivateLinkServiceGcpResource < Sequel::Model
   def reconcile_accept_list(connected_endpoints)
     connections = connected_endpoints.map do
       endpoint = self.class.normalize(it.endpoint_with_id.empty? ? it.endpoint : it.endpoint_with_id)
-      {psc_connection_id: it.psc_connection_id.to_s, endpoint:, status: it.status.to_s, project: endpoint[%r{\Aprojects/([^/]+)/}, 1], network: self.class.normalize(it.consumer_network)}
+      {
+        psc_connection_id: it.psc_connection_id.to_s,
+        endpoint:,
+        status: it.status.to_s,
+        project: endpoint[%r{\Aprojects/([^/]+)/}, 1],
+        network: self.class.normalize(it.consumer_network),
+      }
     end
-    connections = connections.sort_by { [(it[:status] == "ACCEPTED") ? 0 : 1, it[:psc_connection_id]] }
+    connections.sort_by! { [(it[:status] == "ACCEPTED") ? 0 : 1, it[:psc_connection_id]] }
     taken = allowed_endpoints.filter_map(&:value)
     accepted = []
     allowed_endpoints.each do |row|
@@ -237,31 +283,60 @@ class PrivateLinkServiceGcpResource < Sequel::Model
         changes[:value] = found[:endpoint]
         taken << found[:endpoint]
       end
-      row.update(changes) unless changes.all? { |column, value| row[column] == value }
-      accepted.concat(matches.map { it[:endpoint] })
+      row.update(changes)
+      accepted.concat(matches.map! { it[:endpoint] })
     end
     associations.delete(:allowed_endpoints)
-    accepted.uniq.sort
+    accepted.uniq!
+    accepted.sort!
   end
 
   def approved_endpoints
-    allowed_by("endpoint").map do
-      {endpoint: it.value, connected: it.connected, status: it.status, description: it.description}
+    allowed_by("endpoint").map! do
+      {
+        endpoint: it.value,
+        connected: it.connected,
+        status: it.status,
+        description: it.description,
+      }
     end
   end
 
   def approved_psc_connections
-    allowed_by("psc_connection").map do
-      {psc_connection_id: it.psc_connection_id, state: it.matched? ? "matched" : "unmatched", endpoint: it.value, connected: it.connected, status: it.status, description: it.description}
+    allowed_by("psc_connection").map! do
+      {
+        psc_connection_id: it.psc_connection_id,
+        state: it.matched? ? "matched" : "unmatched",
+        endpoint: it.value,
+        connected: it.connected,
+        status: it.status,
+        description: it.description,
+      }
     end
   end
 
   def approved_projects
-    allowed_by("project").map { {project: it.value, connection_limit: it.connection_limit, connected: it.connected, status: it.status, description: it.description} }
+    allowed_by("project").map! do
+      {
+        project: it.value,
+        connection_limit: it.connection_limit,
+        connected: it.connected,
+        status: it.status,
+        description: it.description,
+      }
+    end
   end
 
   def approved_networks
-    allowed_by("network").map { {network: it.value, connection_limit: it.connection_limit, connected: it.connected, status: it.status, description: it.description} }
+    allowed_by("network").map! do
+      {
+        network: it.value,
+        connection_limit: it.connection_limit,
+        connected: it.connected,
+        status: it.status,
+        description: it.description,
+      }
+    end
   end
 end
 
