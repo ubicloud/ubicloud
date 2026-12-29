@@ -403,7 +403,7 @@ RSpec.describe Clover, "private-link-service" do
           expect(DB[:audit_log].where(ubid_type: "pn", action: "create").count).to eq 1
         end
 
-        it "stores no private DNS name, even for a database whose zone is served" do
+        it "derives the private DNS name from a database whose zone is served" do
           allow(Config).to receive(:postgres_service_project_id).and_return(project.id)
           zone = DnsZone.create(project_id: project.id, name: gcp_pg.hostname_suffix)
           server = DnsServer.create(name: "ns.#{gcp_pg.hostname_suffix}")
@@ -412,9 +412,10 @@ RSpec.describe Clover, "private-link-service" do
 
           post "#{gcp_base}/psc-new", {private_subnet_id: gcp_pg.private_subnet.ubid, postgres_resource_id: gcp_pg.ubid}.to_json
           expect(last_response.status).to eq 200
-          expect(body["private_dns_name"]).to be_nil
-          expect(body["gcp"]).to eq new_gcp_section
-          expect(PrivateLinkService.first(name: "psc-new").private_dns_name).to be_nil
+          private_dns_name = "*.#{gcp_pg.ubid}.private.#{gcp_pg.hostname_suffix}"
+          expect(body["private_dns_name"]).to eq private_dns_name
+          expect(body["gcp"]).to eq new_gcp_section.merge("private_dns_state" => "pending")
+          expect(PrivateLinkService.first(name: "psc-new").private_dns_name).to eq private_dns_name
         end
 
         it "rejects a missing or single-NIC resource, ports GCP cannot serve and a subnet outside the location" do
@@ -509,6 +510,11 @@ RSpec.describe Clover, "private-link-service" do
           get "#{gcp_base}/#{pls.ubid}"
           expect(last_response.status).to eq 200
           expect(body["gcp"]).to include("service_attachment_uri" => attachment, "forwarding_rule_ip" => "10.0.0.9", "private_dns_state" => nil, "private_dns_error" => nil)
+
+          pls.update(private_dns_name: "*.pgubid.private.c0.example.com")
+          get url
+          expect(body["private_dns_name"]).to eq "*.pgubid.private.c0.example.com"
+          expect(body["gcp"]).to include("private_dns_state" => "active", "private_dns_error" => nil)
 
           gcp.allowed_endpoints_dataset.destroy
           approve(0, kind: "project", value: "consumer-project", connection_limit: 3, connected: true, status: "2 accepted", description: "analytics team")

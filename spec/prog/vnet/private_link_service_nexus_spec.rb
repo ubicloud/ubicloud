@@ -168,17 +168,35 @@ RSpec.describe Prog::Vnet::PrivateLinkServiceNexus do
       expect(gcp.nat_subnets).to eq []
     end
 
-    it "stores no private DNS name, even for a resource whose zone is served" do
-      gcp_vpc
+    def serve_zone(pg)
       zone = DnsZone.create(project_id: service_project.id, name: pg.hostname_suffix)
       server = DnsServer.create(name: "ns.#{pg.hostname_suffix}")
       zone.add_dns_server(server)
       server.add_vm(Prog::Vm::Nexus.assemble("k y", project.id, name: "dns-vm").subject)
+    end
 
-      expect(PrivateLinkService.default_private_dns_name(pg)).to eq pg.cert_private_hostname
+    it "derives the private DNS name from a resource with v3 hostnames whose zone is served" do
+      gcp_vpc
+      serve_zone(pg)
+
+      pls = assemble_gcp(pg).subject
+      expect(pls.private_dns_name).to eq "*.#{pg.ubid}.private.#{pg.hostname_suffix}"
+      gcp = pls.private_link_service_gcp_resource
+      expect(gcp.domain_names).to eq ["#{pg.ubid}.private.#{pg.hostname_suffix}."]
+      expect(gcp.private_dns_state).to eq "pending"
+    end
+
+    it "stores no private DNS name for a resource with v2 hostnames, even when its zone is served" do
+      gcp_vpc
+      pg.update(hostname_version: "v2")
+      serve_zone(pg)
+
+      expect(PrivateLinkService.default_private_dns_name(pg)).to eq "private.#{pg.name}.#{pg.ubid}.#{pg.hostname_suffix}"
       pls = assemble_gcp(pg).subject
       expect(pls.private_dns_name).to be_nil
-      expect(pls.private_link_service_gcp_resource.private_dns_state).to be_nil
+      gcp = pls.private_link_service_gcp_resource
+      expect(gcp.domain_names).to eq []
+      expect(gcp.private_dns_state).to be_nil
     end
 
     it "needs a PostgreSQL resource" do

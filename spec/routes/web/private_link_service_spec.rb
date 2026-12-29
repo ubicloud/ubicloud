@@ -815,9 +815,15 @@ RSpec.describe Clover, "private link service" do
         expect(page).to have_no_field("private_dns_name")
       end
 
-      it "shows private DNS as not available yet on the overview" do
+      it "shows the private DNS domain and its records on the overview, or none without a private DNS name" do
         visit "#{project.path}#{pls.path}"
-        expect(page).to have_content "Private DNS Domain Not available yet"
+        expect(page).to have_content "Private DNS Domain None"
+        expect(page).to have_content "Private DNS Records None"
+
+        pls.update(private_dns_name: "*.pgubid.private.c0.example.com")
+        visit "#{project.path}#{pls.path}"
+        expect(page).to have_css(".copyable-content[data-content='pgubid.private.c0.example.com']")
+        expect(page).to have_content "Private DNS Records <endpoint name>.pgubid.private.c0.example.com, one for each consumer endpoint"
       end
 
       it "shows an endpoint approved by PSC connection ID in the PSC endpoints view, read-only and with a note" do
@@ -1115,11 +1121,11 @@ RSpec.describe Clover, "private link service" do
           expect(page).to have_content "Service Attachment Provisioning"
           expect(page).to have_content "Forwarding Rule IP Provisioning"
           expect(page).to have_content "PSC NAT Subnets None"
-          expect(page).to have_content "Private DNS Domain Not available yet"
+          expect(page).to have_content "Private DNS Domain None"
           expect(page).to have_content "Accepted Consumers None (service is closed)"
         end
 
-        it "stores no private DNS name, even for a resource whose zone is served and with one posted" do
+        it "derives the private DNS name from a resource whose zone is served, whatever name is posted" do
           allow(Config).to receive(:postgres_service_project_id).and_return(project.id)
           pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
           zone = DnsZone.create(project_id: project.id, name: pg.hostname_suffix)
@@ -1129,7 +1135,7 @@ RSpec.describe Clover, "private link service" do
 
           post_gcp_create(postgres_resource_id: pg.ubid, private_dns_name: "us-central1.p.example.com")
           expect(page.status_code).to eq 302
-          expect(PrivateLinkService.first(name: "psc-new").private_dns_name).to be_nil
+          expect(PrivateLinkService.first(name: "psc-new").private_dns_name).to eq "*.#{pg.ubid}.private.#{pg.hostname_suffix}"
         end
 
         it "rejects a missing, malformed, AWS or unauthorized PostgreSQL resource" do

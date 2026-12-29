@@ -99,11 +99,18 @@ class PrivateLinkServiceGcpResource < Sequel::Model
     service_attachment_uri&.split("/")&.last || "psc-#{ubid}"
   end
 
-  # Private DNS is not implemented on GCP yet: a service has no private DNS
-  # name and its attachment no domain. The API already returns this state
-  # and the private_dns_error column, both null until it is.
+  # The service attachment's DNS domain, as GCP takes it. GCP adds the
+  # record <endpoint name>.<domain> for each consumer endpoint.
+  def domain_names
+    domain = private_link_service.private_dns_domain
+    domain ? ["#{domain}."] : []
+  end
+
+  # nil for a service without a private DNS name.
   def private_dns_state
-    nil
+    return unless private_link_service.private_dns_name
+
+    service_attachment_uri ? "active" : "pending"
   end
 
   # [value, connection limit] of the approved rows that have a value.

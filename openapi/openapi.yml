@@ -4692,7 +4692,7 @@ components:
             - ipv6
             - dual
         private_dns_name:
-          description: On AWS, derived from the attached database's private hostname and never user-set. Always null on GCP, where private DNS is not available yet
+          description: Derived from the attached database's private hostname and never user-set. On GCP only a database with v3 hostnames gets one. Without its wildcard label it is the DNS domain of the service attachment, under which GCP adds a record named after each consumer endpoint in the consumer's VPC
           type: string
           nullable: true
         private_hostname:
@@ -4769,7 +4769,7 @@ components:
           items:
             type: string
         private_dns_state:
-          description: Reserved. Private DNS is not available on GCP yet, so this is always null
+          description: Null for a service without a private DNS name. Otherwise pending until the service attachment exists, then active. The failed state is reserved
           type: string
           enum:
             - pending
@@ -4777,7 +4777,7 @@ components:
             - failed
           nullable: true
         private_dns_error:
-          description: Reserved. Private DNS is not available on GCP yet, so this is always null
+          description: Reserved, always null
           type: string
           nullable: true
         accept_list:

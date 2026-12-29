@@ -149,11 +149,18 @@ RSpec.describe PrivateLinkServiceGcpResource do
   end
 
   describe "private DNS" do
-    it "is a stub: no state, whatever the service's name or the stored error" do
+    it "has no domain and no state for a service without a private DNS name" do
+      expect(gcp.domain_names).to eq []
       expect(gcp.private_dns_state).to be_nil
-      pls.update(private_dns_name: "*.us-central1.p.example.com")
-      gcp.update(private_dns_error: "Domain is not verified")
-      expect(gcp.private_dns_state).to be_nil
+    end
+
+    it "gives the attachment the domain of the service's private DNS name and is active once the attachment exists" do
+      pls.update(private_dns_name: "*.pgubid.private.c0.example.com")
+      expect(gcp.domain_names).to eq ["pgubid.private.c0.example.com."]
+      expect(gcp.private_dns_state).to eq "pending"
+
+      gcp.update(service_attachment_uri: "projects/test-gcp-project/regions/us-central1/serviceAttachments/psc-1")
+      expect(gcp.private_dns_state).to eq "active"
     end
   end
 

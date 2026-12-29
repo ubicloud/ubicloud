@@ -25,8 +25,8 @@ class Prog::Vnet::PrivateLinkServiceNexus < Prog::Base
       elsif location.gcp?
         validate_gcp(ps, pg, ports)
         ip_address_type = "dual"
-        # Private DNS is not implemented on GCP yet, so no name is stored.
-        private_dns_name = nil
+        # Only v3 hostnames have a private domain apart from the public names.
+        private_dns_name = PrivateLinkService.default_private_dns_name(pg) if pg.hostname_version == "v3"
       else
         fail "Private link services are only supported on AWS and GCP"
       end

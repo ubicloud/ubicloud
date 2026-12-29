@@ -1,6 +1,7 @@
 <%# locals: (pls:) %>
 
-<% gcp = pls.private_link_service_gcp_resource %>
+<% gcp = pls.private_link_service_gcp_resource
+dns_domain = pls.private_dns_domain %>
 
 <div>
   <h3 class="text-base font-semibold leading-6 text-gray-900 pb-2" id="gcp-psc-heading">GCP Private Service Connect</h3>
@@ -9,7 +10,8 @@
     ["Service Attachment", gcp.service_attachment_uri || "Provisioning", { copyable: !gcp.service_attachment_uri.nil? }],
     ["Forwarding Rule IP", gcp.forwarding_rule_ip&.to_s || "Provisioning"],
     ["PSC NAT Subnets", gcp.nat_subnets.empty? ? "None" : gcp.nat_subnets.map { it.cidr.to_s }.join(", ")],
-    ["Private DNS Domain", "Not available yet"],
+    ["Private DNS Domain", dns_domain || "None", { copyable: !dns_domain.nil? }],
+    ["Private DNS Records", dns_domain ? "<endpoint name>.#{dns_domain}, one for each consumer endpoint" : "None"],
     ["Accepted Consumers", gcp.accept_values.empty? ? "None (service is closed)" : gcp.accept_values.join(", ")],
     ["Consumers", "IPv4 and IPv6 endpoints"]
   ]) %>

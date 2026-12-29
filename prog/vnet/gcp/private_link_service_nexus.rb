@@ -499,6 +499,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
         target_service: "#{region_path}/forwardingRules/#{gcp.forwarding_rule_name}",
         enable_proxy_protocol: false,
         reconcile_connections: true,
+        domain_names: gcp.domain_names,
       ),
     )
     save_gcp_op("service_attachment", op_name: op.name, scope: "region", scope_value: gcp_region)
@@ -542,7 +543,8 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
     end
 
     # The client sends every list of the message, empty ones too, which
-    # is what empties the accept and reject lists.
+    # is what empties the accept and reject lists. The domain cannot
+    # change, so it goes back as GCP has it.
     op = credential.service_attachments_client.patch(
       project: gcp_project_id,
       region: gcp_region,
@@ -554,6 +556,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
         consumer_accept_lists: accept.map! { V1::ServiceAttachmentConsumerProjectLimit.new(endpoint_url: PrivateLinkServiceGcpResource::COMPUTE_URL_PREFIX + it) },
         consumer_reject_lists: [],
         nat_subnets: nat_subnet_urls.map! { PrivateLinkServiceGcpResource::COMPUTE_URL_PREFIX + it },
+        domain_names: attachment.domain_names.to_a,
       ),
     )
     save_gcp_op("service_attachment_config", op_name: op.name, scope: "region", scope_value: gcp_region)

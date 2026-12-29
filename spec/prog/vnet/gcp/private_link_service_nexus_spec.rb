@@ -172,7 +172,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
     )
   end
 
-  def attachment(accept: [], connected: [], nat_subnets: gcp.nat_subnets.select(&:created).map(&:name), preference: "ACCEPT_MANUAL", reject: [])
+  def attachment(accept: [], connected: [], nat_subnets: gcp.nat_subnets.select(&:created).map(&:name), preference: "ACCEPT_MANUAL", reject: [], domain_names: [])
     v1::ServiceAttachment.new(
       name: sa_name,
       fingerprint: "fp-1",
@@ -181,6 +181,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       consumer_reject_lists: reject,
       connected_endpoints: connected,
       nat_subnets: nat_subnets.map { "#{compute_url}#{region_path}/subnetworks/#{it}" },
+      domain_names:,
     )
   end
 
@@ -705,7 +706,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
   describe "#ensure_service_attachment" do
     let(:sa_uri) { "#{region_path}/serviceAttachments/#{sa_name}" }
 
-    def expect_insert
+    def expect_insert(domain_names: [])
       expect(service_attachments_client).to receive(:insert).with(
         project: gcp_project,
         region:,
@@ -716,6 +717,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
           target_service: "#{region_path}/forwardingRules/#{prefix}-fr",
           enable_proxy_protocol: false,
           reconcile_connections: true,
+          domain_names:,
         ),
       )
     end
@@ -732,6 +734,14 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       expect { nx.ensure_service_attachment }.to hop("wait_service_attachment")
       expect(frame_value(nx, "service_attachment")).to eq(region_op_frame)
       expect(gcp.service_attachment_uri).to be_nil
+    end
+
+    it "creates the attachment with the DNS domain of a service that has a private DNS name" do
+      pls.update(private_dns_name: "*.pgubid.private.c0.example.com")
+      expect_attachment_get(not_found)
+      expect_insert(domain_names: ["pgubid.private.c0.example.com."]).and_return(started_op)
+
+      expect { nx.ensure_service_attachment }.to hop("wait_service_attachment")
     end
 
     it "stores the URI of an attachment that exists" do
@@ -752,7 +762,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
   describe "#ensure_service_attachment_config" do
     let(:nat_url) { "#{region_path}/subnetworks/#{prefix}-nat-100-64-0-0-25" }
 
-    def expect_patch(accept: [], nat_subnets: [nat_url])
+    def expect_patch(accept: [], nat_subnets: [nat_url], domain_names: [])
       expect(service_attachments_client).to receive(:patch).with(
         project: gcp_project,
         region:,
@@ -763,6 +773,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
           reconcile_connections: true,
           consumer_accept_lists: accept.map { v1::ServiceAttachmentConsumerProjectLimit.new(endpoint_url: compute_url + it) },
           nat_subnets: nat_subnets.map { compute_url + it },
+          domain_names:,
         ),
       )
     end
@@ -816,6 +827,14 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       nat_subnet("100.64.0.128/25")
       expect_attachment_get(attachment(nat_subnets: ["#{prefix}-nat-100-64-0-0-25"]))
       expect_patch(nat_subnets: [nat_url, "#{region_path}/subnetworks/#{prefix}-nat-100-64-0-128-25"]).and_return(started_op)
+
+      expect { nx.ensure_service_attachment_config }.to hop("wait_service_attachment_config")
+    end
+
+    it "sends the DNS domain back as the attachment has it" do
+      domain_names = ["pgubid.private.c0.example.com."]
+      expect_attachment_get(attachment(preference: "ACCEPT_AUTOMATIC", domain_names:))
+      expect_patch(domain_names:).and_return(started_op)
 
       expect { nx.ensure_service_attachment_config }.to hop("wait_service_attachment_config")
     end
