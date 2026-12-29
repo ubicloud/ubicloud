@@ -1,3 +1,6 @@
+<% if @pls.location.provider == "gcp" %>
+  <%== part("networking/private_link_service/gcp/connections", pls: @pls) %>
+<% else %>
 <% edit_perm = has_permission?("PrivateLinkService:edit", @pls.id)
 allowed = @pls.private_link_service_aws_resource.allowed_endpoints %>
 
@@ -69,3 +72,4 @@ allowed = @pls.private_link_service_aws_resource.allowed_endpoints %>
     </div>
   </div>
 </section>
+<% end %>

@@ -1,0 +1,187 @@
+<%# locals: (pls:) %>
+
+<% gcp = pls.private_link_service_gcp_resource
+edit_perm = has_permission?("PrivateLinkService:edit", pls.id)
+input_class = "block w-full rounded-md border-0 py-1.5 shadow-sm ring-1 ring-inset text-sm sm:leading-6 text-gray-900 ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-orange-600"
+# The kind in use locks the editors of the other kinds, here and, as the
+# owner types, in app.js.
+active_kind = gcp.consumer_kind
+# One row editor per way of approving; a service accepts one kind of
+# consumer, and the two PSC ways are the same kind.
+# Columns: [form field, column label, placeholder, key in rows, width]
+editors = [
+  {
+    type: "psc_connection",
+    kind: "endpoint",
+    id: "psc-connection",
+    title: "PSC connection IDs",
+    help: "The PSC connection ID the consumer sees on its endpoint. The ID is saved as given and matched in the background to the connection with that ID, whose endpoint is then accepted.",
+    columns: [
+      ["psc_connection_ids", "PSC connection ID", "123456789012345678", :psc_connection_id, "w-full font-mono"],
+      ["psc_connection_descriptions", "Description", "Analytics team, production VPC", :description, "w-full"]
+    ],
+    rows: gcp.approved_psc_connections
+  },
+  {
+    type: "endpoint",
+    kind: "endpoint",
+    id: "endpoint",
+    title: "PSC endpoints",
+    help: "The endpoint itself, by ID: projects/<project>/regions/<region>/forwardingRules/<endpoint ID> (its selfLinkWithId). It can be listed before it exists and is accepted once it connects.",
+    columns: [
+      ["endpoints", "Endpoint", "projects/my-project/regions/us-east4/forwardingRules/1234567890", :endpoint, "w-full font-mono"],
+      ["endpoint_descriptions", "Description", "Analytics team, production VPC", :description, "w-full"]
+    ],
+    # Endpoints found from approved PSC connection IDs: shown, not edited here.
+    derived: gcp.approved_psc_connections.select { it[:endpoint] },
+    rows: gcp.approved_endpoints
+  },
+  {
+    type: "project",
+    kind: "project",
+    id: "project",
+    title: "Projects",
+    help: "Endpoints in an approved project are accepted as they connect, up to the connection limit per project. Give the project ID, not its number.",
+    columns: [
+      ["project_ids", "Project ID", "my-project", :project, "w-full font-mono"],
+      ["project_connection_limits", "Connection limit", "10", :connection_limit, "w-40"],
+      ["project_descriptions", "Description", "Analytics team", :description, "w-full"]
+    ],
+    rows: gcp.approved_projects
+  },
+  {
+    type: "network",
+    kind: "network",
+    id: "network",
+    title: "VPC networks",
+    help: "Any endpoint in an approved VPC network is accepted, up to the connection limit per network.",
+    columns: [
+      ["network_urls", "VPC network", "projects/my-project/global/networks/my-vpc", :network, "w-full font-mono"],
+      ["network_connection_limits", "Connection limit", "10", :connection_limit, "w-40"],
+      ["network_descriptions", "Description", "Analytics team", :description, "w-full"]
+    ],
+    rows: gcp.approved_networks
+  }
+]
+approved = editors.reject { it[:rows].empty? } %>
+
+<div class="p-6 space-y-6">
+  <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
+    <div class="px-4 py-5 sm:p-6 space-y-4">
+      <h3 class="text-base font-semibold leading-6 text-gray-900">Consumer access</h3>
+
+      <p class="text-sm text-gray-500">
+        Nothing is approved automatically. Consumers create a Private Service Connect endpoint to
+        <span class="font-mono"><%= gcp.service_attachment_uri || "the service attachment" %></span>.
+        A service accepts consumers of one kind: PSC endpoints (named by endpoint, by PSC connection ID, or both), or
+        projects, or VPC networks. The kinds cannot be mixed, so while one has entries the others are greyed out;
+        remove every entry of a kind to use another. Applying accepts only the consumers listed; any other connection
+        drops to pending. An entry that matches no connection is kept and accepts nothing. The description is your own
+        note on an entry, such as which team it belongs to.
+      </p>
+
+      <% if edit_perm %>
+        <% form(action: "#{path(pls)}/consumer-access", method: :post, id: "form-private-link-service-consumer-access") do %>
+          <div class="space-y-4">
+            <% editors.each do |editor| %>
+              <% locked = !active_kind.nil? && active_kind != editor[:kind] %>
+              <div class="space-y-2 <%= "opacity-50" if locked %>" id="pl-consumer-section-<%= editor[:id] %>" data-consumer-kind="<%= editor[:kind] %>">
+                <h4 class="text-sm font-semibold leading-6 text-gray-900"><%= editor[:title] %></h4>
+
+                <p class="text-sm text-gray-500"><%= editor[:help] %></p>
+
+                <div class="flex gap-2 text-sm font-medium leading-6">
+                  <% editor[:columns].each do |_, column_label, _, _, width| %>
+                    <span class="<%= width.split.first %>"><%= column_label %></span>
+                  <% end %>
+                  <span class="w-24 shrink-0">Connected</span>
+                  <span class="w-32 shrink-0">Status</span>
+                  <span class="w-24"></span>
+                </div>
+
+                <div id="pl-consumer-rows-<%= editor[:id] %>" class="space-y-2" data-multi-input>
+                  <% (editor[:rows].empty? ? [{}] : editor[:rows]).each do |row| %>
+                    <div class="flex gap-2 multi-input-row">
+                      <% editor[:columns].each do |field, column_label, placeholder, key, width| %>
+                        <input
+                          type="text"
+                          name="<%= field %>[]"
+                          value="<%= row[key] %>"
+                          placeholder="<%= placeholder %>"
+                          aria-label="<%= column_label %>"
+                          class="<%= input_class %> <%= width %>"
+                          <%= "disabled" if locked %>
+                        >
+                      <% end %>
+
+                      <%# Read-only: set by the background reconcile, never posted. %>
+                      <span class="w-24 shrink-0 self-center text-sm <%= row[:connected] ? "text-green-700" : "text-gray-500" %>" data-multi-input-readonly><%= row.empty? ? "" : (row[:connected] ? "Yes" : "No") %></span>
+                      <span class="w-32 shrink-0 self-center text-sm text-gray-700" data-multi-input-readonly><%= row[:status] %></span>
+
+                      <%== part("components/button", text: "Remove", type: "danger", extra_class: "remove-multi-input", attributes: {"type" => "button", "disabled" => ("disabled" if locked)}) %>
+                    </div>
+                  <% end %>
+                </div>
+
+                <% unless editor[:derived].to_a.empty? %>
+                  <div id="pl-endpoints-by-psc-connection" class="rounded-md bg-gray-50 px-3 py-2 space-y-1">
+                    <p class="text-sm text-gray-700">
+                      Approved by PSC connection ID. These endpoints were found from the approved PSC connection IDs, so
+                      they cannot be changed here; manage them under PSC connection IDs.
+                    </p>
+
+                    <ul class="text-sm text-gray-900 space-y-1">
+                      <% editor[:derived].each do |row| %>
+                        <li>
+                          <span class="font-mono break-all"><%= row[:endpoint] %></span>
+                          <span class="text-gray-500">
+                            - approved as PSC connection ID <span class="font-mono"><%= row[:psc_connection_id] %></span><%= ", #{row[:status]}" if row[:status] %><%= " - #{row[:description]}" unless row[:description].empty? %>
+                          </span>
+                        </li>
+                      <% end %>
+                    </ul>
+                  </div>
+                <% end %>
+
+                <%== part("components/button", text: "Add another", extra_class: "add-multi-input", attributes: {"type" => "button", "data-target" => "#pl-consumer-rows-#{editor[:id]}", "disabled" => ("disabled" if locked)}) %>
+              </div>
+            <% end %>
+
+            <% if (error = flash.dig("errors", "consumer_access")) %>
+              <%== part("components/form/error", name: "consumer_access", error:) %>
+            <% end %>
+
+            <div class="flex justify-end">
+              <%== part("components/form/submit_button", text: "Apply") %>
+            </div>
+          </div>
+        <% end %>
+      <% elsif approved.empty? %>
+        <p class="text-sm text-gray-500">No consumer approved yet.</p>
+      <% else %>
+        <% approved.each do |editor| %>
+          <div>
+            <h4 class="text-sm font-semibold leading-6 text-gray-900"><%= editor[:title] %></h4>
+
+            <ul class="text-sm text-gray-900 space-y-1">
+              <% editor[:rows].each do |row| %>
+                <% value = row[editor[:columns].first[3]] %>
+                <li id="pl-approved-<%= value.tr("/", "-") %>">
+                  <span class="font-mono"><%= value %></span><%= " (endpoint #{row[:endpoint]})" if editor[:id] == "psc-connection" && row[:endpoint] %><%= row[:connected] ? " (connected#{", #{row[:status]}" if row[:status]})" : " (not connected)" %><%= " (limit #{row[:connection_limit]})" if row[:connection_limit] %><%= " - #{row[:description]}" unless row[:description].empty? %>
+                </li>
+              <% end %>
+            </ul>
+          </div>
+        <% end %>
+      <% end %>
+    </div>
+  </div>
+
+  <% if edit_perm %>
+    <% form(action: "#{path(pls)}/refresh-connections", method: :post, id: "form-private-link-service-refresh-connections") do %>
+      <div class="flex justify-end">
+        <%== part("components/form/submit_button", text: "Check connections now") %>
+      </div>
+    <% end %>
+  <% end %>
+</div>

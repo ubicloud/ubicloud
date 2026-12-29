@@ -9,7 +9,7 @@
 <%== part("components/table",
   title: "Approved Consumer Endpoints",
   table_class: "private-link-service-allowed-endpoints-table",
-  data: obj.private_link_service_aws_resource.allowed_endpoints.map do |e|
+  data: (obj.private_link_service_aws_resource&.allowed_endpoints || []).map do |e|
     {
       "VPC Endpoint" => e.vpc_endpoint_id,
       "Description" => e.description

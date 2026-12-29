@@ -13,7 +13,7 @@ create_link = "#{@project.path}/private-link-service/#{@provider}/create"
         [
           [pls.name, {link: path(pls)}],
           pls.private_subnet.name,
-          (service_name = pls.private_link_service_aws_resource.service_name) ? [service_name, {copyable: true}] : "Provisioning",
+          (service_name = (@provider == "gcp") ? pls.private_link_service_gcp_resource.service_attachment_uri : pls.private_link_service_aws_resource.service_name) ? [service_name, {copyable: true}] : "Provisioning",
           pls.postgres_resource&.name || "None",
           ["ps_state_label", {component: {state: pls.display_state}}]
         ],

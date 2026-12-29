@@ -2447,6 +2447,30 @@ paths:
                       type: array
                       items:
                         type: string
+                gcp:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    approved_endpoints:
+                      description: Accept consumers by PSC endpoint. The full list of endpoints to accept by their ID path; an endpoint can be listed before it exists and is accepted, in the background, once it connects; one that never connects is ignored. Replaces this list only; the other approved_ lists are unchanged unless the request gives them too. A service accepts one kind of consumer, either endpoints (approved_endpoints and approved_psc_connections, which may be used together), or projects, or networks; a request that would leave entries of two kinds is refused, so to change kind give the lists of the old kind as empty arrays in the same request
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedEndpointSettings'
+                    approved_psc_connections:
+                      description: Accept consumers by PSC connection ID. The full list of PSC connection IDs to accept; the IDs are stored as given and matched in the background to the service attachment's connections, so every new ID is returned in the unmatched state at first. Once a connection with that ID is found its endpoint is stored and accepted, and the ID is not looked up again. An ID that matches no connection is not an error and stays unmatched, accepting nothing. Replaces this list only; the other approved_ lists are unchanged unless the request gives them too. A service accepts one kind of consumer, either endpoints (approved_endpoints and approved_psc_connections, which may be used together), or projects, or networks; a request that would leave entries of two kinds is refused, so to change kind give the lists of the old kind as empty arrays in the same request
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedPscConnectionSettings'
+                    approved_projects:
+                      description: Accept consumers by project. The full list of projects whose endpoints are accepted. Replaces this list only; the other approved_ lists are unchanged unless the request gives them too. A service accepts one kind of consumer, either endpoints (approved_endpoints and approved_psc_connections, which may be used together), or projects, or networks; a request that would leave entries of two kinds is refused, so to change kind give the lists of the old kind as empty arrays in the same request
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedProject'
+                    approved_networks:
+                      description: Accept consumers by VPC network. The full list of networks whose endpoints are accepted. Replaces this list only; the other approved_ lists are unchanged unless the request gives them too. A service accepts one kind of consumer, either endpoints (approved_endpoints and approved_psc_connections, which may be used together), or projects, or networks; a request that would leave entries of two kinds is refused, so to change kind give the lists of the old kind as empty arrays in the same request
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedNetwork'
               additionalProperties: false
       responses:
         '200':
@@ -4602,7 +4626,7 @@ components:
         - type
         - url
     PostgresPrivateLinkServiceCreate:
-      description: Neutral settings at the top level; everything provider-shaped under the provider's key, matching the response. The subnet is the database's.
+      description: Neutral settings at the top level; everything provider-shaped under the provider's key, matching the response. The subnet is the database's. In an AWS location aws is required; in a GCP location there is no provider section.
       type: object
       properties:
         name:
@@ -4629,7 +4653,6 @@ components:
       additionalProperties: false
       required:
         - name
-        - aws
     PrivateLinkService:
       type: object
       properties:
@@ -4669,7 +4692,7 @@ components:
             - ipv6
             - dual
         private_dns_name:
-          description: Derived from the attached database's private hostname; never user-set
+          description: On AWS, derived from the attached database's private hostname and never user-set. Always null on GCP, where private DNS is not available yet
           type: string
           nullable: true
         private_hostname:
@@ -4678,6 +4701,8 @@ components:
           nullable: true
         aws:
           $ref: '#/components/schemas/PrivateLinkServiceAws'
+        gcp:
+          $ref: '#/components/schemas/PrivateLinkServiceGcp'
       additionalProperties: false
       required:
         - id
@@ -4728,6 +4753,222 @@ components:
         - allowed_vpc_endpoints
         - registered_target_ips
         - private_dns_verification_state
+    PrivateLinkServiceGcp:
+      description: GCP Private Service Connect state of the service
+      type: object
+      properties:
+        service_attachment_uri:
+          description: The projects/.../serviceAttachments/... path consumers point their endpoint at
+          type: string
+          nullable: true
+        forwarding_rule_ip:
+          type: string
+          nullable: true
+        nat_cidrs:
+          type: array
+          items:
+            type: string
+        private_dns_state:
+          description: Reserved. Private DNS is not available on GCP yet, so this is always null
+          type: string
+          enum:
+            - pending
+            - active
+            - failed
+          nullable: true
+        private_dns_error:
+          description: Reserved. Private DNS is not available on GCP yet, so this is always null
+          type: string
+          nullable: true
+        accept_list:
+          type: array
+          items:
+            type: object
+            properties:
+              value:
+                type: string
+              connection_limit:
+                description: Set for a project or network; null for an endpoint, which has no limit
+                type: integer
+                nullable: true
+            additionalProperties: false
+            required:
+              - value
+              - connection_limit
+        approved_endpoints:
+          description: PSC endpoints approved as endpoints, with the owner's note on each
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedEndpoint'
+        approved_psc_connections:
+          description: PSC connection IDs approved, each with its state, the endpoint it matched and the owner's note
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedPscConnection'
+        approved_projects:
+          description: Accepted projects
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedProject'
+        approved_networks:
+          description: Accepted VPC networks
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivateLinkServiceGcpApprovedNetwork'
+      additionalProperties: false
+      required:
+        - service_attachment_uri
+        - forwarding_rule_ip
+        - nat_cidrs
+        - private_dns_state
+        - private_dns_error
+        - accept_list
+        - approved_endpoints
+        - approved_psc_connections
+        - approved_projects
+        - approved_networks
+    PrivateLinkServiceGcpApprovedEndpoint:
+      description: An accepted PSC endpoint, with the owner's note on it
+      type: object
+      properties:
+        endpoint:
+          description: The consumer endpoint by ID, projects/<project>/regions/<region>/forwardingRules/<endpoint ID>
+          type: string
+        connected:
+          description: Read-only. Whether the endpoint was among the service's connections when last checked in the background; never set by a request
+          type: boolean
+          readOnly: true
+        status:
+          description: Read-only. The status of the endpoint's connection at GCP (such as PENDING or ACCEPTED) when last checked in the background; null if the endpoint was not connected
+          type: string
+          nullable: true
+          readOnly: true
+        description:
+          description: Free text for the owner, such as which team or VPC the endpoint belongs to; empty by default
+          type: string
+      additionalProperties: false
+      required:
+        - endpoint
+        - connected
+        - status
+        - description
+    PrivateLinkServiceGcpApprovedNetwork:
+      description: A VPC network whose endpoints are accepted, with the owner's note on it
+      type: object
+      properties:
+        network:
+          description: projects/<project>/global/networks/<network>
+          type: string
+        connection_limit:
+          description: Endpoints accepted from this network; 10 when left out
+          type: integer
+          maximum: 1000
+          minimum: 1
+        connected:
+          description: Read-only. Whether a connection matched this entry when last checked in the background; set in the background, never by a request
+          type: boolean
+          readOnly: true
+        status:
+          description: Read-only. How many connections this entry accepted when last checked in the background, such as "2 accepted"; null if none
+          type: string
+          nullable: true
+          readOnly: true
+        description:
+          description: Free text for the owner; empty by default
+          type: string
+      additionalProperties: false
+      required:
+        - network
+    PrivateLinkServiceGcpApprovedProject:
+      description: A project whose endpoints are accepted, with the owner's note on it
+      type: object
+      properties:
+        project:
+          description: Project ID; a project number is not accepted, since connections are matched by the project ID in the endpoint's path
+          type: string
+        connection_limit:
+          description: Endpoints accepted from this project; 10 when left out
+          type: integer
+          maximum: 1000
+          minimum: 1
+        connected:
+          description: Read-only. Whether a connection matched this entry when last checked in the background; set in the background, never by a request
+          type: boolean
+          readOnly: true
+        status:
+          description: Read-only. How many connections this entry accepted when last checked in the background, such as "2 accepted"; null if none
+          type: string
+          nullable: true
+          readOnly: true
+        description:
+          description: Free text for the owner; empty by default
+          type: string
+      additionalProperties: false
+      required:
+        - project
+    PrivateLinkServiceGcpApprovedEndpointSettings:
+      description: A PSC endpoint to accept, with the owner's note on it
+      type: object
+      properties:
+        endpoint:
+          description: projects/<project>/regions/<region>/forwardingRules/<endpoint ID>, the endpoint's selfLinkWithId. It can be listed before it exists; the name form is accepted only once the endpoint has connected
+          type: string
+        description:
+          description: Free text for the owner, such as which team or VPC the endpoint belongs to; empty by default
+          type: string
+      additionalProperties: false
+      required:
+        - endpoint
+    PrivateLinkServiceGcpApprovedPscConnection:
+      description: A PSC connection accepted by its connection ID, with the owner's note on it
+      type: object
+      properties:
+        psc_connection_id:
+          type: string
+        state:
+          description: matched once a connection with this ID has been found in the background, when its endpoint is stored and accepted; unmatched until then, when nothing is accepted for this entry
+          type: string
+          enum:
+            - matched
+            - unmatched
+        endpoint:
+          description: The consumer endpoint the connection belongs to, which the service attachment accepts; null while unmatched
+          type: string
+          nullable: true
+        connected:
+          description: Read-only. Whether the endpoint was among the service's connections when last checked in the background; never set by a request
+          type: boolean
+          readOnly: true
+        status:
+          description: Read-only. The status of the endpoint's connection at GCP (such as PENDING or ACCEPTED) when last checked in the background; null if the endpoint was not connected
+          type: string
+          nullable: true
+          readOnly: true
+        description:
+          description: Free text for the owner; empty by default
+          type: string
+      additionalProperties: false
+      required:
+        - psc_connection_id
+        - state
+        - endpoint
+        - connected
+        - status
+        - description
+    PrivateLinkServiceGcpApprovedPscConnectionSettings:
+      description: A PSC connection to accept by its connection ID, with the owner's note on it
+      type: object
+      properties:
+        psc_connection_id:
+          description: The PSC connection ID the consumer sees on its endpoint
+          type: string
+          pattern: ^[0-9]{1,20}$
+        description:
+          description: Free text for the owner, such as which team or VPC the endpoint belongs to; empty by default
+          type: string
+      additionalProperties: false
+      required:
+        - psc_connection_id
     PrivateLinkServiceAllowedEndpoint:
       description: A consumer VPC endpoint approved to connect, with the owner's note on it
       type: object
@@ -4764,14 +5005,14 @@ components:
       required:
         - allowed_principals
     PrivateLinkServiceCreate:
-      description: Neutral settings at the top level; everything provider-shaped under the provider's key, matching the response. The section must be the one of the subnet's location.
+      description: Neutral settings at the top level; everything provider-shaped under the provider's key, matching the response. The section must be the one of the subnet's location. In an AWS location aws is required. In a GCP location postgres_resource_id is required and there is no provider section.
       type: object
       properties:
         private_subnet_id:
           description: ID of the private subnet, in the location, the service lives in
           type: string
         postgres_resource_id:
-          description: ID of a PostgreSQL database in that subnet to expose
+          description: ID of a PostgreSQL database in that subnet to expose. Required in a GCP location
           type: string
         ports:
           description: Ports consumers connect on; default 5432 and 6432
@@ -4795,7 +5036,6 @@ components:
       additionalProperties: false
       required:
         - private_subnet_id
-        - aws
     PrivateLinkServicePort:
       type: object
       properties:

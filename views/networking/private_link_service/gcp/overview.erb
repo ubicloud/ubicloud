@@ -1,0 +1,16 @@
+<%# locals: (pls:) %>
+
+<% gcp = pls.private_link_service_gcp_resource %>
+
+<div>
+  <h3 class="text-base font-semibold leading-6 text-gray-900 pb-2" id="gcp-psc-heading">GCP Private Service Connect</h3>
+
+  <%== part("components/kv_data_card", data: [
+    ["Service Attachment", gcp.service_attachment_uri || "Provisioning", { copyable: !gcp.service_attachment_uri.nil? }],
+    ["Forwarding Rule IP", gcp.forwarding_rule_ip&.to_s || "Provisioning"],
+    ["PSC NAT Subnets", gcp.nat_subnets.empty? ? "None" : gcp.nat_subnets.map { it.cidr.to_s }.join(", ")],
+    ["Private DNS Domain", "Not available yet"],
+    ["Accepted Consumers", gcp.accept_values.empty? ? "None (service is closed)" : gcp.accept_values.join(", ")],
+    ["Consumers", "IPv4 and IPv6 endpoints"]
+  ]) %>
+</div>

@@ -1,0 +1,16 @@
+<%# locals: (pls:) %>
+
+<div class="p-6">
+  <div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white">
+    <div class="px-4 py-5 sm:p-6 sm:flex sm:items-center sm:justify-between">
+      <div>
+        <h3 class="text-base font-semibold leading-6 text-gray-900">Reconcile</h3>
+        <p class="mt-2 text-sm text-gray-500">Re-runs the whole chain: load balancer, guest routes, target, service attachment.</p>
+      </div>
+
+      <% form(action: "#{path(pls)}/reconcile", method: :post, id: "form-private-link-service-reconcile") do %>
+        <%== part("components/form/submit_button", text: "Reconcile now") %>
+      <% end %>
+    </div>
+  </div>
+</div>

@@ -309,6 +309,14 @@ RSpec.describe Clover, "private-link-service" do
         expect(pls.reload.allowed_principals).to eq ["arn:aws:iam::123456789012:root"]
       end
 
+      it "refuses GCP settings on an AWS service" do
+        patch "#{base}/#{pls.name}", {gcp: {approved_projects: [{project: "consumer-project"}]}, aws: {allowed_principals: ["*"]}}.to_json
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: gcp", {"gcp" => "Only a private link service in a GCP location has GCP settings"})
+        expect(pls.reload.allowed_principals).to eq ["arn:aws:iam::123456789012:root"]
+        expect(Semaphore.where(strand_id: pls.id).count).to eq 0
+        expect(DB[:audit_log].where(ubid_type: "pn").count).to eq 0
+      end
+
       it "requires PrivateLinkService:edit" do
         AccessControlEntry.dataset.destroy
         grant("PrivateLinkService:view")
@@ -337,6 +345,268 @@ RSpec.describe Clover, "private-link-service" do
         delete "#{base}/#{pls.name}"
         expect(last_response.status).to eq 403
         expect(pls.reload.destroy_set?).to be false
+      end
+    end
+
+    describe "GCP" do
+      let(:gcp_location) {
+        Location.create(name: "gcp-us-central1", provider: "gcp", project_id: project.id,
+          display_name: "gcp-us-central1", ui_name: "GCP US Central 1", visible: true)
+      }
+      let(:gcp_vpc) { GcpVpc.create(project_id: project.id, location_id: gcp_location.id, name: "ubicloud-vpc-test") }
+      let(:pls) {
+        ps = create_gcp_private_subnet(gcp_vpc, "ps-gcp", 0)
+        pls = PrivateLinkService.create(project_id: project.id, location_id: gcp_location.id, private_subnet_id: ps.id, name: "psc-1")
+        Strand.create_with_id(pls, prog: "Vnet::Gcp::PrivateLinkServiceNexus", label: "wait")
+        PrivateLinkServiceGcpResource.create_with_id(pls, gcp_vpc_id: gcp_vpc.id, **PrivateLinkServiceGcpResource.initial_names(pls.ubid))
+        pls
+      }
+      let(:gcp_base) { "/project/#{project.ubid}/location/#{gcp_location.display_name}/private-link-service" }
+      let(:url) { "#{gcp_base}/#{pls.name}" }
+      let(:endpoint) { "projects/consumer-project/regions/us-central1/forwardingRules/1673827880183912117" }
+      let(:gcp_pg) { create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1) }
+      let(:gcp_pg_base) { "/project/#{project.ubid}/location/#{gcp_location.display_name}/postgres/#{gcp_pg.name}/private-link-service" }
+      let(:new_gcp_section) {
+        {
+          "service_attachment_uri" => nil, "forwarding_rule_ip" => nil, "nat_cidrs" => [], "private_dns_state" => nil, "private_dns_error" => nil,
+          "accept_list" => [], "approved_endpoints" => [], "approved_psc_connections" => [], "approved_projects" => [], "approved_networks" => [],
+        }
+      }
+
+      def approve(position, kind: "endpoint", **)
+        PrivateLinkServiceGcpAllowedEndpoint.create(private_link_service_gcp_resource_id: pls.id, position:, kind:, **)
+      end
+
+      before do
+        project.set_ff_private_link_service_gcp(true)
+      end
+
+      describe "create by name" do
+        it "creates a closed service for a dual-NIC PostgreSQL resource, without a private DNS name" do
+          post "#{gcp_base}/psc-new", {private_subnet_id: gcp_pg.private_subnet.ubid, postgres_resource_id: gcp_pg.ubid, ip_address_type: "ipv4"}.to_json
+
+          expect(last_response.status).to eq 200
+          created = PrivateLinkService.first(name: "psc-new")
+          expect(created.location_id).to eq gcp_location.id
+          expect(created.private_subnet_id).to eq gcp_pg.private_subnet_id
+          expect(created.private_link_service_aws_resource).to be_nil
+          expect(created.private_link_service_gcp_resource.gcp_vpc_id).to eq gcp_vpc.id
+          expect(created.strand.prog).to eq "Vnet::Gcp::PrivateLinkServiceNexus"
+          expect(created.strand.label).to eq "start"
+          expect(body).to include(
+            "id" => created.ubid, "name" => "psc-new", "state" => "creating", "location" => "gcp-us-central1", "private_subnet" => "pg-gcp-subnet",
+            "postgres_resource" => gcp_pg.ubid, "allowed_principals" => [], "ip_address_type" => "dual", "private_dns_name" => nil,
+            "ports" => [{"port" => 5432, "target_port" => 5432}, {"port" => 6432, "target_port" => 6432}],
+          )
+          expect(body).not_to have_key("aws")
+          expect(body["gcp"]).to eq new_gcp_section
+          expect(DB[:audit_log].where(ubid_type: "pn", action: "create").count).to eq 1
+        end
+
+        it "stores no private DNS name, even for a database whose zone is served" do
+          allow(Config).to receive(:postgres_service_project_id).and_return(project.id)
+          zone = DnsZone.create(project_id: project.id, name: gcp_pg.hostname_suffix)
+          server = DnsServer.create(name: "ns.#{gcp_pg.hostname_suffix}")
+          zone.add_dns_server(server)
+          server.add_vm(create_vm(project_id: project.id, name: "dns-vm"))
+
+          post "#{gcp_base}/psc-new", {private_subnet_id: gcp_pg.private_subnet.ubid, postgres_resource_id: gcp_pg.ubid}.to_json
+          expect(last_response.status).to eq 200
+          expect(body["private_dns_name"]).to be_nil
+          expect(body["gcp"]).to eq new_gcp_section
+          expect(PrivateLinkService.first(name: "psc-new").private_dns_name).to be_nil
+        end
+
+        it "rejects a missing or single-NIC resource, ports GCP cannot serve and a subnet outside the location" do
+          subnet = gcp_pg.private_subnet.ubid
+          post "#{gcp_base}/psc-new", {private_subnet_id: subnet}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: postgres_resource_id", {"postgres_resource_id" => "A GCP service needs a PostgreSQL resource"})
+
+          single = create_gcp_postgres_resource(gcp_vpc, "pg-single", 2, dual_nic: false)
+          post "#{gcp_base}/psc-new", {private_subnet_id: single.private_subnet.ubid, postgres_resource_id: single.ubid}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: postgres_resource_id", {"postgres_resource_id" => "The PostgreSQL resource must use dual-NIC servers"})
+
+          post "#{gcp_base}/psc-new", {private_subnet_id: subnet, postgres_resource_id: gcp_pg.ubid, ports: [15432], target_ports: [5432]}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: ports", {"ports" => "GCP does not remap ports: port and target port must be equal"})
+
+          post "#{gcp_base}/psc-new", {private_subnet_id: subnet, postgres_resource_id: gcp_pg.ubid, ports: [5432, 22]}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: ports", {"ports" => "Port 22 cannot be exposed; this project may expose: 5432, 6432"})
+
+          post "#{gcp_base}/psc-new", {private_subnet_id: ps.ubid, postgres_resource_id: gcp_pg.ubid}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: private_subnet_id", {"private_subnet_id" => "Private subnet not found in a GCP location"})
+
+          post "#{gcp_base}/#{pls.name}", {private_subnet_id: subnet, postgres_resource_id: gcp_pg.ubid}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: name", {"name" => "A private link service named 'psc-1' already exists in location 'gcp-us-central1'"})
+
+          expect(PrivateLinkService.select_map(:name)).to eq ["psc-1"]
+          expect(DB[:audit_log].where(ubid_type: "pn").count).to eq 0
+        end
+
+        it "requires PrivateLinkService:create" do
+          subnet = gcp_pg.private_subnet.ubid
+          AccessControlEntry.dataset.destroy
+          grant("PrivateSubnet:view")
+          grant("Postgres:edit")
+
+          post "#{gcp_base}/psc-new", {private_subnet_id: subnet, postgres_resource_id: gcp_pg.ubid}.to_json
+          expect(last_response.status).to eq 403
+          expect(PrivateLinkService.count).to eq 0
+        end
+      end
+
+      describe "under a PostgreSQL resource" do
+        it "creates the resource's service in its subnet and shows it" do
+          post gcp_pg_base, {name: "psc-pg"}.to_json
+
+          expect(last_response.status).to eq 200
+          expect(body).to include("name" => "psc-pg", "postgres_resource" => gcp_pg.ubid, "private_subnet" => "pg-gcp-subnet", "ip_address_type" => "dual", "private_dns_name" => nil)
+          expect(body["gcp"]).to eq new_gcp_section
+          created = PrivateLinkService.first(name: "psc-pg")
+          expect(created.postgres_resource_id).to eq gcp_pg.id
+          expect(created.strand.prog).to eq "Vnet::Gcp::PrivateLinkServiceNexus"
+          expect(DB[:audit_log].where(ubid_type: "pn", action: "create").count).to eq 1
+
+          get gcp_pg_base
+          expect(last_response.status).to eq 200
+          expect(body["id"]).to eq created.ubid
+          expect(body["gcp"]).to eq new_gcp_section
+
+          post gcp_pg_base, {name: "psc-second"}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: postgres_resource_id", {"postgres_resource_id" => "PostgreSQL resource already has a private link service"})
+        end
+
+        it "returns 404 while the project does not have the GCP provider enabled" do
+          gcp_pg
+          project.set_ff_private_link_service_gcp(false)
+
+          get gcp_pg_base
+          expect(last_response).to have_api_error(404, "private link services are not enabled for this project")
+          post gcp_pg_base, {name: "psc-pg"}.to_json
+          expect(last_response).to have_api_error(404, "private link services are not enabled for this project")
+          expect(PrivateLinkService.count).to eq 0
+        end
+      end
+
+      describe "show and list" do
+        it "shows the service attachment, NAT ranges and every approved list, with the private DNS fields null" do
+          gcp = pls.private_link_service_gcp_resource
+          PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: gcp.id, gcp_vpc_id: gcp_vpc.id, cidr: "100.16.0.0/23", name: "psc-nat-0", created: true)
+          approve(0, value: endpoint, connected: true, status: "ACCEPTED", description: "analytics team")
+          approve(1, psc_connection_id: "999")
+
+          get url
+          expect(last_response.status).to eq 200
+          expect(body["private_dns_name"]).to be_nil
+          expect(body["gcp"]).to eq new_gcp_section.merge(
+            "nat_cidrs" => ["100.16.0.0/23"],
+            "accept_list" => [{"value" => endpoint, "connection_limit" => nil}],
+            "approved_endpoints" => [{"endpoint" => endpoint, "connected" => true, "status" => "ACCEPTED", "description" => "analytics team"}],
+            "approved_psc_connections" => [{"psc_connection_id" => "999", "state" => "unmatched", "endpoint" => nil, "connected" => false, "status" => nil, "description" => ""}],
+          )
+
+          attachment = "projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}"
+          gcp.update(service_attachment_uri: attachment, forwarding_rule_ip: "10.0.0.9")
+          get "#{gcp_base}/#{pls.ubid}"
+          expect(last_response.status).to eq 200
+          expect(body["gcp"]).to include("service_attachment_uri" => attachment, "forwarding_rule_ip" => "10.0.0.9", "private_dns_state" => nil, "private_dns_error" => nil)
+
+          gcp.allowed_endpoints_dataset.destroy
+          approve(0, kind: "project", value: "consumer-project", connection_limit: 3, connected: true, status: "2 accepted", description: "analytics team")
+          get url
+          expect(body["gcp"]).to include(
+            "accept_list" => [{"value" => "consumer-project", "connection_limit" => 3}], "approved_endpoints" => [], "approved_psc_connections" => [],
+            "approved_projects" => [{"project" => "consumer-project", "connection_limit" => 3, "connected" => true, "status" => "2 accepted", "description" => "analytics team"}],
+          )
+
+          gcp.allowed_endpoints_dataset.destroy
+          network = "projects/consumer-project/global/networks/vpc"
+          approve(0, kind: "network", value: network, connection_limit: 10)
+          get url
+          expect(body["gcp"]).to include(
+            "accept_list" => [{"value" => network, "connection_limit" => 10}], "approved_projects" => [],
+            "approved_networks" => [{"network" => network, "connection_limit" => 10, "connected" => false, "status" => nil, "description" => ""}],
+          )
+        end
+
+        it "lists the location's services without their provider section" do
+          pls
+          assemble_pls("pl-aws")
+
+          get gcp_base
+          expect(last_response.status).to eq 200
+          expect(body["items"].map { it["name"] }).to eq ["psc-1"]
+          expect(body["items"].first).not_to have_key("gcp")
+
+          get "/project/#{project.ubid}/private-link-service"
+          expect(last_response.status).to eq 200
+          expect(body["items"].map { it["name"] }.sort).to eq ["pl-aws", "psc-1"]
+
+          project.set_ff_private_link_service_gcp(false)
+          get gcp_base
+          expect(last_response.status).to eq 404
+          get url
+          expect(last_response.status).to eq 404
+        end
+      end
+
+      it "refuses AWS settings on a GCP service" do
+        [
+          {allowed_vpc_endpoints: [{vpc_endpoint_id: "vpce-0123456789abcdef0"}]},
+          {allowed_principals: ["*"]},
+          {supported_regions: ["us-east-1"]},
+        ].each do |aws|
+          patch url, {aws:, gcp: {approved_endpoints: [{endpoint:}]}}.to_json
+          expect(last_response).to have_api_error(400, "Validation failed for following fields: aws", {"aws" => "Only a private link service in an AWS location has AWS settings"})
+        end
+        expect(pls.reload.allowed_principals).to eq []
+        expect(pls.private_link_service_gcp_resource.approved_endpoints).to eq []
+        expect(Semaphore.where(strand_id: pls.id).count).to eq 0
+        expect(DB[:audit_log].where(ubid_type: "pn").count).to eq 0
+      end
+
+      it "requires PrivateLinkService:edit to change the consumer access, and changes nothing for an empty section" do
+        patch url, {gcp: {}}.to_json
+        expect(last_response.status).to eq 200
+        expect(body["gcp"]).to eq new_gcp_section
+        expect(Semaphore.where(strand_id: pls.id).count).to eq 0
+        expect(DB[:audit_log].where(ubid_type: "pn").count).to eq 0
+
+        AccessControlEntry.dataset.destroy
+        grant("PrivateLinkService:view")
+        patch url, {gcp: {approved_endpoints: [{endpoint:}]}}.to_json
+        expect(last_response.status).to eq 403
+        expect(pls.private_link_service_gcp_resource.approved_endpoints).to eq []
+      end
+
+      it "takes PSC connection IDs and endpoints together" do
+        patch url, {gcp: {approved_endpoints: [{endpoint:, description: "team a"}], approved_psc_connections: [{psc_connection_id: "42"}]}}.to_json
+        expect(last_response.status).to eq 200
+        expect(body["gcp"]).not_to have_key "consumer_type"
+        expect(body["gcp"]["approved_endpoints"]).to eq [{"endpoint" => endpoint, "connected" => false, "status" => nil, "description" => "team a"}]
+        expect(body["gcp"]["approved_psc_connections"].map { it["psc_connection_id"] }).to eq ["42"]
+      end
+
+      it "rejects mixing endpoints, projects and networks" do
+        patch url, {gcp: {approved_endpoints: [{endpoint:}], approved_projects: [{project: "consumer-project"}]}}.to_json
+        expect(last_response.status).to eq 400
+        expect(body.dig("error", "details", "approved_endpoints")).to include "A service accepts consumers of one kind"
+
+        patch url, {gcp: {approved_endpoints: [{endpoint:}]}}.to_json
+        expect(last_response.status).to eq 200
+
+        # Entries of another kind are refused while the endpoint is approved.
+        patch url, {gcp: {approved_networks: [{network: "projects/consumer-project/global/networks/vpc"}]}}.to_json
+        expect(last_response.status).to eq 400
+        expect(body.dig("error", "details", "approved_networks")).to include "This one has PSC endpoints and PSC connection IDs, so VPC networks cannot be added"
+        patch url, {gcp: {approved_projects: [{project: "consumer-project"}]}}.to_json
+        expect(last_response.status).to eq 400
+        expect(pls.private_link_service_gcp_resource.approved_endpoints.size).to eq 1
+
+        # The kind is changed by emptying the old lists in the same request.
+        patch url, {gcp: {approved_endpoints: [], approved_projects: [{project: "consumer-project", connection_limit: 2}]}}.to_json
+        expect(last_response.status).to eq 200
+        expect(body["gcp"]["approved_endpoints"]).to eq []
+        expect(body["gcp"]["approved_projects"].map { [it["project"], it["connection_limit"]] }).to eq [["consumer-project", 2]]
       end
     end
 
