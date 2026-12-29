@@ -62,6 +62,17 @@ RSpec.describe Prog::RolloutRhizome do
       expect(ghr_hosts.map(&:id).sort!).to eq((frame["initial_github_runner_host_ids"] << remaining_host_ids.first).sort!)
     end
 
+    it "uses the locations in Config.rollout_rhizome_initial_location_ids and Config.rollout_stage_location_ids" do
+      expect(Config).to receive_messages(
+        rollout_rhizome_initial_location_ids: [Location::LEASEWEB_WDC02_ID],
+        rollout_stage_location_ids: [Location::HETZNER_FSN1_ID, Location::LEASEWEB_WDC02_ID],
+      )
+
+      frame = st.stack.first
+      expect(frame["initial_host_ids"]).to eq([wdc2_host.id])
+      expect(frame["remaining_host_ids"]).to eq([fsn1_host.id])
+    end
+
     it "skips an initial location whose host has no available IPv4 address" do
       fsn1_host
       Address.create(cidr: "1.1.1.0/30", routed_to_host_id: wdc2_host.id).populate_ipv4_addresses

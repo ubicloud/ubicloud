@@ -5,15 +5,8 @@ class Prog::RolloutBootImage < Prog::Base
   frame_reader :concurrency, :image_name, :version, :arch, :todo, :in_progress,
     :completed, :failures, :stages, :pause_stages
 
-  STAGE_LOCATION_IDS = [
-    Location::GITHUB_RUNNERS_ID,
-    Location::HETZNER_FSN1_ID,
-    Location::HETZNER_HEL1_ID,
-    Location::LEASEWEB_WDC02_ID,
-  ].freeze
-
   def self.assemble(image_name:, version:, concurrency:, arch: "x64",
-    exclude_minio_hosts: true, exclude_vm_host_ids: [], location_ids: STAGE_LOCATION_IDS, pause_stages: false, started_by: nil)
+    exclude_minio_hosts: true, exclude_vm_host_ids: [], location_ids: Config.rollout_stage_location_ids, pause_stages: false, started_by: nil)
     fail "Invalid arch: #{arch}" unless ["x64", "arm64"].include?(arch)
 
     ds = VmHost.where(arch:).exclude(id: exclude_vm_host_ids)
@@ -22,7 +15,7 @@ class Prog::RolloutBootImage < Prog::Base
     end
 
     stages = DB.ignore_duplicate_queries do
-      (STAGE_LOCATION_IDS & location_ids).map { |location_id| ds.where(location_id:).order(:created_at, :id).select_map(:id) }
+      (Config.rollout_stage_location_ids & location_ids).map { |location_id| ds.where(location_id:).order(:created_at, :id).select_map(:id) }
     end
     stages.reject!(&:empty?)
     todo = stages.shift || []
