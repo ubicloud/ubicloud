@@ -1783,6 +1783,57 @@ RSpec.describe PostgresResource do
     end
   end
 
+  describe "#being_upgraded?" do
+    let(:workflow) { Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_standby", parent_id: postgres_resource.strand.id) }
+    let(:primary) { create_server("primary", is_representative: true) }
+    let(:candidate) { create_server("candidate") }
+    let(:other) { create_server("other") }
+
+    def create_server(name, is_representative: false)
+      vm = create_hosted_vm(project, private_subnet, "pg-vm-#{name}")
+      server = PostgresServer.create(timeline:, resource_id: postgres_resource.id, vm_id: vm.id, is_representative:,
+        synchronization_status: "ready", timeline_access: is_representative ? "push" : "fetch", version: "16")
+      Strand.create_with_id(server, prog: "Postgres::PostgresServerNexus", label: "wait")
+      server
+    end
+
+    before { allow(postgres_resource).to receive(:upgrade_candidate_server).and_return(candidate) }
+
+    it "is true for the candidate from the fence until the new version is recorded" do
+      workflow
+      %w[wait_fence_primary upgrade_standby update_metadata].each do |label|
+        workflow.update(label:)
+        expect(postgres_resource.being_upgraded?(candidate)).to be true
+        expect(postgres_resource.being_upgraded?(other)).to be false
+        expect(postgres_resource.being_upgraded?(primary)).to be false
+      end
+    end
+
+    it "is false before and after that, and without a workflow" do
+      expect(postgres_resource.being_upgraded?(candidate)).to be false
+      workflow
+      %w[wait_for_maintenance_window wait_upgrade_candidate].each do |label|
+        workflow.update(label:)
+        expect(postgres_resource.being_upgraded?(candidate)).to be false
+      end
+    end
+
+    it "is true after a failure until the primary is told to serve again" do
+      workflow.update(label: "upgrade_failed")
+      primary.strand.update(label: "wait_in_fence")
+      expect(postgres_resource.being_upgraded?(candidate)).to be true
+      expect(postgres_resource.being_upgraded?(other)).to be false
+      primary.incr_unfence
+      expect(postgres_resource.being_upgraded?(candidate)).to be false
+    end
+
+    it "is false after a failure that did not get to the fence" do
+      workflow.update(label: "upgrade_failed")
+      primary
+      expect(postgres_resource.being_upgraded?(candidate)).to be false
+    end
+  end
+
   describe "#upgrade_status" do
     it "returns failed if the postgres resource upgrade failed" do
       Strand.create(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed", parent_id: postgres_resource.strand.id)

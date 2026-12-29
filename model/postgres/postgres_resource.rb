@@ -569,6 +569,21 @@ class PostgresResource < Sequel::Model
     end
   end
 
+  # Postgres on the upgrade candidate belongs to the upgrade from the fence of
+  # the primary until the new version is recorded, or until a failure is handled.
+  def being_upgraded?(server)
+    return false if server.is_representative
+
+    case upgrade_stage
+    when "wait_fence_primary", "upgrade_standby", "update_metadata"
+      server == upgrade_candidate_server
+    when "upgrade_failed"
+      server == upgrade_candidate_server && representative_server.strand.label == "wait_in_fence" && !representative_server.unfence_set?(cached: false)
+    else
+      false
+    end
+  end
+
   def upgrade_failure
     strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource", label: "upgrade_failed")
       .exclude(id: Semaphore.where(name: "retry_upgrade").select(:strand_id))

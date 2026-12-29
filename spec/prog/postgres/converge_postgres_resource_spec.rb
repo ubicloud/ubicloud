@@ -703,6 +703,18 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(server.fence_set?(cached: false)).to be false
     end
 
+    it "naps without fencing while the upgrade candidate has a configure or a restart to do" do
+      server = create_server(is_representative: true, version: "16")
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      candidate.strand.update(label: "configure")
+      expect { nx.wait_for_maintenance_window }.to nap(5)
+
+      candidate.strand.update(label: "wait")
+      candidate.incr_restart
+      expect { described_class.new(Strand[strand.id]).wait_for_maintenance_window }.to nap(5)
+      expect(server.fence_set?(cached: false)).to be false
+    end
+
     it "naps without fencing when upgrade candidate has unsynced logical failover slots" do
       server = create_server(is_representative: true, version: "16")
       candidate = create_server(version: "16", upgrade_candidate: true)
@@ -839,6 +851,17 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       it "hops to upgrade_standby if the candidate has all WAL" do
         expect_position("1/50000A0")
         expect { nx.wait_fence_primary }.to hop("upgrade_standby")
+      end
+
+      it "lets the candidate finish first if it is being configured, and gives up at the deadline" do
+        nx.upgrade_candidate.strand.update(label: "configure")
+        expect_position("1/50000A0")
+        expect { nx.wait_fence_primary }.to nap(5)
+        refresh_frame(nx, new_values: {"deadline_at" => (Time.now - 1).to_s, "deadline_target" => "upgrade_standby"})
+        expect_position("1/50000A0")
+        expect { nx.wait_fence_primary }.to hop("wait_for_maintenance_window")
+        expect(primary.unfence_set?(cached: false)).to be true
+        expect(aborted_page.summary).to include("#{nx.upgrade_candidate.ubid} was busy")
       end
 
       it "brings the primary back if the candidate lacks some" do

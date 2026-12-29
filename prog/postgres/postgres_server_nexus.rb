@@ -829,6 +829,9 @@ SQL
       hop_prepare_for_planned_take_over
     end
 
+    # Everything below may start Postgres, or needs it to run.
+    nap 5 if resource.being_upgraded?(postgres_server)
+
     when_refresh_certificates_set? do
       hop_refresh_certificates
     end

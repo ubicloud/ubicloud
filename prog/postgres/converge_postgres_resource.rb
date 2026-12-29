@@ -107,6 +107,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
       # list, so failover_target's planned-mode sync check becomes a no-op.
       primary = postgres_resource.representative_server
       nap 30 unless primary.ready_for_planned_failover?
+      # A configure or restart that is under way would start Postgres during the upgrade.
+      nap 5 unless upgrade_candidate.ready_for_planned_failover?
       missing = primary.unsynced_logical_failover_slots(upgrade_candidate)
       # Slots can become invalid after the upgrade request, including copies
       # retained on the standby. Reject them before stopping the primary.
@@ -134,7 +136,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
 
     if primary.strand.label == "wait_in_fence"
       complete, reason = upgrade_candidate.received_all_wal?(primary)
-      hop_upgrade_standby if complete
+      hop_upgrade_standby if complete && upgrade_candidate.strand.label == "wait"
+      reason ||= "#{upgrade_candidate.ubid} was busy"
       abort_upgrade_fence(primary, reason) if complete == false
     end
 

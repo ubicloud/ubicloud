@@ -2115,6 +2115,25 @@ RSpec.describe Prog::Postgres::PostgresServerNexus do
       expect(Semaphore.where(strand_id: st.id, name: "send_failover_notification").all).to be_empty
     end
 
+    describe "on a server that is being upgraded" do
+      let(:standby) { create_standby }
+      let(:standby_nx) { described_class.new(Strand[standby.id]) }
+
+      it "leaves requests that touch Postgres for later" do
+        %w[configure restart refresh_certificates update_superuser_password checkup install_rhizome].each { standby.send(:"incr_#{it}") }
+        expect(standby_nx.resource).to receive(:being_upgraded?).with(standby_nx.postgres_server).and_return(true)
+        expect { standby_nx.wait }.to nap(5)
+        expect(Semaphore.where(strand_id: standby.id).count).to eq(6)
+      end
+
+      it "still takes over if the primary is lost" do
+        standby.incr_configure
+        standby.incr_unplanned_take_over
+        allow(standby_nx.resource).to receive(:being_upgraded?).and_return(true)
+        expect { standby_nx.wait }.to hop("prepare_for_unplanned_take_over")
+      end
+    end
+
     it "keeps a server whose upgrade failed out of service, but does not delete it" do
       standby = create_standby(label: "wait_catch_up", synchronization_status: "catching_up")
       standby_nx = described_class.new(standby.strand)
