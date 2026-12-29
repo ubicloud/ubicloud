@@ -48,14 +48,6 @@ RSpec.describe Sshable do
     expect(sa.inspect).not_to include("host_keys")
   end
 
-  it "opens SSH connections with Nagle's algorithm off" do
-    socket = instance_double(Socket)
-    expect(Socket).to receive(:tcp).with("test.localhost", 22, "192.0.2.1", nil, connect_timeout: 10).and_return(socket)
-    expect(socket).to receive(:setsockopt).with(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
-    options = described_class::COMMON_SSH_ARGS.merge(bind_address: "192.0.2.1")
-    expect(options[:proxy].open("test.localhost", 22, options)).to equal(socket)
-  end
-
   describe "#maybe_ssh_session_lock_name" do
     it "does not yield if SSH_SESSION_LOCK_NAME is not defined" do
       expect(sa.maybe_ssh_session_lock_name).to be_nil

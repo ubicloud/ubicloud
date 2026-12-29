@@ -231,14 +231,6 @@ class Sshable < Sequel::Model
     end
   end
 
-  module NodelaySocket
-    def self.open(host, port, options)
-      socket = Socket.tcp(host, port, options[:bind_address], nil, connect_timeout: options[:timeout])
-      socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
-      socket
-    end
-  end
-
   # A huge number of settings are needed to isolate net-ssh from the
   # host system and provide some anti-hanging assurance (keepalive,
   # timeout). The kex and encryption lists are in preference order;
@@ -248,8 +240,7 @@ class Sshable < Sequel::Model
                      verify_host_key: :accept_new, keys: [], key_data: [], use_agent: false,
                      keepalive: true, keepalive_interval: 3, keepalive_maxcount: 5,
                      kex: %w[mlkem768x25519-sha256 ecdh-sha2-nistp521 ecdh-sha2-nistp384 ecdh-sha2-nistp256 diffie-hellman-group-exchange-sha256 diffie-hellman-group14-sha256].freeze,
-                     encryption: %w[aes256-ctr aes192-ctr aes128-ctr aes256-gcm@openssh.com aes128-gcm@openssh.com].freeze,
-                     proxy: NodelaySocket}.freeze
+                     encryption: %w[aes256-ctr aes192-ctr aes128-ctr aes256-gcm@openssh.com aes128-gcm@openssh.com].freeze}.freeze
 
   def maybe_ssh_session_lock_name
     SSH_SESSION_LOCK_NAME if defined?(SSH_SESSION_LOCK_NAME)
