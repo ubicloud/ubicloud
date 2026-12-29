@@ -13,7 +13,7 @@ module GcpFirewallPolicy
 
   private
 
-  def ensure_firewall_policy_rule(priority:, direction:, action:, layer4_configs:, src_ip_ranges: nil, dest_ip_ranges: nil, target_secure_tags: nil)
+  def ensure_firewall_policy_rule(priority:, direction:, action:, layer4_configs:, src_ip_ranges: nil, dest_ip_ranges: nil, target_secure_tags: nil, description: nil)
     matcher_attrs = {}
     matcher_attrs[:src_ip_ranges] = src_ip_ranges if src_ip_ranges
     matcher_attrs[:dest_ip_ranges] = dest_ip_ranges if dest_ip_ranges
@@ -27,6 +27,7 @@ module GcpFirewallPolicy
       action:,
       match: V1::FirewallPolicyRuleMatcher.new(**matcher_attrs),
     }
+    rule_attrs[:description] = description if description
 
     if target_secure_tags
       rule_attrs[:target_secure_tags] = target_secure_tags.map { |t|
@@ -56,7 +57,7 @@ module GcpFirewallPolicy
     else
       # If an existing rule at this priority doesn't match our desired state
       # (e.g., priority collision from concurrent allocation), overwrite it.
-      unless firewall_policy_rule_matches_desired?(existing, direction:, action:, src_ip_ranges:, dest_ip_ranges:, layer4_configs: matcher_attrs[:layer4_configs], target_secure_tags:)
+      unless firewall_policy_rule_matches_desired?(existing, direction:, action:, src_ip_ranges:, dest_ip_ranges:, layer4_configs: matcher_attrs[:layer4_configs], target_secure_tags:, description:)
         Clog.emit("GCP firewall priority collision, overwriting rule",
           {gcp_priority_collision: {priority:, direction:, action:}})
         credential.network_firewall_policies_client.patch_rule(
@@ -82,9 +83,10 @@ module GcpFirewallPolicy
     nil
   end
 
-  def firewall_policy_rule_matches_desired?(existing, direction:, action:, src_ip_ranges:, dest_ip_ranges:, layer4_configs:, target_secure_tags: nil)
+  def firewall_policy_rule_matches_desired?(existing, direction:, action:, src_ip_ranges:, dest_ip_ranges:, layer4_configs:, target_secure_tags: nil, description: nil)
     match = existing.match
-    existing.direction == direction &&
+    (description.nil? || existing.description == description) &&
+      existing.direction == direction &&
       existing.action == action &&
       sorted_ranges_eq?(match&.src_ip_ranges, src_ip_ranges) &&
       sorted_ranges_eq?(match&.dest_ip_ranges, dest_ip_ranges) &&

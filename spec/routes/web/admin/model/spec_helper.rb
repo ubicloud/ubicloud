@@ -547,6 +547,11 @@ module AdminModelSpecHelper
       PrivateLinkServiceAwsResource.create_with_id(create_private_link_service, service_name: "com.amazonaws.vpce.us-west-2.vpce-svc-0123456789abcdef0")
     end
 
+    def create_private_link_service_gcp_resource
+      pls = create_private_link_service
+      PrivateLinkServiceGcpResource.create_with_id(pls, gcp_vpc_id: create_gcp_vpc.id, **PrivateLinkServiceGcpResource.initial_names(pls.ubid))
+    end
+
     def create_project
       Project.create(name: "test-project")
     end

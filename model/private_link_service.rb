@@ -13,8 +13,9 @@ class PrivateLinkService < Sequel::Model
   many_to_one :postgres_resource, read_only: true
   one_to_many :ports, class: :PrivateLinkServicePort, order: :port, read_only: true
   one_to_one :private_link_service_aws_resource, key: :id, read_only: true
+  one_to_one :private_link_service_gcp_resource, key: :id, read_only: true
 
-  plugin :association_dependencies, ports: :destroy, private_link_service_aws_resource: :destroy
+  plugin :association_dependencies, ports: :destroy, private_link_service_aws_resource: :destroy, private_link_service_gcp_resource: :destroy
   plugin ResourceMethods
   plugin ProviderDispatcher, __FILE__
   plugin SemaphoreMethods, :destroy, :reconcile, :update_permissions, :reconcile_connections
