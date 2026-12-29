@@ -3,7 +3,6 @@
 require_relative "../../common/lib/util"
 require_relative "postgres_config"
 require_relative "postgres_setup"
-require_relative "postgres_extensions"
 require "logger"
 require "timeout"
 
@@ -93,16 +92,15 @@ class PostgresUpgrade
   def run_post_upgrade_extension_update
     databases = r("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").split("\n").map(&:strip)
 
-    scripts = EXTENSION_UPGRADE_SCRIPTS[@version]
-    scripts.each do |extension, script|
-      @logger.info("Running post upgrade extension update for #{extension}")
-      databases.each do |database|
-        installed = r("sudo", "-u", "postgres", "psql", "-d", database, "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = '#{extension.gsub("'", "''")}'").strip
-        if installed == "1"
-          @logger.info("Running post upgrade extension update for #{extension} on database #{database}")
-          r("sudo", "-u", "postgres", "psql", "-d", database, "-v", "ON_ERROR_STOP=1", stdin: script)
-        end
-      end
+    @logger.info("Running post upgrade extension update for postgis")
+    databases.each do |database|
+      # regnamespace output is a quoted identifier. The database owner can
+      # control the default search_path, so pin it and qualify the call.
+      schema = r("sudo", "-u", "postgres", "psql", "-d", database, "-v", "ON_ERROR_STOP=1", "-tA", stdin: "SELECT extnamespace::pg_catalog.regnamespace FROM pg_catalog.pg_extension WHERE extname = 'postgis'").strip
+      next if schema.empty?
+
+      @logger.info("Running post upgrade extension update for postgis on database #{database}")
+      r("sudo", "-u", "postgres", "psql", "-d", database, "-v", "ON_ERROR_STOP=1", stdin: "SET search_path = pg_catalog, #{schema}, pg_temp;\nSELECT #{schema}.postgis_extensions_upgrade();")
     end
   end
 

@@ -6,15 +6,6 @@ RSpec.describe PostgresUpgrade do
   let(:logger) { instance_double(Logger, info: nil, warn: nil) }
   let(:postgres_upgrade) { described_class.new("17", logger) }
 
-  before do
-    # Mock the util methods from common/lib/util
-    stub_const("EXTENSION_UPGRADE_SCRIPTS", {
-      17 => {
-        "postgis" => "SELECT postgis_extensions_upgrade();",
-      },
-    })
-  end
-
   describe "#initialize" do
     it "sets version and prev_version correctly" do
       upgrade = described_class.new("17", logger)
@@ -165,9 +156,9 @@ RSpec.describe PostgresUpgrade do
   describe "#run_post_upgrade_extension_update" do
     it "updates extensions on databases where they are installed" do
       expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").and_return("postgres\nmydb\n")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("1")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "mydb", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", stdin: "SELECT postgis_extensions_upgrade();")
+      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-tA", stdin: "SELECT extnamespace::pg_catalog.regnamespace FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("public\n")
+      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "mydb", "-v", "ON_ERROR_STOP=1", "-tA", stdin: "SELECT extnamespace::pg_catalog.regnamespace FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("")
+      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", stdin: "SET search_path = pg_catalog, public, pg_temp;\nSELECT public.postgis_extensions_upgrade();")
       expect(logger).to receive(:info).with("Running post upgrade extension update for postgis")
       expect(logger).to receive(:info).with("Running post upgrade extension update for postgis on database postgres")
 
@@ -176,24 +167,19 @@ RSpec.describe PostgresUpgrade do
 
     it "skips databases where extension is not installed" do
       expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").and_return("postgres\n")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("")
+      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-tA", stdin: "SELECT extnamespace::pg_catalog.regnamespace FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("")
       expect(postgres_upgrade).not_to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", stdin: anything)
       expect(logger).to receive(:info).with("Running post upgrade extension update for postgis")
 
       postgres_upgrade.run_post_upgrade_extension_update
     end
 
-    it "escapes dangerous database and extension names correctly" do
-      stub_const("EXTENSION_UPGRADE_SCRIPTS", {
-        17 => {
-          "ext'sname" => "ALTER EXTENSION \"ext'sname\" UPDATE;",
-        },
-      })
+    it "passes dangerous database names safely and uses the quoted schema" do
       expect(postgres_upgrade).to receive(:_run_command).with("sudo -u postgres psql -t -c 'SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false;'").and_return("mydb$(pwd)\n")
-      expect(logger).to receive(:info).with("Running post upgrade extension update for ext'sname")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "mydb$(pwd)", "-v", "ON_ERROR_STOP=1", "-t", stdin: "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'ext''sname'").and_return("1")
-      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "mydb$(pwd)", "-v", "ON_ERROR_STOP=1", stdin: "ALTER EXTENSION \"ext'sname\" UPDATE;")
-      expect(logger).to receive(:info).with("Running post upgrade extension update for ext'sname on database mydb$(pwd)")
+      expect(logger).to receive(:info).with("Running post upgrade extension update for postgis")
+      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "mydb$(pwd)", "-v", "ON_ERROR_STOP=1", "-tA", stdin: "SELECT extnamespace::pg_catalog.regnamespace FROM pg_catalog.pg_extension WHERE extname = 'postgis'").and_return("\"Geo Schema\"\n")
+      expect(postgres_upgrade).to receive(:_run_command).with("sudo", "-u", "postgres", "psql", "-d", "mydb$(pwd)", "-v", "ON_ERROR_STOP=1", stdin: "SET search_path = pg_catalog, \"Geo Schema\", pg_temp;\nSELECT \"Geo Schema\".postgis_extensions_upgrade();")
+      expect(logger).to receive(:info).with("Running post upgrade extension update for postgis on database mydb$(pwd)")
 
       postgres_upgrade.run_post_upgrade_extension_update
     end
