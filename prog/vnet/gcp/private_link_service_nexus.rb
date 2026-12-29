@@ -28,6 +28,10 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   REFRESH_SECONDS = 5 * 60
   NETPLAN_PATH = "/etc/netplan/62-ubicloud-psc.yaml"
 
+  def transaction_around_run?
+    false
+  end
+
   def gcp
     private_link_service_gcp_resource
   end
@@ -106,9 +110,10 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   end
 
   label def ensure_psc_subnet
-    pending = gcp.nat_subnets_dataset.first(created: false)
-    pending ||= allocate_nat_subnet if gcp.nat_subnets_dataset.empty?
-    hop_ensure_firewall_rules unless pending
+    unless (pending = gcp.nat_subnets_dataset.first(created: false))
+      hop_allocate_psc_subnet if gcp.nat_subnets_dataset.empty?
+      hop_ensure_firewall_rules
+    end
 
     begin
       op = credential.subnetworks_client.insert(
@@ -125,9 +130,11 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       )
     rescue Google::Cloud::AlreadyExistsError
       # Left by a run that stopped after the insert.
-      pending.update(created: true)
       Clog.emit("private link service PSC NAT subnet created", {private_link_service_nat_subnet: {ubid: private_link_service.ubid, cidr: pending.cidr.to_s}})
-      hop_ensure_firewall_rules
+      start_transaction do
+        pending.update(created: true)
+        hop_ensure_firewall_rules
+      end
     end
 
     save_gcp_op("psc_subnet", op_name: op.name, scope: "region", scope_value: gcp_region)
@@ -150,16 +157,20 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       clear_gcp_op("psc_subnet")
       strand.stack.first["psc_cidr_conflicts"] = (frame["psc_cidr_conflicts"] || [].freeze) + [pending.cidr.to_s]
       strand.modified!(:stack)
-      pending.destroy
-      hop_ensure_psc_subnet
+      start_transaction do
+        pending.destroy
+        hop_ensure_psc_subnet
+      end
     end
 
-    pending.update(created: true)
     Clog.emit("private link service PSC NAT subnet created", {private_link_service_nat_subnet: {ubid: private_link_service.ubid, cidr: pending.cidr.to_s}})
-    hop_ensure_firewall_rules
+    start_transaction do
+      pending.update(created: true)
+      hop_ensure_firewall_rules
+    end
   end
 
-  def allocate_nat_subnet
+  label def allocate_psc_subnet
     pool = NetAddr::IPv4Net.parse(PSC_NAT_POOL)
     taken = PrivateLinkServiceGcpNatSubnet.where(gcp_vpc_id: gcp.gcp_vpc_id).select_map(:cidr).map!(&:to_s) + (frame["psc_cidr_conflicts"] || [].freeze)
     existing = credential.subnetworks_client.list(project: gcp_project_id, region: gcp_region)
@@ -172,14 +183,21 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       .find { |net| !taken.include?(net.to_s) && existing.none? { net.rel(it) } }
     fail "No free PSC NAT subnet in #{PSC_NAT_POOL} for #{private_link_service.ubid}" unless candidate
 
-    PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: gcp.id, gcp_vpc_id: gcp.gcp_vpc_id, cidr: candidate.to_s, name: PrivateLinkServiceGcpNatSubnet.name_for(gcp, candidate))
+    start_transaction do
+      PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: gcp.id, gcp_vpc_id: gcp.gcp_vpc_id, cidr: candidate.to_s, name: PrivateLinkServiceGcpNatSubnet.name_for(gcp, candidate))
+      hop_ensure_psc_subnet
+    end
   end
 
   label def ensure_firewall_rules
     unless gcp.firewall_priority
       used = PrivateLinkServiceGcpResource.where(gcp_vpc_id: gcp.gcp_vpc_id).exclude(firewall_priority: nil).select_map(:firewall_priority)
       slot = FIREWALL_PRIORITIES.find { !used.include?(it) } || fail("No free firewall priority for #{private_link_service.ubid}")
-      gcp.update(firewall_priority: slot)
+      # Recorded before the rules are made, so that destroy finds them.
+      start_transaction do
+        gcp.update(firewall_priority: slot)
+        hop_ensure_firewall_rules
+      end
     end
 
     # Only the ports the project allows are opened. They were checked when
@@ -321,8 +339,10 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       nil
     end
     if rule
-      gcp.update(forwarding_rule_ip: rule.I_p_address)
-      hop_ensure_guest_routes
+      start_transaction do
+        gcp.update(forwarding_rule_ip: rule.I_p_address)
+        hop_ensure_guest_routes
+      end
     end
 
     op = credential.forwarding_rules_client.insert(
@@ -346,8 +366,11 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   label def wait_forwarding_rule
     poll_and_clear_gcp_op("forwarding_rule") { retry_failed_op("forwarding_rule", it, :ensure_forwarding_rule) }
 
-    gcp.update(forwarding_rule_ip: get_forwarding_rule.I_p_address)
-    hop_ensure_guest_routes
+    ip = get_forwarding_rule.I_p_address
+    start_transaction do
+      gcp.update(forwarding_rule_ip: ip)
+      hop_ensure_guest_routes
+    end
   end
 
   # A passthrough load balancer delivers packets addressed to the forwarding
@@ -458,13 +481,12 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
     gcp.nat_subnets_dataset.where(created: true).select_map(:name).map! { "#{region_path}/subnetworks/#{it}" }
   end
 
-  # Created closed: nothing is accepted until the owner approves a consumer.
-  # Private DNS is not implemented yet. A domain can only be given here,
-  # when the attachment is created (domain_names).
   label def ensure_service_attachment
     if gcp.fetch_service_attachment
-      gcp.update(service_attachment_uri: service_attachment_path)
-      hop_ensure_service_attachment_config
+      start_transaction do
+        gcp.update(service_attachment_uri: service_attachment_path)
+        hop_ensure_service_attachment_config
+      end
     end
 
     op = credential.service_attachments_client.insert(
@@ -486,8 +508,10 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
   label def wait_service_attachment
     poll_and_clear_gcp_op("service_attachment") { retry_failed_op("service_attachment", it, :ensure_service_attachment) }
 
-    gcp.update(service_attachment_uri: service_attachment_path)
-    hop_ensure_service_attachment_config
+    start_transaction do
+      gcp.update(service_attachment_uri: service_attachment_path)
+      hop_ensure_service_attachment_config
+    end
   end
 
   # The accept list GCP has, as the sorted endpoint ID paths
@@ -499,18 +523,22 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
 
   # The accept list is always endpoints that are connected right now and
   # that an approved row matches, so nothing the owner typed can make the
-  # patch fail: what does not exist is simply not in it.
+  # patch fail: what does not exist is simply not in it. What the join
+  # finds on the approved rows is saved with the hop.
   label def ensure_service_attachment_config
     attachment = gcp.fetch_service_attachment
     normalize = PrivateLinkServiceGcpResource.method(:normalize)
-    accept = gcp.reconcile_accept_list(attachment.connected_endpoints.to_a)
+    accept, changed = gcp.reconcile_accept_list(attachment.connected_endpoints.to_a)
     as_wanted = attachment.connection_preference == "ACCEPT_MANUAL" &&
       attachment_accept_list(attachment) == accept &&
       attachment.consumer_reject_lists.empty? &&
       attachment.nat_subnets.map(&normalize).sort! == nat_subnet_urls.sort!
     if as_wanted
       Clog.emit("private link service reconciled", private_link_service)
-      hop_wait
+      start_transaction do
+        changed.each(&:save_changes)
+        hop_wait
+      end
     end
 
     # The client sends every list of the message, empty ones too, which
@@ -529,7 +557,10 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       ),
     )
     save_gcp_op("service_attachment_config", op_name: op.name, scope: "region", scope_value: gcp_region)
-    hop_wait_service_attachment_config
+    start_transaction do
+      changed.each(&:save_changes)
+      hop_wait_service_attachment_config
+    end
   end
 
   # The wait label that follows looks at the connections again at once.
@@ -542,15 +573,26 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
 
   label def wait
     when_reconcile_set? do
-      decr_reconcile
-      register_deadline("wait", 20 * 60, message: "finish reconciling")
-      hop_ensure_psc_subnet
+      start_transaction do
+        decr_reconcile
+        register_deadline("wait", 20 * 60, message: "finish reconciling")
+        hop_ensure_psc_subnet
+      end
     end
 
     when_update_permissions_set? do
-      decr_update_permissions
-      register_deadline("wait", 10 * 60, message: "finish updating permissions")
-      hop_ensure_service_attachment_config
+      start_transaction do
+        decr_update_permissions
+        register_deadline("wait", 10 * 60, message: "finish updating permissions")
+        hop_ensure_service_attachment_config
+      end
+    end
+
+    when_reconcile_connections_set? do
+      start_transaction do
+        decr_reconcile_connections
+        hop_reconcile_connections
+      end
     end
 
     hop_reconcile_connections
@@ -558,13 +600,12 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
 
   # Also the periodic check: connection mirror, NAT capacity, guest routes.
   label def reconcile_connections
-    decr_reconcile_connections
     # Joins the connections to the approved rows; the attachment is patched
     # only when that gives another accept list than it has. A missing
     # attachment says nothing about the connections, so it is left alone.
     attachment = gcp.fetch_service_attachment
-    endpoints = attachment ? attachment.connected_endpoints.to_a : []
-    hop_ensure_service_attachment_config if attachment && gcp.reconcile_accept_list(endpoints) != attachment_accept_list(attachment)
+    accept, changed = gcp.reconcile_accept_list(attachment ? attachment.connected_endpoints.to_a : [])
+    hop_ensure_service_attachment_config if attachment && accept != attachment_accept_list(attachment)
 
     if attachment
       # The free addresses GCP counts in the NAT subnets, which leaves out
@@ -575,8 +616,7 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
       end
       if free <= 2
         Clog.emit("private link service growing its PSC NAT range", {private_link_service_nat_growth: {ubid: private_link_service.ubid, free:}})
-        allocate_nat_subnet
-        hop_ensure_psc_subnet
+        hop_allocate_psc_subnet
       end
     end
 
@@ -589,13 +629,20 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
     end
     hop_ensure_guest_routes unless routes_in_place
 
-    nap_hop(REFRESH_SECONDS, :wait)
+    # The labels hopped to above join the connections again.
+    nap_hop(REFRESH_SECONDS, :wait) if changed.empty?
+    start_transaction do
+      changed.each(&:save_changes)
+      nap_hop(REFRESH_SECONDS, :wait)
+    end
   end
 
   label def destroy
-    decr_destroy
-    register_deadline(nil, 20 * 60, message: "finish destroying")
-    hop_delete_service_attachment
+    start_transaction do
+      decr_destroy
+      register_deadline(nil, 20 * 60, message: "finish destroying")
+      hop_delete_service_attachment
+    end
   end
 
   def delete_unless_gone
@@ -699,21 +746,23 @@ class Prog::Vnet::Gcp::PrivateLinkServiceNexus < Prog::Base
     hop_delete_psc_subnets
   end
 
-  # One subnet at a time: wait_psc_subnet_deleted comes back here, and the
-  # row goes once GCP no longer has the subnet.
+  # One subnet at a time, the first that still exists:
+  # wait_psc_subnet_deleted comes back here for the next. The rows go with
+  # the service.
   label def delete_psc_subnets
     gcp.nat_subnets.each do |row|
       op = delete_unless_gone { credential.subnetworks_client.delete(project: gcp_project_id, region: gcp_region, subnetwork: row.name) }
-      if op
-        save_gcp_op("delete_psc_subnet", op_name: op.name, scope: "region", scope_value: gcp_region)
-        hop_wait_psc_subnet_deleted
-      end
-      row.destroy
+      next unless op
+
+      save_gcp_op("delete_psc_subnet", op_name: op.name, scope: "region", scope_value: gcp_region)
+      hop_wait_psc_subnet_deleted
     end
 
     Clog.emit("private link service destroyed", private_link_service)
-    private_link_service.destroy
-    pop "private link service destroyed"
+    start_transaction do
+      private_link_service.destroy
+      pop "private link service destroyed"
+    end
   end
 
   label def wait_psc_subnet_deleted

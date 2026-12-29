@@ -250,6 +250,8 @@ class PrivateLinkServiceGcpResource < Sequel::Model
   # that matches no connection is skipped; a connection that matches no
   # row is left out, so GCP keeps it pending. Accepted connections are
   # matched first, so a new one never pushes an old one out of a limit.
+  # What the join finds is set on the rows and not saved: the rows that
+  # changed are returned as well, for the caller to save.
   def reconcile_accept_list(connected_endpoints)
     connections = connected_endpoints.map do
       endpoint = self.class.normalize(it.endpoint_with_id.empty? ? it.endpoint : it.endpoint_with_id)
@@ -283,12 +285,11 @@ class PrivateLinkServiceGcpResource < Sequel::Model
         changes[:value] = found[:endpoint]
         taken << found[:endpoint]
       end
-      row.update(changes)
+      row.set(changes)
       accepted.concat(matches.map! { it[:endpoint] })
     end
-    associations.delete(:allowed_endpoints)
     accepted.uniq!
-    accepted.sort!
+    [accepted.sort!, allowed_endpoints.select(&:modified?)]
   end
 
   def approved_endpoints

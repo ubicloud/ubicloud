@@ -28,6 +28,13 @@ RSpec.describe PrivateLinkServiceGcpResource do
     gcp.allowed_endpoints_dataset.order(:kind, Sequel.~(psc_connection_id: nil), :position).select_map([:kind, :position, :psc_connection_id, :value, :connection_limit, :connected, :status, :description])
   end
 
+  # The accept list of the join, with the rows it changed saved as the prog saves them.
+  def reconcile(connections)
+    accepted, changed = gcp.reconcile_accept_list(connections)
+    changed.each(&:save_changes)
+    accepted
+  end
+
   def update_permissions_count
     Semaphore.where(strand_id: pls.id, name: "update_permissions").count
   end
@@ -176,7 +183,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
 
     it "replaces the lists given and leaves the others alone, keeping what was seen of the entries that stay" do
       gcp.update_consumer_access({"endpoint" => [[endpoint_a, "a"], [endpoint_b, "b"]], "psc_connection" => [["111", "one"], ["222", "two"]]})
-      gcp.reconcile_accept_list([
+      reconcile([
         connection(111, "projects/consumer-c/regions/us-central1/forwardingRules/3333", status: "PENDING"),
         connection(900, endpoint_a),
       ])
@@ -217,7 +224,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
 
     it "keeps what was seen of a project that stays in the list" do
       gcp.update_consumer_access({"project" => [["consumer-a", "5", "a"]]})
-      gcp.reconcile_accept_list([connection(1, endpoint_a)])
+      reconcile([connection(1, endpoint_a)])
       gcp.update_consumer_access({"project" => [["consumer-b", "", "b"], ["consumer-a", "7", "a2"]]})
       expect(rows).to eq [
         ["project", 0, nil, "consumer-b", 10, false, nil, "b"],
@@ -278,7 +285,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
 
     it "refuses an endpoint already approved by its PSC connection ID" do
       gcp.update_consumer_access({"psc_connection" => [["111", ""]]})
-      gcp.reconcile_accept_list([connection(111, endpoint_a)])
+      reconcile([connection(111, endpoint_a)])
 
       expect(failure_details { gcp.update_consumer_access({"endpoint" => [[endpoint_b, ""], [endpoint_a, ""]]}) })
         .to eq("consumer_access" => "Already approved by PSC connection ID 111: #{endpoint_a}")
@@ -346,9 +353,25 @@ RSpec.describe PrivateLinkServiceGcpResource do
   end
 
   describe "#reconcile_accept_list" do
+    it "sets what it finds on the rows without saving them and returns the rows it changed" do
+      gcp.update_consumer_access({"endpoint" => [[endpoint_a, "a"], [endpoint_b, "b"]]})
+
+      accepted, changed = gcp.reconcile_accept_list([connection(1, endpoint_a)])
+      expect(accepted).to eq [endpoint_a]
+      expect(changed.map { [it.value, it.connected, it.status] }).to eq [[endpoint_a, true, "ACCEPTED"]]
+      expect(rows).to eq [
+        ["endpoint", 0, nil, endpoint_a, nil, false, nil, "a"],
+        ["endpoint", 1, nil, endpoint_b, nil, false, nil, "b"],
+      ]
+
+      changed.each(&:save_changes)
+      expect(rows.first).to eq ["endpoint", 0, nil, endpoint_a, nil, true, "ACCEPTED", "a"]
+      expect(gcp.reconcile_accept_list([connection(1, endpoint_a)])).to eq [[endpoint_a], []]
+    end
+
     it "accepts nothing and marks nothing connected without connections" do
       gcp.update_consumer_access({"endpoint" => [[endpoint_a, ""]], "psc_connection" => [["111", ""]]})
-      expect(gcp.reconcile_accept_list([])).to eq []
+      expect(reconcile([])).to eq []
       expect(rows).to eq [
         ["endpoint", 0, nil, endpoint_a, nil, false, nil, ""],
         ["endpoint", 0, "111", nil, nil, false, nil, ""],
@@ -358,7 +381,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
     it "accepts the connections of approved endpoints, by ID path or by name where GCP gives no ID, and leaves the others out" do
       gcp.update_consumer_access({"endpoint" => [[endpoint_b, "b"], [endpoint_a, "a"], ["projects/consumer-c/regions/us-central1/forwardingRules/3333", "c"]]})
 
-      accepted = gcp.reconcile_accept_list([
+      accepted = reconcile([
         connection(10, endpoint_b, status: "PENDING"),
         connection(11, endpoint_a, by_name: true),
         connection(12, "projects/stranger/regions/us-central1/forwardingRules/9999", status: "PENDING"),
@@ -376,8 +399,8 @@ RSpec.describe PrivateLinkServiceGcpResource do
       ]
 
       # A second reading that finds the same changes nothing; a connection that went away shows.
-      expect(gcp.reconcile_accept_list([connection(10, endpoint_b, status: "ACCEPTED"), connection(11, endpoint_a)])).to eq [endpoint_a, endpoint_b]
-      expect(gcp.reconcile_accept_list([connection(11, endpoint_a)])).to eq [endpoint_a]
+      expect(reconcile([connection(10, endpoint_b, status: "ACCEPTED"), connection(11, endpoint_a)])).to eq [endpoint_a, endpoint_b]
+      expect(reconcile([connection(11, endpoint_a)])).to eq [endpoint_a]
       expect(gcp.approved_endpoints.map { it.values_at(:connected, :status) }).to eq [[false, nil], [true, "ACCEPTED"], [false, nil]]
     end
 
@@ -389,7 +412,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
       ]
       expect(gcp.accept_entries).to eq []
 
-      expect(gcp.reconcile_accept_list([connection(222, endpoint_b, status: "PENDING"), connection(333, endpoint_a)])).to eq [endpoint_b]
+      expect(reconcile([connection(222, endpoint_b, status: "PENDING"), connection(333, endpoint_a)])).to eq [endpoint_b]
       expect(gcp.approved_psc_connections).to eq [
         {psc_connection_id: "111", state: "unmatched", endpoint: nil, connected: false, status: nil, description: "one"},
         {psc_connection_id: "222", state: "matched", endpoint: endpoint_b, connected: true, status: "PENDING", description: "two"},
@@ -398,17 +421,17 @@ RSpec.describe PrivateLinkServiceGcpResource do
       expect(gcp.approved_endpoints).to eq []
 
       # Matched by its endpoint from now on, whatever PSC connection ID that endpoint comes back with.
-      expect(gcp.reconcile_accept_list([connection(444, endpoint_b)])).to eq [endpoint_b]
+      expect(reconcile([connection(444, endpoint_b)])).to eq [endpoint_b]
       expect(gcp.approved_psc_connections.last).to eq(psc_connection_id: "222", state: "matched", endpoint: endpoint_b, connected: true, status: "ACCEPTED", description: "two")
 
-      expect(gcp.reconcile_accept_list([])).to eq []
+      expect(reconcile([])).to eq []
       expect(gcp.approved_psc_connections.last).to eq(psc_connection_id: "222", state: "matched", endpoint: endpoint_b, connected: false, status: nil, description: "two")
     end
 
     it "shows a PSC connection ID connected, without the endpoint another row already has" do
       gcp.update_consumer_access({"psc_connection" => [["111", ""], ["222", ""]], "endpoint" => [[endpoint_a, ""]]})
 
-      expect(gcp.reconcile_accept_list([connection(111, endpoint_a), connection(222, endpoint_b)])).to eq [endpoint_a, endpoint_b]
+      expect(reconcile([connection(111, endpoint_a), connection(222, endpoint_b)])).to eq [endpoint_a, endpoint_b]
       expect(rows).to eq [
         ["endpoint", 0, nil, endpoint_a, nil, true, "ACCEPTED", ""],
         ["endpoint", 0, "111", nil, nil, true, "ACCEPTED", ""],
@@ -420,7 +443,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
       gcp.update_consumer_access({"project" => [["consumer-a", "2", "a"], ["consumer-b", "", "b"], ["consumer-c", "", "c"]]})
       a1, a2, a3 = (1..3).map { "projects/consumer-a/regions/us-central1/forwardingRules/#{it}00" }
 
-      accepted = gcp.reconcile_accept_list([
+      accepted = reconcile([
         connection(1, a1, status: "PENDING"),
         connection(2, a2, status: "PENDING"),
         connection(3, a3),
@@ -440,7 +463,7 @@ RSpec.describe PrivateLinkServiceGcpResource do
       gcp.update_consumer_access({"network" => [[network_a, "1", "a"], ["projects/consumer-b/global/networks/vpc-b", "", "b"]]})
       network_url = described_class::COMPUTE_URL_PREFIX + network_a
 
-      accepted = gcp.reconcile_accept_list([
+      accepted = reconcile([
         connection(2, endpoint_b, consumer_network: network_url, status: "PENDING"),
         connection(1, endpoint_a, consumer_network: network_url, status: "PENDING"),
         connection(3, "projects/consumer-a/regions/us-central1/forwardingRules/3333", consumer_network: "#{network_url}-other"),

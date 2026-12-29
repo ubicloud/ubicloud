@@ -239,46 +239,8 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       expect { nx.ensure_psc_subnet }.to hop("ensure_firewall_rules")
     end
 
-    it "allocates the first free range of the pool and starts creating it" do
-      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([
-        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: "100.64.0.0/25"),
-        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: ""),
-        v1::Subnetwork.new(network: "#{compute_url}projects/test-gcp-project/global/networks/other", ip_cidr_range: "100.64.0.128/25"),
-      ])
-      expect_insert(name: "#{prefix}-nat-100-64-0-128-25", cidr: "100.64.0.128/25").and_return(started_op)
-
-      expect { nx.ensure_psc_subnet }.to hop("wait_psc_subnet")
-      expect(gcp.nat_subnets.map { [it.cidr.to_s, it.name, it.created] }).to eq([["100.64.0.128/25", "#{prefix}-nat-100-64-0-128-25", false]])
-      expect(frame_value(nx, "psc_subnet")).to eq(region_op_frame)
-    end
-
-    it "skips the ranges GCP refused before and those of other services in the VPC" do
-      other = PrivateLinkService.create(name: "other-psc", project_id: project.id, location_id: location.id, private_subnet_id: ps.id)
-      other_gcp = PrivateLinkServiceGcpResource.create_with_id(other, gcp_vpc_id: gcp_vpc.id, **PrivateLinkServiceGcpResource.initial_names(other.ubid))
-      PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: other_gcp.id, gcp_vpc_id: gcp_vpc.id, cidr: "100.64.0.0/25", name: "other-nat")
-      refresh_frame(nx, new_values: {"psc_cidr_conflicts" => ["100.64.0.128/25"]})
-      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([])
-      expect_insert(name: "#{prefix}-nat-100-64-1-0-25", cidr: "100.64.1.0/25").and_return(started_op)
-
-      expect { nx.ensure_psc_subnet }.to hop("wait_psc_subnet")
-      expect(gcp.nat_subnets.map { it.cidr.to_s }).to eq(["100.64.1.0/25"])
-    end
-
-    it "does not allocate inside the Postgres management range" do
-      expect(Config).to receive(:gcp_postgres_mgmt_net4).and_return("100.64.0.0/24")
-      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([])
-      expect_insert(name: "#{prefix}-nat-100-64-1-0-25", cidr: "100.64.1.0/25").and_return(started_op)
-
-      expect { nx.ensure_psc_subnet }.to hop("wait_psc_subnet")
-    end
-
-    it "fails when the pool has no free range" do
-      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([
-        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: "100.64.0.0/16"),
-      ])
-
-      expect { nx.ensure_psc_subnet }.to raise_error(RuntimeError, "No free PSC NAT subnet in 100.64.0.0/19 for #{pls.ubid}")
-      expect(gcp.nat_subnets).to be_empty
+    it "allocates a range for a service that has no NAT subnet" do
+      expect { nx.ensure_psc_subnet }.to hop("allocate_psc_subnet")
     end
 
     it "creates a subnet that is pending" do
@@ -306,6 +268,47 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
 
       expect { nx.ensure_psc_subnet }.to raise_error(Google::Cloud::InvalidArgumentError, "Invalid value for field")
       expect(gcp.nat_subnets.map(&:created)).to eq([false])
+    end
+  end
+
+  describe "#allocate_psc_subnet" do
+    it "records the first free range of the pool for ensure_psc_subnet to create" do
+      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([
+        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: "100.64.0.0/25"),
+        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: ""),
+        v1::Subnetwork.new(network: "#{compute_url}projects/test-gcp-project/global/networks/other", ip_cidr_range: "100.64.0.128/25"),
+      ])
+
+      expect { nx.allocate_psc_subnet }.to hop("ensure_psc_subnet")
+      expect(gcp.nat_subnets.map { [it.cidr.to_s, it.name, it.created] }).to eq([["100.64.0.128/25", "#{prefix}-nat-100-64-0-128-25", false]])
+    end
+
+    it "skips the ranges GCP refused before and those of other services in the VPC" do
+      other = PrivateLinkService.create(name: "other-psc", project_id: project.id, location_id: location.id, private_subnet_id: ps.id)
+      other_gcp = PrivateLinkServiceGcpResource.create_with_id(other, gcp_vpc_id: gcp_vpc.id, **PrivateLinkServiceGcpResource.initial_names(other.ubid))
+      PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: other_gcp.id, gcp_vpc_id: gcp_vpc.id, cidr: "100.64.0.0/25", name: "other-nat")
+      refresh_frame(nx, new_values: {"psc_cidr_conflicts" => ["100.64.0.128/25"]})
+      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([])
+
+      expect { nx.allocate_psc_subnet }.to hop("ensure_psc_subnet")
+      expect(gcp.nat_subnets.map { it.cidr.to_s }).to eq(["100.64.1.0/25"])
+    end
+
+    it "does not allocate inside the Postgres management range" do
+      expect(Config).to receive(:gcp_postgres_mgmt_net4).and_return("100.64.0.0/24")
+      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([])
+
+      expect { nx.allocate_psc_subnet }.to hop("ensure_psc_subnet")
+      expect(gcp.nat_subnets.map { it.cidr.to_s }).to eq(["100.64.1.0/25"])
+    end
+
+    it "fails when the pool has no free range" do
+      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([
+        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: "100.64.0.0/16"),
+      ])
+
+      expect { nx.allocate_psc_subnet }.to raise_error(RuntimeError, "No free PSC NAT subnet in 100.64.0.0/19 for #{pls.ubid}")
+      expect(gcp.nat_subnets).to be_empty
     end
   end
 
@@ -337,9 +340,16 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       )
     end
 
-    it "takes the first free priority pair of the VPC and adds both rules" do
+    it "records the first free priority pair of the VPC before it adds the rules" do
       other = PrivateLinkService.create(name: "other-psc", project_id: project.id, location_id: location.id, private_subnet_id: ps.id)
       PrivateLinkServiceGcpResource.create_with_id(other, gcp_vpc_id: gcp_vpc.id, firewall_priority: 9000, **PrivateLinkServiceGcpResource.initial_names(other.ubid))
+
+      expect { nx.ensure_firewall_rules }.to hop("ensure_firewall_rules")
+      expect(gcp.firewall_priority).to eq(9002)
+    end
+
+    it "adds both rules at its priority pair, the consumer rule for the NAT subnets that are created" do
+      gcp.update(firewall_priority: 9002)
       nat_subnet("100.64.0.0/25")
       nat_subnet("100.64.0.128/25", created: false)
       expect_tag_lookup
@@ -990,6 +1000,14 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       expect(frame_value(nx, "deadline_target")).to eq("wait")
     end
 
+    it "checks the connections at once on reconcile_connections" do
+      st
+      pls.incr_reconcile_connections
+
+      expect { nx.wait }.to hop("reconcile_connections")
+      expect(Semaphore.where(strand_id: st.id, name: "reconcile_connections").count).to eq(0)
+    end
+
     it "checks the connections otherwise" do
       expect { nx.wait }.to hop("reconcile_connections")
       expect(frame_value(nx, "deadline_target")).to be_nil
@@ -1017,28 +1035,26 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
     end
 
     it "leaves the connections alone without an attachment and checks again later" do
-      st
-      pls.incr_reconcile_connections
       expect_attachment_get(not_found)
 
       expect { nx.reconcile_connections }.to hop("wait", nap: 5 * 60)
-      expect(Semaphore.where(strand_id: st.id, name: "reconcile_connections").count).to eq(0)
     end
 
-    it "applies the accept list when an approved endpoint connected" do
+    it "applies the accept list when an approved endpoint connected, leaving the rows to that label" do
       approve_endpoint(nil, psc_connection_id: "42")
       expect_attachment_get(attachment(connected: [connected_endpoint]))
 
       expect { nx.reconcile_connections }.to hop("ensure_service_attachment_config")
-      expect(gcp.allowed_endpoints.map { [it.value, it.connected, it.status] }).to eq([[endpoint, true, "PENDING"]])
+      expect(gcp.allowed_endpoints.map { [it.value, it.connected, it.status] }).to eq([[nil, false, nil]])
     end
 
-    it "checks again later when the attachment accepts what is approved and connected" do
+    it "saves what the connections say and checks again later when the attachment accepts what is approved and connected" do
       approve_endpoint
       expect_attachment_get(attachment(accept: [endpoint], connected: [connected_endpoint(status: "ACCEPTED")]))
       expect_nat_utilization(123)
 
       expect { nx.reconcile_connections }.to hop("wait", nap: 5 * 60)
+      expect(gcp.allowed_endpoints.map { [it.connected, it.status] }).to eq([[true, "ACCEPTED"]])
       expect(gcp.nat_subnets.count).to eq(1)
     end
 
@@ -1049,12 +1065,8 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       expect_nat_utilization(2, cidr: "100.64.0.128/25")
       expect(Clog).to receive(:emit).with("private link service growing its PSC NAT range",
         {private_link_service_nat_growth: {ubid: pls.ubid, free: 2}}).and_call_original
-      expect(subnetworks_client).to receive(:list).with(project: gcp_project, region:).and_return([
-        v1::Subnetwork.new(network: "#{compute_url}#{network_url}", ip_cidr_range: "100.64.0.0/25"),
-      ])
 
-      expect { nx.reconcile_connections }.to hop("ensure_psc_subnet")
-      expect(gcp.nat_subnets.map { [it.cidr.to_s, it.created] }).to eq([["100.64.0.0/25", true], ["100.64.0.128/25", true], ["100.64.1.0/25", false]])
+      expect { nx.reconcile_connections }.to hop("allocate_psc_subnet")
     end
 
     it "does not grow the NAT range while more addresses than that are free" do
@@ -1236,7 +1248,7 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
       expect(subnetworks_client).to receive(:delete).with(project: gcp_project, region:, subnetwork: name)
     end
 
-    it "forgets the subnets that are gone and deletes the next one" do
+    it "skips the subnets that are gone and deletes the next one" do
       nat_subnet("100.64.0.0/25")
       nat_subnet("100.64.0.128/25")
       nat_subnet("100.64.1.0/25", created: false)
@@ -1245,7 +1257,6 @@ RSpec.describe Prog::Vnet::Gcp::PrivateLinkServiceNexus do
 
       expect { nx.delete_psc_subnets }.to hop("wait_psc_subnet_deleted")
       expect(frame_value(nx, "delete_psc_subnet")).to eq(region_op_frame)
-      expect(gcp.nat_subnets.map { it.cidr.to_s }).to eq(["100.64.0.128/25", "100.64.1.0/25"])
     end
 
     it "destroys the service once every subnet is gone" do
