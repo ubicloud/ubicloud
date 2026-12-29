@@ -89,8 +89,9 @@ class UbiCli
     [status, {"content-type" => "text/plain", "content-length" => message.bytesize.to_s}, [message]]
   ensure
     argv = env.delete("clover.logged_argv")
-    logged_argv = argv[0...25].map { |s| (s.bytesize > 25) ? [s.bytesize, s[0...5], s[-5..]] : s }
-    logged_argv << argv.length if argv.length > 25
+    max_args = e ? 3 : 25
+    logged_argv = argv[0, max_args].map { |s| (s.bytesize > 25) ? [s.bytesize, s[0...5], s[-5..]] : s }
+    logged_argv << argv.length if argv.length > max_args
     Clog.emit("cli command", cli_command: {argv: logged_argv, project: env["clover.project_ubid"]})
   end
 

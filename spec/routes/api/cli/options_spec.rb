@@ -39,15 +39,28 @@ RSpec.describe Clover, "cli" do
     END
   end
 
-  it "truncates long cli command argument lists" do
-    expect(Clog).to receive(:emit).with("cli command", cli_command: {argv: ["version"] + ["a"] * 24 + [26], project: @project.ubid})
-    expect(cli(["version"] + ["a"] * 25, status: 400)).to eq <<~END
-       ! Invalid number of arguments for version subcommand (requires: 0, given: 25)
+  it "truncates long cli command argument lists for successful commands" do
+    expect(Clog).to receive(:emit).with("cli command", cli_command: {argv: ["vm", "list"] + ["-N"] * 23 + [26], project: @project.ubid})
+    expect(cli(["vm", "list"] + ["-N"] * 24)).to eq "\n"
+  end
 
-       Display CLI program version
+  it "does not truncate cli command argument lists for successful commands with 25 arguments" do
+    expect(Clog).to receive(:emit).with("cli command", cli_command: {argv: ["vm", "list"] + ["-N"] * 23, project: @project.ubid})
+    expect(cli(["vm", "list"] + ["-N"] * 23)).to eq "\n"
+  end
 
-       Usage:
-           ubi version
-    END
+  it "truncates cli command argument lists to 3 arguments for failing commands" do
+    expect(Clog).to receive(:emit).with("cli command", cli_command: {argv: ["version", "a", "b", 4], project: @project.ubid})
+    expect(cli(%w[version a b c], status: 400)).to start_with "! Invalid number of arguments for version subcommand (requires: 0, given: 3)\n"
+  end
+
+  it "does not truncate cli command argument lists for failing commands with 3 arguments" do
+    expect(Clog).to receive(:emit).with("cli command", cli_command: {argv: ["version", "a", "b"], project: @project.ubid})
+    expect(cli(%w[version a b], status: 400)).to start_with "! Invalid number of arguments for version subcommand (requires: 0, given: 2)\n"
+  end
+
+  it "truncates cli command argument lists to 3 arguments for commands failing with API errors" do
+    expect(Clog).to receive(:emit).with("cli command", cli_command: {argv: ["vm", "eu-central-h1/foo", "show", 5], project: @project.ubid})
+    expect(cli(%w[vm eu-central-h1/foo show -f id], status: 404)).to start_with "! Unexpected response status: 404\n"
   end
 end
