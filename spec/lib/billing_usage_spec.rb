@@ -149,6 +149,16 @@ RSpec.describe BillingUsage do
       expect(series(now)[:cap_ms]).to eq(ms(Time.utc(2026, 11, 29)))
     end
 
+    it "marks the cap of a slot resized off the minute where it is reached" do
+      slot_tags = {"slot" => "primary-vcpu"}
+      resource_id = Vm.generate_uuid
+      resized_at = Time.utc(2026, 11, 10, 8, 15, 20)
+      create_vm_record(Sequel.pg_range(month_start...resized_at), resource_id:, resource_tags: slot_tags, amount: 4)
+      create_vm_record(Sequel.pg_range(resized_at..), resource_id:, resource_tags: slot_tags)
+
+      expect(series(now)[:cap_ms]).to eq(ms(Time.utc(2026, 11, 29)))
+    end
+
     it "does not mark a cap when no resource reaches 672 hours" do
       create_vm_record(Sequel.pg_range(Time.utc(2026, 11, 3)..))
       expect(series(now)[:cap_ms]).to be_nil

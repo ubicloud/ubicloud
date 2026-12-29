@@ -41,7 +41,7 @@ class BillingUsage
     priced_records = InvoiceGenerator.priced_records(records, @begin_time, time)
     priced_records += @priced_amount_billed_records.select { |br, _, _| br.span.begin < time }
     subtotal = priced_records.sum { |_, _, cost| cost }.round(3).to_f
-    capped = priced_records.any? { |br, duration, _| duration < br.duration(@begin_time, time).ceil }
+    capped = InvoiceGenerator.cap_groups(records).any? { |group| group.sum { it.duration(@begin_time, time) }.floor > InvoiceGenerator::MONTHLY_CAP_MINUTES }
     [subtotal, capped]
   end
 end

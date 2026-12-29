@@ -271,19 +271,24 @@ class InvoiceGenerator
     end
   end
 
-  # Cap billable duration at 672 hours so a month costs the same regardless
-  # of its length. Records sharing a (resource_id, slot) tag, such as a
-  # Postgres primary scaled mid-month, share one cap, which is spent on the
-  # most expensive records first.
-  # Returns [record, billable minutes, cost] for each record.
-  def self.priced_records(billing_records, begin_time, end_time)
-    groups = billing_records.group_by do |br|
+  MONTHLY_CAP_MINUTES = 672 * 60
+
+  # Records sharing a (resource_id, slot) tag, such as a Postgres primary
+  # scaled mid-month, share one cap.
+  def self.cap_groups(billing_records)
+    billing_records.group_by do |br|
       slot = br.resource_tags["slot"]
       slot ? [br.resource_id, slot] : br.id
-    end
+    end.values
+  end
 
-    groups.flat_map do |_, group|
-      remaining = 672 * 60
+  # Cap billable duration at 672 hours so a month costs the same regardless
+  # of its length. The cap of a group is spent on its most expensive records
+  # first.
+  # Returns [record, billable minutes, cost] for each record.
+  def self.priced_records(billing_records, begin_time, end_time)
+    cap_groups(billing_records).flat_map do |group|
+      remaining = MONTHLY_CAP_MINUTES
       durations = group.sort_by { [-it.amount * it.billing_rate["unit_price"], it.span.begin] }.to_h do |br|
         duration = [br.duration(begin_time, end_time).ceil, remaining].min
         remaining -= duration
