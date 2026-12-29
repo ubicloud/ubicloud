@@ -151,4 +151,5 @@ end
 #  private_link_service_private_subnet_fkey    | (private_subnet_id, project_id, location_id) REFERENCES private_subnet(id, project_id, location_id)
 # Referenced By:
 #  private_link_service_aws_resource | private_link_service_aws_resource_id_fkey              | (id) REFERENCES private_link_service(id) ON DELETE CASCADE
+#  private_link_service_gcp_resource | private_link_service_gcp_resource_id_fkey              | (id) REFERENCES private_link_service(id) ON DELETE CASCADE
 #  private_link_service_port         | private_link_service_port_private_link_service_id_fkey | (private_link_service_id) REFERENCES private_link_service(id) ON DELETE CASCADE
