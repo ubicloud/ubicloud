@@ -50,7 +50,7 @@ metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "resp
 if partition_number
   # Start with a random offset, so that multiple respirate processes are unlikely
   # to run the old strand scan at the same time.
-  next_old_strand_scan = Time.now + (5 * rand)
+  next_old_strand_scan = Time.now + (Config.dispatcher_old_strand_scan_seconds * rand)
 end
 no_old_strands = true
 
@@ -67,7 +67,7 @@ d.handle_disconnects("unexpected respirate scan thread error", db: DB) do
       # if we are processing strands from another partition, we should ensure
       # they are all processed.
       if (no_old_strands = d.start_cohort(d.scan_old))
-        next_old_strand_scan = Time.now + 5
+        next_old_strand_scan = Time.now + Config.dispatcher_old_strand_scan_seconds
       end
     end
 

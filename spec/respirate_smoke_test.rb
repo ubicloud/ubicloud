@@ -2,6 +2,10 @@
 
 ENV["RACK_ENV"] = "test"
 
+# Use a short old strand scan interval, so that strands in partitions without
+# a respirate process are picked up quickly by other respirate processes.
+ENV["DISPATCHER_OLD_STRAND_SCAN_SECONDS"] ||= "5"
+
 num_processes = if (arg = ARGV.shift)
   num_partitions = Integer(arg).clamp(1, nil)
   partitioned = true if num_partitions > 1
