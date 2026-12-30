@@ -30,6 +30,8 @@ RSpec.describe WorkerForker, :no_db_transaction do
 
   def run_forker(num_workers, poll_interval: 0.01, reap_timeout: 2, &block)
     forker = described_class.new("test", num_workers, poll_interval:, reap_timeout:, &block)
+    # Avoid the restart delay in forked workers for quickly restarted workers.
+    allow(forker).to receive(:sleep)
     @run_thread = Thread.new { forker.run }
     forker
   end
@@ -159,9 +161,50 @@ RSpec.describe WorkerForker, :no_db_transaction do
       indexes = []
       forker = described_class.new("test", 2) { indexes << it }
       expect(Process).to receive(:fork).twice.and_yield.and_return(1234567, 1234568)
+      expect(forker).not_to receive(:sleep)
       forker.start_workers
       expect(indexes).to eq [0, 1]
       expect(forker.instance_variable_get(:@workers)).to eq(1234567 => 0, 1234568 => 1)
+    end
+
+    def restart_worker(forker, pid)
+      forker.reap_worker(pid, instance_double(Process::Status, pid:, exitstatus: 1, termsig: nil))
+      forker.start_worker
+    end
+
+    it "sleeps for random seconds before calling the block if the worker is restarted within the delay period" do
+      indexes = []
+      forker = described_class.new("test", 1) { indexes << it }
+      expect(Process).to receive(:fork).twice.and_yield.and_return(1234567, 1234568)
+      expect(forker).to receive(:clock_time).and_return(100, 100 + described_class::CRASHED_WORKER_START_DELAY_WITHIN_SECONDS - 1)
+      forker.start_worker
+      expect(forker).to receive(:rand).with(described_class::CRASHED_WORKER_START_DELAY_RANGE).and_return(5)
+      expect(forker).to receive(:sleep).with(5)
+      restart_worker(forker, 1234567)
+      expect(indexes).to eq [0, 0]
+      expect(forker.instance_variable_get(:@workers)).to eq(1234568 => 0)
+    end
+
+    it "does not sleep before calling the block if the worker is restarted after the delay period" do
+      indexes = []
+      forker = described_class.new("test", 1) { indexes << it }
+      expect(Process).to receive(:fork).twice.and_yield.and_return(1234567, 1234568)
+      expect(forker).to receive(:clock_time).and_return(100, 100 + described_class::CRASHED_WORKER_START_DELAY_WITHIN_SECONDS)
+      expect(forker).not_to receive(:sleep)
+      forker.start_worker
+      restart_worker(forker, 1234567)
+      expect(indexes).to eq [0, 0]
+    end
+
+    it "tracks restart times separately for each worker index" do
+      indexes = []
+      forker = described_class.new("test", 2) { indexes << it }
+      expect(Process).to receive(:fork).exactly(3).times.and_yield.and_return(1234567, 1234568, 1234569)
+      expect(forker).to receive(:clock_time).and_return(100, 100 + described_class::CRASHED_WORKER_START_DELAY_WITHIN_SECONDS, 110 + described_class::CRASHED_WORKER_START_DELAY_WITHIN_SECONDS)
+      expect(forker).not_to receive(:sleep)
+      forker.start_workers
+      restart_worker(forker, 1234567)
+      expect(indexes).to eq [0, 1, 0]
     end
   end
 

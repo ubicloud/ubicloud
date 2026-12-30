@@ -1,10 +1,14 @@
 # frozen_string_literal: true
 
 class WorkerForker
+  CRASHED_WORKER_START_DELAY_WITHIN_SECONDS = 180
+  CRASHED_WORKER_START_DELAY_RANGE = 1.0...10
+
   def initialize(app_name, num_workers, poll_interval: 1, reap_timeout: 5, &block)
     @num_workers = num_workers.clamp(1, nil)
     @workers = {}
     @worker_indexes = Array.new(num_workers) { it }.reverse!
+    @last_restart_clocktimes = Array.new(num_workers)
     @block = block
     @shutdown_queue = Queue.new
     @shutdown = false
@@ -51,9 +55,14 @@ class WorkerForker
 
   def start_worker
     index = @worker_indexes.pop
+    last_restart_clock_time = @last_restart_clocktimes[index]
+    new_clock_time = @last_restart_clocktimes[index] = clock_time
     pid = Process.fork do
       Signal.trap(:INT, "DEFAULT")
       Signal.trap(:TERM, "DEFAULT")
+      if last_restart_clock_time && (new_clock_time - last_restart_clock_time < CRASHED_WORKER_START_DELAY_WITHIN_SECONDS)
+        sleep(rand(CRASHED_WORKER_START_DELAY_RANGE))
+      end
       @block.call(index)
     end
     @workers[pid] = index
@@ -112,5 +121,9 @@ class WorkerForker
       thread.join(@reap_timeout / 10.0)
       1
     end
+  end
+
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 end
