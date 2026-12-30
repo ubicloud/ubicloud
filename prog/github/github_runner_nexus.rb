@@ -103,8 +103,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
           size = Option.aws_instance_type_name("m8i", vcpus)
           alternative_families = ["m7i"]
         else
-          size = Option.aws_instance_type_name("m9g", vcpus)
-          alternative_families = ["m8g", "m7g"]
+          size = Option.aws_instance_type_name("m7g", vcpus)
+          alternative_families = ["m8g", "m9g"]
         end
       end
     end
