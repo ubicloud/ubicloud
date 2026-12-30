@@ -52,7 +52,6 @@ RSpec.describe Clover, "github" do
 
   it "fails if project not found at session" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
-    expect(Clog).to receive(:emit).with("GitHub callback state check", {github_callback_state: {installation_id: 345, account_ubid: user.ubid, session_state: false, github_state: true, state_match: nil}}).and_call_original
     expect(Clog).to receive(:emit).with("GitHub callback failed due to lack of project in the session", {installation_failed: {id: 345, account_ubid: user.ubid}}).and_call_original
 
     visit "/github/callback?code=123123&installation_id=345&state=test-state"
@@ -62,9 +61,36 @@ RSpec.describe Clover, "github" do
     expect(GithubInstallation[installation_id: 345]).to be_nil
   end
 
-  it "fails if the account cannot access the project in session" do
+  ["", "&state=", "&state=other-state"].each do |state_param|
+    it "fails and clears the session if the state is #{state_param.empty? ? "missing" : "invalid"} (#{state_param.inspect})" do
+      expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
+      expect(adhoc_client).not_to receive(:get)
+
+      visit "/set_github_installation_project_id/#{project.ubid}"
+      visit "/github/callback?code=123123&installation_id=345#{state_param}"
+
+      expect(page.title).to eq("Ubicloud - Projects")
+      expect(page).to have_flash_error("You should initiate the GitHub App installation request from the project's GitHub runner integration page.")
+      expect(page.driver.request.session).not_to include("github_installation_project_id", "github_installation_state")
+      expect(GithubInstallation[installation_id: 345]).to be_nil
+    end
+  end
+
+  it "does not allow reusing the state" do
+    expect(oauth_client).to receive(:exchange_code_for_token).with("123123").twice.and_return({access_token: "123"})
+    expect(adhoc_client).to receive(:get).with("/user/installations").and_return({installations: []})
+
+    visit "/set_github_installation_project_id/#{project.ubid}"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
+    expect(page).to have_flash_error(/^GitHub App installation failed.*/)
+
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
+    expect(page.title).to eq("Ubicloud - Projects")
+    expect(page).to have_flash_error("You should initiate the GitHub App installation request from the project's GitHub runner integration page.")
+  end
+
+  it "fails if the state is valid but the account cannot access the project in session" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
-    expect(Clog).to receive(:emit).with("GitHub callback state check", {github_callback_state: {installation_id: 345, account_ubid: user.ubid, session_state: true, github_state: true, state_match: true}}).and_call_original
     expect(Clog).to receive(:emit).with("GitHub callback failed due to lack of project in the session", {installation_failed: {id: 345, account_ubid: user.ubid}}).and_call_original
     other_project = create_account("other@example.com").create_project_with_default_policy("other-project")
 
