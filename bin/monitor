@@ -30,7 +30,7 @@ Process.warmup
 supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
   partition_number = (partition_number - 1) * num_workers + worker_index + 1
 
-  metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "monitor", project_id: Config.control_plane_metrics_service_project_id).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
+  metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "monitor", project_id: Config.control_plane_metrics_service_project_id, instance: "monitor.#{partition_number}").tap(&:run_thread) if Config.control_plane_metrics_report_enabled
 
   # Information (seconds, log message, log key) for stuck pulses for monitor jobs.
   monitor_pulse_info = [120, "Pulse check has stuck.", :pulse_check_stuck].freeze
