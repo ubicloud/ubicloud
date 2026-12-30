@@ -109,6 +109,17 @@ supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
 
   runner = MonitorRunner.new(monitor_resources:, metric_export_resources:, repartitioner:, **runner_args)
 
+  shutting_down = false
+  do_shutdown = proc do
+    shutting_down = true
+    repartitioner.shutdown!
+    runner.shutdown!
+    checkout_telemetry.shutdown!
+  end
+
+  Signal.trap("INT", &do_shutdown)
+  Signal.trap("TERM", &do_shutdown)
+
   repartition_thread = Thread.new do
     repartitioner.listen
   rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError
@@ -123,18 +134,10 @@ supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
   # all monitor processes know the expected partitioning. The rand is to avoid thundering herd issues.
   sleep(1 + rand)
   3.times do
+    break if shutting_down
     repartitioner.notify(db: DB)
     sleep 1
   end
-
-  do_shutdown = proc do
-    repartitioner.shutdown!
-    runner.shutdown!
-    checkout_telemetry.shutdown!
-  end
-
-  Signal.trap("INT", &do_shutdown)
-  Signal.trap("TERM", &do_shutdown)
 
   runner.run
 
