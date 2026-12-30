@@ -23,6 +23,9 @@ num_workers = Config.monitor_num_workers
 partition_number = Integer(partition_number)
 raise "invalid partition_number: #{partition_number}" if partition_number < 1 || partition_number * num_workers > max_partition
 
+checkout_telemetry = ConnectionCheckoutTelemetry.new
+checkout_telemetry.setup
+
 clover_freeze
 Sequel::DATABASES.each(&:disconnect)
 Process.warmup
@@ -96,8 +99,7 @@ supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
     &:export_metrics
   )
 
-  checkout_telemetry = ConnectionCheckoutTelemetry.new
-  checkout_telemetry.setup_and_run_thread
+  checkout_telemetry.run_thread
 
   repartitioner = Repartitioner.new(partition_number:, channel: :monitor, listen_timeout: 1, recheck_seconds: 18, stale_seconds: 40, max_partition:)
 
