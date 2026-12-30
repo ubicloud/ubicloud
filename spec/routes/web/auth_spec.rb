@@ -1348,7 +1348,7 @@ RSpec.describe Clover, "auth" do
 
       click_link "Install the Ubicloud GitHub app"
       expect(page.status_code).to eq(200)
-      expect(page.driver.request.session["login_redirect"]).to eq("/apps/test/installations/new")
+      expect(page.driver.request.session["login_redirect"]).to match(%r{\A/apps/test/installations/new\?state=[A-Za-z0-9_-]{43}\z})
 
       require "octokit"
       oauth_client = instance_double(Octokit::Client)
@@ -1360,7 +1360,7 @@ RSpec.describe Clover, "auth" do
 
       visit "/set_github_installation_project_id/#{project.ubid}"
       GithubInstallation.create(installation_id: 0, name: "bogus", type: "bogus", project_id: project.id)
-      visit "/github/callback?code=123123&installation_id=345"
+      visit "/github/callback?code=123123&installation_id=345&state=test-state"
       expect(page).to have_content("Step 3 of 4")
       expect(page).to have_no_content("Step 4 of 4")
 

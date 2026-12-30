@@ -52,11 +52,46 @@ RSpec.describe Clover, "github" do
 
   it "fails if project not found at session" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
+    expect(Clog).to receive(:emit).with("GitHub callback state check", {github_callback_state: {installation_id: 345, account_ubid: user.ubid, session_state: false, github_state: true, state_match: nil}}).and_call_original
+    expect(Clog).to receive(:emit).with("GitHub callback failed due to lack of project in the session", {installation_failed: {id: 345, account_ubid: user.ubid}}).and_call_original
 
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - Projects")
     expect(page).to have_flash_error("You should initiate the GitHub App installation request from the project's GitHub runner integration page.")
+    expect(GithubInstallation[installation_id: 345]).to be_nil
+  end
+
+  it "fails if the account cannot access the project in session" do
+    expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
+    expect(Clog).to receive(:emit).with("GitHub callback state check", {github_callback_state: {installation_id: 345, account_ubid: user.ubid, session_state: true, github_state: true, state_match: true}}).and_call_original
+    expect(Clog).to receive(:emit).with("GitHub callback failed due to lack of project in the session", {installation_failed: {id: 345, account_ubid: user.ubid}}).and_call_original
+    other_project = create_account("other@example.com").create_project_with_default_policy("other-project")
+
+    visit "/set_github_installation_project_id/#{other_project.ubid}"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
+
+    expect(page.title).to eq("Ubicloud - Projects")
+    expect(page).to have_flash_error("You should initiate the GitHub App installation request from the project's GitHub runner integration page.")
+    expect(GithubInstallation[installation_id: 345]).to be_nil
+  end
+
+  it "creates installation using the state generated when starting the installation" do
+    expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({access_token: "123"})
+    expect(adhoc_client).to receive(:get).with("/user/installations").and_return({installations: [{id: 345, account: {id: 678, login: "test-user", type: "User"}}]})
+
+    visit "#{project.path}/github/create"
+    # The test browser follows the redirect to github.com, which has its own session.
+    login_redirect = page.driver.request.session["login_redirect"]
+    expect(login_redirect).to match(%r{\A/apps/runner-app/installations/new\?state=[A-Za-z0-9_-]{43}\z})
+    state = login_redirect.split("state=").last
+
+    visit "http://www.example.com/github/callback?code=123123&installation_id=345&state=#{state}"
+
+    expect(page.title).to eq("Ubicloud - Active Runners")
+    expect(page).to have_flash_notice("GitHub runner integration is enabled for #{project.name} project.")
+    expect(GithubInstallation[installation_id: 345].project_id).to eq(project.id)
+    expect(page.driver.request.session).not_to include("github_installation_project_id", "github_installation_state")
   end
 
   it "raises forbidden when does not have permissions to the project in session" do
@@ -64,7 +99,7 @@ RSpec.describe Clover, "github" do
 
     visit "/set_github_installation_project_id/#{project.ubid}"
     AccessControlEntry.dataset.destroy
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - Forbidden")
     expect(page.status_code).to eq(403)
@@ -75,7 +110,7 @@ RSpec.describe Clover, "github" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("123123").and_return({})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123&installation_id=345&setup_action=request"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state&setup_action=request"
 
     expect(page.title).to eq("Ubicloud - #{project.name} - Users")
     expect(page).to have_flash_notice(/.*awaiting approval from the GitHub organization's administrator.*/)
@@ -99,7 +134,7 @@ RSpec.describe Clover, "github" do
     expect(oauth_client).to receive(:exchange_code_for_token).with("invalid").and_return({})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=invalid&installation_id=345"
+    visit "/github/callback?code=invalid&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
     expect(page).to have_flash_error(/^GitHub App installation failed.*/)
@@ -110,7 +145,7 @@ RSpec.describe Clover, "github" do
     expect(adhoc_client).to receive(:get).with("/user/installations").and_return({installations: []})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
     expect(page).to have_flash_error(/^GitHub App installation failed.*/)
@@ -121,7 +156,7 @@ RSpec.describe Clover, "github" do
     expect(adhoc_client).to receive(:get).with("/user/installations").and_raise(Octokit::Unauthorized)
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
     expect(page).to have_flash_error(/^GitHub App installation failed.*/)
@@ -134,7 +169,7 @@ RSpec.describe Clover, "github" do
     visit "/set_github_installation_project_id/#{project.ubid}"
     suspended_account = Account.create(email: "suspend@example.com", suspended_at: Time.now)
     project.add_account(suspended_account)
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - project-1 Dashboard")
     expect(page).to have_flash_error("GitHub runner integration is not allowed for inactive projects")
@@ -145,7 +180,7 @@ RSpec.describe Clover, "github" do
     expect(adhoc_client).to receive(:get).with("/user/installations").and_return({installations: [{id: 345, account: {id: 678, login: "test-user", type: "User"}}]})
 
     visit "/set_github_installation_project_id/#{project.ubid}"
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page.title).to eq("Ubicloud - Active Runners")
     expect(page).to have_flash_notice("GitHub runner integration is enabled for #{project.name} project.")
@@ -164,7 +199,7 @@ RSpec.describe Clover, "github" do
 
     visit "/set_github_installation_project_id/#{project.ubid}"
     visit "/set_github_actions_setup"
-    visit "/github/callback?code=123123&installation_id=345"
+    visit "/github/callback?code=123123&installation_id=345&state=test-state"
 
     expect(page).to have_current_path("/?setup=github_actions")
     expect(page.title).to eq("Ubicloud - GitHub Actions Setup")
