@@ -258,10 +258,14 @@ task "check_separate_requires" do
   sh({"RACK_ENV" => "test", "LOAD_FILES_SEPARATELY_CHECK" => "1"}, RbConfig.ruby, "-r", "./loader", "-e", "")
 end
 
+# Run smoke tests in frozen mode, with all constants autoloaded, as that is
+# how the daemons run in production.
+smoke_test_env = {"CLOVER_FREEZE" => "true", "FORCE_AUTOLOAD" => "1"}.freeze
+
 desc "Run monitor smoke test"
 task :monitor_smoke_test do
   %w[1 4].each do |num_workers|
-    sh({"MONITOR_NUM_WORKERS" => num_workers}, RbConfig.ruby, "spec/monitor_smoke_test.rb")
+    sh(smoke_test_env.merge("MONITOR_NUM_WORKERS" => num_workers), RbConfig.ruby, "spec/monitor_smoke_test.rb")
   end
 end
 
@@ -273,7 +277,7 @@ end
 desc "Run respirate smoke tests"
 task :respirate_smoke_test do
   %w[1 2].each do |num_workers|
-    env = {"RESPIRATE_NUM_WORKERS" => num_workers}
+    env = smoke_test_env.merge("RESPIRATE_NUM_WORKERS" => num_workers)
 
     # not partitioned, 1 process
     sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb")
@@ -289,7 +293,7 @@ task :respirate_smoke_test do
     sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb", "8", "7")
   end
 
-  sh(RbConfig.ruby, "spec/aws_instance_terminator_smoke_test.rb")
+  sh(smoke_test_env, RbConfig.ruby, "spec/aws_instance_terminator_smoke_test.rb")
 end
 
 desc "Report associations that can be removed and association options that should be added"

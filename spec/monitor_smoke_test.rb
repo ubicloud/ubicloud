@@ -118,8 +118,24 @@ lines.each_value(&:uniq!).each_value { it.sort_by!(&:inspect) }
   end
 end
 
-unless lines[:other].flat_map(&:keys).uniq.sort == ["message", "monitor_metrics"]
+other_lines = lines[:other].group_by { (it.keys - ["message"]).sort }
+worker_starts = other_lines.delete(["monitor_worker_process_start"]) || []
+worker_exits = other_lines.delete(["monitor_worker_process_exit"]) || []
+
+unless other_lines.keys == [["monitor_metrics"]]
   warn "unexpected other lines: #{lines[:other]}"
+  exit 1
+end
+
+unless worker_starts.length == num_partitions
+  warn "unexpected number of monitor worker process starts (should be #{num_partitions}): #{worker_starts}"
+  exit 1
+end
+
+worker_start_pids = worker_starts.map { it["monitor_worker_process_start"]["pid"] }.sort
+worker_exit_pids = worker_exits.map { it["monitor_worker_process_exit"]["pid"] }.sort
+unless worker_exit_pids == worker_start_pids && worker_exits.all? { it["monitor_worker_process_exit"]["exitstatus"] == 0 }
+  warn "not all monitor worker processes exited cleanly: #{worker_exits}"
   exit 1
 end
 
