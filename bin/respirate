@@ -54,7 +54,7 @@ supervisor = WorkerForker.new("respirate", num_workers) do |worker_index|
   Signal.trap("INT") { d.shutdown }
   Signal.trap("TERM") { d.shutdown }
 
-  metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "respirate", project_id: Config.control_plane_metrics_service_project_id, interval: 30).tap(&:run_thread) if Config.control_plane_metrics_report_enabled
+  metrics_reporter = MetricsReporter.new(metrics: ControlPlaneMetrics, name: "respirate", project_id: Config.control_plane_metrics_service_project_id, interval: 30, instance: "respirate.#{partition_number}").tap(&:run_thread) if Config.control_plane_metrics_report_enabled
 
   if partition_number
     # Start with a random offset, so that multiple respirate processes are unlikely
