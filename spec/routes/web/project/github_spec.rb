@@ -110,7 +110,7 @@ RSpec.describe Clover, "github" do
       end
 
       click_link "Install the Ubicloud GitHub app"
-      expect(page.driver.request.session["login_redirect"]).to eq("/apps/runner-app/installations/new")
+      expect(page.driver.request.session["login_redirect"]).to match(%r{\A/apps/runner-app/installations/new\?state=[A-Za-z0-9_-]{43}\z})
 
       require "octokit"
       oauth_client = instance_double(Octokit::Client)
@@ -121,7 +121,7 @@ RSpec.describe Clover, "github" do
       expect(adhoc_client).to receive(:get).with("/user/installations").and_return({installations: [{id: 345, account: {login: "test-user", type: "User"}}]})
 
       visit "/set_github_installation_project_id/#{project.ubid}"
-      visit "/github/callback?code=123123&installation_id=345"
+      visit "/github/callback?code=123123&installation_id=345&state=test-state"
       expect(page).to have_current_path("#{project.path}/github/setup")
       expect(page).to have_content("Step 3 of 4")
 
@@ -176,7 +176,7 @@ RSpec.describe Clover, "github" do
       click_link "Install the Ubicloud GitHub app"
 
       expect(page.status_code).to eq(200)
-      expect(page.driver.request.session["login_redirect"]).to eq("/apps/runner-app/installations/new")
+      expect(page.driver.request.session["login_redirect"]).to match(%r{\A/apps/runner-app/installations/new\?state=[A-Za-z0-9_-]{43}\z})
     end
 
     it "can connect GitHub account before adding payment method" do
@@ -188,7 +188,7 @@ RSpec.describe Clover, "github" do
       click_link "Install the Ubicloud GitHub app"
 
       expect(page.status_code).to eq(200)
-      expect(page.driver.request.session["login_redirect"]).to eq("/apps/runner-app/installations/new")
+      expect(page.driver.request.session["login_redirect"]).to match(%r{\A/apps/runner-app/installations/new\?state=[A-Za-z0-9_-]{43}\z})
     end
 
     it "can switch between installations" do

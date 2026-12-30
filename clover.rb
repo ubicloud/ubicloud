@@ -1091,6 +1091,7 @@ class Clover < Roda
       r.get :ubid_uuid do |id|
         no_authorization_needed
         session["github_installation_project_id"] = id
+        session["github_installation_state"] = "test-state"
         ""
       end
     end

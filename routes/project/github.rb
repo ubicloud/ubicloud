@@ -24,8 +24,10 @@ class Clover
     end
 
     r.get web?, "create" do
+      state = SecureRandom.urlsafe_base64(32)
       session["github_installation_project_id"] = @project.id
-      r.redirect "https://github.com/apps/#{Config.github_app_name}/installations/new", 302
+      session["github_installation_state"] = state
+      r.redirect "https://github.com/apps/#{Config.github_app_name}/installations/new?state=#{state}", 302
     end
 
     r.get web?, "setup" do

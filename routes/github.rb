@@ -29,7 +29,12 @@ class Clover
         r.redirect installation, "/runner"
       end
 
-      unless (@project = project = current_account.projects_dataset.with_pk(session.delete("github_installation_project_id")))
+      project_id = session.delete("github_installation_project_id")
+      expected_state = session.delete("github_installation_state")
+      state = typecast_params.nonempty_str("state")
+      state_match = Rack::Utils.secure_compare(expected_state, state) if expected_state && state
+      Clog.emit("GitHub callback state check", {github_callback_state: {installation_id:, account_ubid: current_account.ubid, session_state: !expected_state.nil?, github_state: !state.nil?, state_match:}})
+      unless (@project = project = current_account.projects_dataset.with_pk(project_id))
         flash["error"] = "You should initiate the GitHub App installation request from the project's GitHub runner integration page."
         Clog.emit("GitHub callback failed due to lack of project in the session", {installation_failed: {id: installation_id, account_ubid: current_account.ubid}})
         r.redirect "/project"
