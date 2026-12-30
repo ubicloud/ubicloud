@@ -2056,7 +2056,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(Page.first).to have_attributes(
         summary: "GitHub API rate limit exceeded for installation #{installation.ubid}",
         tag: Page.generate_tag(["GithubRateLimitExceeded", installation.ubid]),
-        severity: "warning",
+        severity: "info",
         resource_id: installation.id,
       )
     end
@@ -2120,7 +2120,7 @@ RSpec.describe Prog::Github::GithubRunnerNexus do
       expect(mail.to).to contain_exactly("github-user@example.com", "another-github-user@example.com")
       expect(mail.subject).to eq("Action Required: Couldn't provision Ubicloud runners for the \"test-repo\" repository")
       expect(mail.html_part.body).to include("Repository level self-hosted runners are disabled on this repository.")
-      expect(Page.first).to have_attributes(tag: Page.generate_tag(["GithubSelfHostRunnersDisabled", installation.ubid]), resource_id: installation.id)
+      expect(Page.first).to have_attributes(tag: Page.generate_tag(["GithubSelfHostRunnersDisabled", installation.ubid]), resource_id: installation.id, severity: "info")
     end
 
     it "destroys the runner and emails project users if GitHub Actions are disabled" do

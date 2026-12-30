@@ -328,7 +328,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       Clog.emit("Matched a known GitHub API error", {matched_github_api_error: {error_message: e.message, label: github_runner.label, repository_name: github_runner.repository_name}})
       summary, tag_parts, resource_id = page_args
       # Only notify when a new page is created, to avoid duplicate emails.
-      page = Prog::PageNexus.assemble(summary, tag_parts, installation_ubid, resource_id:, severity: "warning")
+      page = Prog::PageNexus.assemble(summary, tag_parts, installation_ubid, resource_id:, severity: "info")
       if page && (receivers = Authorization.allowed_accounts_dataset(project.id, "Project:github", project).select_map(:email)).any?
         repository_name = github_runner.repository_name
         Util.send_email(
@@ -368,7 +368,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         ["GithubRateLimitExceeded", installation_ubid],
         installation_ubid,
         resource_id: github_runner.installation_id,
-        severity: "warning",
+        severity: "info",
         extra_data: {
           remaining: rate_limit.remaining,
           limit: rate_limit.limit,
