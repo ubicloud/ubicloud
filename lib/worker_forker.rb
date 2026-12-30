@@ -52,6 +52,8 @@ class WorkerForker
   def start_worker
     index = @worker_indexes.pop
     pid = Process.fork do
+      Signal.trap(:INT, "DEFAULT")
+      Signal.trap(:TERM, "DEFAULT")
       @block.call(index)
     end
     @workers[pid] = index
