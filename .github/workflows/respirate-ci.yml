@@ -56,3 +56,6 @@ jobs:
 
     - name: Run respirate smoke test
       run: bundle exec rake respirate_smoke_test
+
+    - name: Run aws instance terminator smoke test
+      run: bundle exec rake aws_instance_terminator_smoke_test

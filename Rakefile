@@ -292,7 +292,10 @@ task :respirate_smoke_test do
     # in a respirate process, checking that other processes pick up the slack.
     sh(env, RbConfig.ruby, "spec/respirate_smoke_test.rb", "8", "7")
   end
+end
 
+desc "Run aws_instance_terminator smoke tests"
+task :aws_instance_terminator_smoke_test do
   sh(smoke_test_env, RbConfig.ruby, "spec/aws_instance_terminator_smoke_test.rb")
 end
 
