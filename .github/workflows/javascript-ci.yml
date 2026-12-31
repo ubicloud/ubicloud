@@ -10,9 +10,7 @@ on:
       - main
     paths:
       - 'mise.toml'
-      - 'assets/js/**'
-      - 'assets/css/tailwind.css'
-      - 'tailwind.config.js'
+      - 'assets/**'
       - 'views/**'
       - 'clover.rb'
       - 'spec/javascript_test.rb'
@@ -21,9 +19,7 @@ on:
   pull_request:
     paths:
       - 'mise.toml'
-      - 'assets/js/**'
-      - 'assets/css/tailwind.css'
-      - 'tailwind.config.js'
+      - 'assets/**'
       - 'views/**'
       - 'clover.rb'
       - 'spec/javascript_test.rb'
@@ -47,4 +43,6 @@ jobs:
         setup-node: true
 
     - name: Run JavaScript tests
-      run: bundle exec rake javascript_test
+      run: |
+        RACK_ENV=test bundle exec rake assets:precompile
+        bundle exec rake javascript_test
