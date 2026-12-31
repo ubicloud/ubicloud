@@ -91,7 +91,7 @@ class Account < Sequel::Model(:accounts)
       greeting: "Hi #{name},",
       body: ["We're reaching out to you regarding your account.",
         *reason,
-        "If you think this was a mistake, please send us a support request via support@ubicloud.com."])
+        "If you think this was a mistake, please send us a support request via #{Config.support_email}."])
   end
 
   def unsuspend

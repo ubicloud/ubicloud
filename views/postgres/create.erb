@@ -26,7 +26,7 @@
     ]
   else
     [
-      "<p>To run Ubicloud Postgres in your own AWS account using <a href='https://www.ubicloud.com/postgresql-on-aws-high-iops'>BYOC (AWS)</a>, email us at <a href='mailto:support@ubicloud.com'>support@ubicloud.com</a></p>",
+      "<p>To run Ubicloud Postgres in your own AWS account using <a href='https://www.ubicloud.com/postgresql-on-aws-high-iops'>BYOC (AWS)</a>, email us at <a href='mailto:#{h(Config.support_email)}'>#{h(Config.support_email)}</a></p>",
       "<label class=\"form_flavor form_flavor_standard byoc\"><input type='radio' name='byoc' value='byoc' disabled><span>Your Own AWS Account</span></label>"
     ]
   end
