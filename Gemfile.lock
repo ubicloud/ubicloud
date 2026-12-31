@@ -450,7 +450,7 @@ GEM
       uber (< 0.2.0)
     retriable (4.2.0)
     rexml (3.4.8)
-    rodauth (2.53.0)
+    rodauth (2.54.0)
       roda (>= 2.6.0)
       sequel (>= 4)
     rodauth-omniauth (0.6.2)
