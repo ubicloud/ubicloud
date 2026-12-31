@@ -26,6 +26,18 @@ raise "invalid partition_number: #{partition_number}" if partition_number < 1 ||
 checkout_telemetry = ConnectionCheckoutTelemetry.new
 checkout_telemetry.setup
 
+if Config.test?
+  # Run during monitor smoke tests. This must be done before freezing,
+  # since it modifies Clog and MonitorResourceStub.
+  $stdout.sync = $stderr.sync = true
+  # Ensure clog output during smoke test
+  Clog::Config = Struct.new(:test?).new(false)
+  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "vp"))
+  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "down"), pulse: "down")
+  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "evloop"), need_event_loop: true)
+  MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "mc2"), metrics_count: 2)
+end
+
 clover_freeze
 Sequel::DATABASES.each(&:disconnect)
 Process.warmup
@@ -42,14 +54,6 @@ supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
   metric_export_pulse_info = [100, "Pulse check has stuck.", :pulse_check_stuck].freeze
 
   if Config.test?
-    # Run during monitor smoke tests
-    $stdout.sync = $stderr.sync = true
-    # Ensure clog output during smoke test
-    Clog::Config = Struct.new(:test?).new(false)
-    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "vp"))
-    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "down"), pulse: "down")
-    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "evloop"), need_event_loop: true)
-    MonitorResourceStub.add(UBID.generate_vanity("et", "mr", "mc2"), metrics_count: 2)
     monitor_models = [MonitorResourceStub]
     metric_export_models = [MonitorResourceStub]
     runner_args = {scan_every: 1, report_every: 1, enqueue_every: 1, check_stuck_pulses_every: 1}
@@ -105,6 +109,17 @@ supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
 
   runner = MonitorRunner.new(monitor_resources:, metric_export_resources:, repartitioner:, **runner_args)
 
+  shutting_down = false
+  do_shutdown = proc do
+    shutting_down = true
+    repartitioner.shutdown!
+    runner.shutdown!
+    checkout_telemetry.shutdown!
+  end
+
+  Signal.trap("INT", &do_shutdown)
+  Signal.trap("TERM", &do_shutdown)
+
   repartition_thread = Thread.new do
     repartitioner.listen
   rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError
@@ -119,18 +134,10 @@ supervisor = WorkerForker.new("monitor", num_workers) do |worker_index|
   # all monitor processes know the expected partitioning. The rand is to avoid thundering herd issues.
   sleep(1 + rand)
   3.times do
+    break if shutting_down
     repartitioner.notify(db: DB)
     sleep 1
   end
-
-  do_shutdown = proc do
-    repartitioner.shutdown!
-    runner.shutdown!
-    checkout_telemetry.shutdown!
-  end
-
-  Signal.trap("INT", &do_shutdown)
-  Signal.trap("TERM", &do_shutdown)
 
   runner.run
 
