@@ -97,14 +97,14 @@ cards = [
     "hero-document-text",
     "Documentation",
     "Learn more about our managed services and detailed architecture by exploring our documentation.",
-    "https://www.ubicloud.com/docs",
+    Config.docs_url,
     true
   ],
   [
     "hero-envelope",
     "Get Support",
     "If you need any help with Ubicloud, reach out to our support team for help at support@ubicloud.com.",
-    "https://www.ubicloud.com/docs/about/support",
+    "#{Config.docs_url}/about/support",
     true
   ]
 ].select(&check_perms) %>
