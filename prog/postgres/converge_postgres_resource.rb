@@ -6,6 +6,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   frame_accessor :total_disk_usage, :total_lsn, :servers_to_destroy, :upgrade_error, :upgrade_error_details, :upgrade_retryable, :reindex_jobs, :reindex_ready, :reindex_step
 
   label def start
+    # A pin from an earlier convergence must not decide this one's candidate.
+    postgres_resource.upgrade_candidate_semaphores.delete
     nap 60 if postgres_resource.read_replica? && !postgres_resource.parent.ready_for_read_replica?
 
     # Only the primary is checked here. A standby may be unreachable and
@@ -91,6 +93,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
         Clog.emit("Upgrade waiting for logical slot sync", {resource_id: postgres_resource.id, missing_slots: missing})
         nap 30
       end
+      upgrade_candidate.incr_upgrade_candidate
       postgres_resource.representative_server.incr_fence
       hop_wait_fence_primary
     end
@@ -178,7 +181,8 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
         hop_start_reindex if reindex_jobs
         hop_prune_servers
       end
-      hop_prune_servers if postgres_resource.storage_auto_scale_canceled_set?
+      # The fenced primary of an upgrade only comes back through the failover.
+      hop_prune_servers if postgres_resource.storage_auto_scale_canceled_set? && !upgrading?
       hop_provision_servers unless postgres_resource.has_enough_ready_servers?
 
       # Acquire advisory lock to prevent race with cancel_storage_auto_scale
@@ -200,6 +204,7 @@ class Prog::Postgres::ConvergePostgresResource < Prog::Base
   label def prune_servers
     postgres_resource.decr_storage_auto_scale_not_cancellable
     postgres_resource.decr_bypass_maintenance_window
+    postgres_resource.upgrade_candidate_semaphores.delete
 
     # Below we only keep servers that does not need recycling or are of the
     # current version. If there are more such servers than required, we prefer

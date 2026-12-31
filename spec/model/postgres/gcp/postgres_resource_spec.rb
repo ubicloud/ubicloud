@@ -169,7 +169,7 @@ RSpec.describe PostgresResource do
 
         # Standbys are provisioned at the current version (17) while an
         # upgrade to 18 is in progress. Selecting the dual-version image
-        # ensures gcp_upgrade_candidate_server's `pg_versions @> [18]`
+        # ensures gcp_eligible_upgrade_candidate_server's `pg_versions @> [18]`
         # filter still accepts the new standby, avoiding an upgrade wedge.
         expect(postgres_resource.reload.boot_image("17", "x64", "ubuntu-2204")).to eq(
           "projects/image-hosting-project/global/images/postgres-ubuntu-2204-x64-20260501",

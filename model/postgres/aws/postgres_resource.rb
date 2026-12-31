@@ -33,7 +33,7 @@ class PostgresResource < Sequel::Model
       location.pg_aws_ami(pg_version, arch, family)
     end
 
-    def aws_upgrade_candidate_server
+    def aws_eligible_upgrade_candidate_server
       # TODO: We check if the AWS server is running the latest AMI version tracked in
       # the pg_aws_ami table. We can optimize this to consider more AMIs by tracking
       # the creation times in the pg_aws_ami table.

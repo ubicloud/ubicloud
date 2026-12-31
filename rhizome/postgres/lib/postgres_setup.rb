@@ -116,6 +116,14 @@ class PostgresSetup
     r "systemctl", "daemon-reload" if changed
   end
 
+  # Major upgrades before the disable_previous_version fix left the old
+  # version's timers enabled, and they act on the new cluster.
+  def disable_stale_version_timers
+    units = r("systemctl", "list-units", "--all", "--plain", "--no-legend", "disk-full-check@*.timer", "io-throttle@*.timer").lines.map { |line| line.split.first }
+    stale = units - ["disk-full-check@#{@version}.timer", "io-throttle@#{@version}-main.timer"]
+    r "systemctl", "disable", "--now", *stale unless stale.empty?
+  end
+
   NEEDRESTART_CONF_PATH = "/etc/needrestart/conf.d/82-clover-postgres.conf"
 
   NEEDRESTART_CONF = <<~'CONF'

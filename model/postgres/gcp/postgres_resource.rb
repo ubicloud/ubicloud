@@ -34,7 +34,7 @@ class PostgresResource < Sequel::Model
       location.pg_gce_image(arch, pg_version, family, target_version:)
     end
 
-    def gcp_upgrade_candidate_server
+    def gcp_eligible_upgrade_candidate_server
       eligible_image_names = PgGceImage
         .where(Sequel.pg_array_op(:pg_versions).contains(Sequel.pg_array([target_version], :text)))
         .select_map(:gce_image_name)

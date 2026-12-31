@@ -937,6 +937,15 @@ RSpec.describe PostgresResource do
       expect(postgres_resource.upgrade_candidate_server).to eq(standby2)
     end
 
+    it "returns the candidate pinned by the upgrade even if its image is no longer eligible" do
+      create_server_with_boot_image(boot_image_version: "20240801", is_representative: true)
+      pinned = create_server_with_boot_image(boot_image_version: "20240101", created_offset: -3600)
+      create_server_with_boot_image(boot_image_version: "20240801")
+      Strand.create_with_id(pinned, prog: "Postgres::PostgresServerNexus", label: "wait")
+      pinned.incr_upgrade_candidate
+      expect(postgres_resource.upgrade_candidate_server).to eq(pinned)
+    end
+
     it "skips a standby that is not on the target image family, as it would still need recycling after the upgrade" do
       create_server_with_boot_image(boot_image_version: "20240801", is_representative: true)
       create_server_with_boot_image(boot_image_version: "20240801", created_offset: 0)

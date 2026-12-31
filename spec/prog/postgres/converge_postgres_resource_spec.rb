@@ -142,6 +142,14 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
         expect(timeline.take_backup_for_converge_set?(cached: false)).to be(true)
       end
 
+      it "clears an upgrade candidate pin left by an earlier convergence" do
+        standby = create_server(timeline:, resource: pg)
+        standby.incr_upgrade_candidate
+
+        expect { nx.start }.to nap(60)
+        expect(standby.upgrade_candidate_set?(cached: false)).to be false
+      end
+
       it "naps without re-incrementing when the semaphore is still set" do
         timeline.incr_take_backup_for_converge
 
@@ -447,6 +455,18 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect { nx.recycle_representative_server }.to hop("prune_servers")
     end
 
+    it "fails over to the upgraded candidate even if storage auto-scale was canceled" do
+      server = create_server(is_representative: true, version: "17")
+      server.strand.update(label: "wait_in_fence")
+      candidate = create_server(version: pg.target_version)
+      candidate.update(physical_slot_ready_id: server.id)
+      candidate.incr_upgrade_candidate
+      pg.incr_storage_auto_scale_canceled
+      expect(nx.postgres_resource.servers.find { it.id == candidate.id }.vm.sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1'", stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
+      expect { nx.recycle_representative_server }.to nap(60)
+      expect(candidate.planned_take_over_set?(cached: false)).to be true
+    end
+
     it "naps if advisory lock cannot be acquired before failover" do
       server = create_server(is_representative: true)
       server.incr_recycle
@@ -478,6 +498,18 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(standby.planned_take_over_set?(cached: false)).to be true
       expect(standby.hold_lockout_set?(cached: false)).to be false
       expect(strand.stack.first["deadline_target"]).to eq("prune_servers")
+    end
+
+    it "fails over to the upgraded candidate even if a resize makes it need recycling" do
+      server = create_server(is_representative: true, version: "17")
+      server.strand.update(label: "wait_in_fence")
+      candidate = create_server(version: pg.target_version)
+      candidate.update(physical_slot_ready_id: server.id)
+      candidate.incr_upgrade_candidate
+      pg.update(target_vm_size: "standard-4")
+      expect(nx.postgres_resource.servers.find { it.id == candidate.id }.vm.sshable).to receive(:_cmd).with("PGOPTIONS='-c statement_timeout=60s' psql -U ubi_monitoring -d ubi_admin -t --csv -v 'ON_ERROR_STOP=1'", stdin: "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END)").and_return("0/1234567")
+      expect { nx.recycle_representative_server }.to nap(60)
+      expect(candidate.planned_take_over_set?(cached: false)).to be true
     end
 
     it "holds the new primary in lockout, and targets the failover deadline at start_reindex, if there are jobs to rebuild" do
@@ -580,6 +612,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(nx.postgres_resource.representative_server).to receive(:unsynced_logical_failover_slots).with(candidate).and_return([])
       expect { nx.wait_for_maintenance_window }.to hop("wait_fence_primary")
       expect(server.fence_set?(cached: false)).to be true
+      expect(candidate.upgrade_candidate_set?(cached: false)).to be true
     end
 
     it "naps without fencing when upgrade candidate has unsynced logical failover slots" do
@@ -990,6 +1023,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       unavailable_server.strand.update(label: "unavailable")
       recycling_server = create_server
       recycling_server.incr_recycle
+      representative.incr_upgrade_candidate
 
       extra_server.update(created_at: Time.now - 120)
       keep_server.update(created_at: Time.now)
@@ -1002,6 +1036,7 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
       expect(representative.configure_set?(cached: false)).to be true
       expect(keep_server.configure_set?(cached: false)).to be true
       expect(keep_server.destroy_set?).to be false
+      expect(representative.upgrade_candidate_set?(cached: false)).to be false
 
       servers_to_destroy_ids = strand.stack.first["servers_to_destroy"]
       expect(servers_to_destroy_ids).to contain_exactly(recycling_server.id, unavailable_server.id, extra_server.id)
@@ -1247,6 +1282,14 @@ RSpec.describe Prog::Postgres::ConvergePostgresResource do
   describe "#upgrade_candidate" do
     it "returns the upgrade candidate server" do
       candidate = create_server(version: "16", upgrade_candidate: true)
+      expect(nx.upgrade_candidate).to eq(candidate)
+    end
+
+    it "keeps the pinned candidate after its image stops being eligible" do
+      candidate = create_server(version: "16", upgrade_candidate: true)
+      create_server(version: "16", upgrade_candidate: true)
+      candidate.incr_upgrade_candidate
+      candidate.vm.vm_storage_volumes.find(&:boot).boot_image.update(version: "20000101")
       expect(nx.upgrade_candidate).to eq(candidate)
     end
   end
