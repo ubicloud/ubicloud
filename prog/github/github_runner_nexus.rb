@@ -449,7 +449,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "wait", "destroy"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "wait", "destroy", "wait_vm_destroy"
       false
     else
       true
@@ -1115,7 +1115,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
       if workflow_run_create_date
         begin
-          DB.transaction(savepoint: true) do
+          allow_database_modifications!
+          DB.transaction(savepoint: :only) do
             GithubCompletedWorkflowJob.insert(
               workflow_run_create_date:,
               label: github_runner.label,
@@ -1153,7 +1154,9 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       end
     end
 
-    github_runner.destroy
-    pop "github runner deleted"
+    start_transaction do
+      github_runner.destroy
+      pop "github runner deleted"
+    end
   end
 end
