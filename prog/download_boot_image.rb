@@ -327,6 +327,7 @@ class Prog::DownloadBootImage < Prog::Base
         "20261202.1-nvidia-620.70.06" => "0a1fe2dec07e2b9e361508261a7c21a123f54103f65a1edb68375680e697cd6a",
         "20261207.1-nvidia-620.70.06" => "339708b719c8b58c071ce4c6e269eea472bbd2181efb56dc405ed15cb1976f6b",
         "20261216.1-nvidia-620.70.06" => "9ba0155b97a5d73d2aa4831f97e1f28e2fc3c83ddd92a675411f997fb0a4a8a7",
+        "20261231.1-nvidia-620.70.10" => "adb20939770303789246ada23c0f7085d3b1294ae6569742167a355a43336471",
       },
     },
   }.each_value do |archs|
