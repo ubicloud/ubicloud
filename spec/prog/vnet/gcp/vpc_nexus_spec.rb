@@ -29,6 +29,8 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
   }
   let(:st) { Strand.create_with_id(gcp_vpc, prog: "Vnet::Gcp::VpcNexus", label: "start") }
   let(:vpc_name) { gcp_vpc.name }
+  let(:vpc_url) { "https://www.googleapis.com/compute/v1/projects/test-gcp-project/global/networks/#{vpc_name}" }
+  let(:other_vpc_url) { "https://www.googleapis.com/compute/v1/projects/test-gcp-project/global/networks/some-other-vpc" }
   let(:networks_client) { instance_double(Google::Cloud::Compute::V1::Networks::Rest::Client) }
   let(:nfp_client) { instance_double(Google::Cloud::Compute::V1::NetworkFirewallPolicies::Rest::Client) }
   let(:global_ops_client) { instance_double(Google::Cloud::Compute::V1::GlobalOperations::Rest::Client) }
@@ -227,14 +229,12 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
   end
 
   describe "#associate_firewall_policy" do
-    let(:vpc_target) { "projects/test-gcp-project/global/networks/#{vpc_name}" }
-
     it "hops to create_vpc_deny_rules when our VPC is already associated" do
       expect(nfp_client).to receive(:get).and_return(
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-              name: vpc_name, attachment_target: vpc_target,
+              name: vpc_name, attachment_target: vpc_url,
             ),
           ]),
       )
@@ -269,7 +269,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-              name: vpc_name, attachment_target: vpc_target,
+              name: vpc_name, attachment_target: vpc_url,
             ),
           ]),
       )
@@ -281,13 +281,11 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
     end
 
     it "naps when add_association raises AlreadyExistsError but our VPC is not associated" do
-      other_target = "projects/test-gcp-project/global/networks/some-other-vpc"
-      expect(nfp_client).to receive(:get).and_return(
-        Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name),
+      expect(nfp_client).to receive(:get).twice.and_return(
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-              name: vpc_name, attachment_target: other_target,
+              name: vpc_name, attachment_target: other_vpc_url,
             ),
           ]),
       )
@@ -304,7 +302,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-              name: vpc_name, attachment_target: vpc_target,
+              name: vpc_name, attachment_target: vpc_url,
             ),
           ]),
       )
@@ -357,7 +355,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         name: vpc_name,
         associations: [
           Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
-            name: vpc_name, attachment_target: vpc_target,
+            name: vpc_name, attachment_target: vpc_url,
           ),
         ],
       )
@@ -379,7 +377,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         associations: [
           Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
             name: vpc_name,
-            attachment_target: "projects/test-gcp-project/global/networks/some-other-vpc",
+            attachment_target: other_vpc_url,
           ),
         ],
       )
@@ -473,14 +471,13 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         error: Google::Cloud::Compute::V1::Error.new(errors: [error_entry]),
       )
       expect(global_ops_client).to receive(:get).and_return(op)
-      vpc_target = "projects/test-gcp-project/global/networks/#{vpc_name}"
       expect(nfp_client).to receive(:get).and_return(
         Google::Cloud::Compute::V1::FirewallPolicy.new(
           name: vpc_name,
           associations: [
             Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
               name: vpc_name,
-              attachment_target: vpc_target,
+              attachment_target: vpc_url,
             ),
           ],
         ),
@@ -490,7 +487,7 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
       expect { nx.wait_firewall_policy_associated }.to hop("create_vpc_deny_rules")
     end
 
-    it "hops back to create_firewall_policy when LRO errors and association is missing" do
+    it "hops back to create_firewall_policy when LRO errors and the policy is associated with another network" do
       error_entry = Google::Cloud::Compute::V1::Errors.new(code: "ERROR", message: "operation failed")
       op = Google::Cloud::Compute::V1::Operation.new(
         status: :DONE,
@@ -498,7 +495,12 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
       )
       expect(global_ops_client).to receive(:get).and_return(op)
       expect(nfp_client).to receive(:get).and_return(
-        Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name, associations: []),
+        Google::Cloud::Compute::V1::FirewallPolicy.new(name: vpc_name,
+          associations: [
+            Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(
+              name: vpc_name, attachment_target: other_vpc_url,
+            ),
+          ]),
       )
       expect { nx.wait_firewall_policy_associated }.to hop("create_firewall_policy")
       expect(st.stack.first["associate_fw_policy"]).to be_nil
@@ -842,12 +844,11 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         ),
       )
 
-      vpc_target = "projects/test-gcp-project/global/networks/#{vpc_name}"
       expect(nfp_client).to receive(:get).and_return(
         Google::Cloud::Compute::V1::FirewallPolicy.new(
           associations: [
-            Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(name: "assoc-1", attachment_target: vpc_target),
-            Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(name: "assoc-2", attachment_target: vpc_target),
+            Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(name: "assoc-1"),
+            Google::Cloud::Compute::V1::FirewallPolicyAssociation.new(name: "assoc-2"),
           ],
         ),
       )

@@ -128,7 +128,7 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
   label def associate_firewall_policy
     vpc_target = "projects/#{gcp_project_id}/global/networks/#{gcp_vpc.name}"
     policy = get_firewall_policy
-    if policy.associations.any? { |a| a.attachment_target == vpc_target }
+    if policy.associations.any? { |a| a.attachment_target.end_with?(vpc_target) }
       emit_firewall_policy_association_created
       hop_create_vpc_deny_rules
     end
@@ -162,7 +162,7 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
     poll_and_clear_gcp_op("associate_fw_policy") do |op|
       vpc_target = "projects/#{gcp_project_id}/global/networks/#{gcp_vpc.name}"
       policy = get_firewall_policy
-      if policy.associations.any? { |a| a.attachment_target == vpc_target }
+      if policy.associations.any? { |a| a.attachment_target.end_with?(vpc_target) }
         Clog.emit("GCP LRO error but firewall policy association exists",
           {gcp_lro_recovered: {resource: "firewall policy association #{firewall_policy_name}", error: op_error_message(op)}})
       else
@@ -611,7 +611,7 @@ class Prog::Vnet::Gcp::VpcNexus < Prog::Base
 
   def verify_firewall_policy_associated_with_vpc!(vpc_target)
     policy = get_firewall_policy
-    if policy.associations.any? { |a| a.attachment_target == vpc_target }
+    if policy.associations.any? { |a| a.attachment_target.end_with?(vpc_target) }
       emit_firewall_policy_association_created
       self.verify_assoc_try = 0
       hop_create_vpc_deny_rules
