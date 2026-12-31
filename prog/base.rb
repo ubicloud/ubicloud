@@ -204,7 +204,7 @@ end
       end
 
       def transaction(opts = Sequel::OPTS)
-        if (label = disallow_transactions?) && !opts[:skip_transaction]
+        if (label = disallow_transactions?) && !opts[:skip_transaction] && opts[:savepoint] != :only
           raise InvalidTransactionUse, "Transactions not allowed between label start and start_transaction call in this prog label (#{label})"
         end
         super
