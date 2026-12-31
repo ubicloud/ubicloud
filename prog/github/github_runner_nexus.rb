@@ -449,7 +449,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "wait"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "wait", "destroy"
       false
     else
       true
@@ -1038,8 +1038,6 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   label def destroy
-    decr_destroy
-
     # If the runner is still running a job and mistakenly hopped to destroy due
     # to stale data, we check with the GitHub API to verify if it's busy or not.
     # This prevents the underlying VM from being destroyed and the job from failing.
@@ -1054,33 +1052,44 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         Clog.emit("The runner is still running a job", github_runner)
         register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying while running a job")
         register_deadline("wait_vm_destroy", 2 * 60 * 60, message: "finish running job before destroying")
-        nap 15
+        start_transaction do
+          decr_destroy
+          nap 15
+        end
       when false
         rescue_common_github_api_errors do
           client.delete(runners_path(github_runner.runner_id))
         end
-        nap 5
+        start_transaction do
+          decr_destroy
+          nap 5
+        end
       end
     end
 
-    if vm
-      collect_final_telemetry if vm.allocated_at
-      self.vm_family = vm.family
-      destroy_vm
-    end
+    collect_final_telemetry if vm&.allocated_at
 
-    if github_runner.custom_label
-      new_runner_count = Sequel[:allocated_runner_count] - 1
-      updated_rows = GithubCustomLabel
-        .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
-        .where(new_runner_count >= 0)
-        .update(allocated_runner_count: new_runner_count)
+    start_transaction do
+      decr_destroy
 
-      if updated_rows != 1
-        Clog.emit("failed to decrement custom label allocated runner count", {failed_decrement_custom_label_allocated_runner_count: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
+      if vm
+        self.vm_family = vm.family
+        destroy_vm
       end
+
+      if github_runner.custom_label
+        new_runner_count = Sequel[:allocated_runner_count] - 1
+        updated_rows = GithubCustomLabel
+          .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
+          .where(new_runner_count >= 0)
+          .update(allocated_runner_count: new_runner_count)
+
+        if updated_rows != 1
+          Clog.emit("failed to decrement custom label allocated runner count", {failed_decrement_custom_label_allocated_runner_count: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
+        end
+      end
+      hop_wait_vm_destroy
     end
-    hop_wait_vm_destroy
   end
 
   label def wait_vm_destroy
