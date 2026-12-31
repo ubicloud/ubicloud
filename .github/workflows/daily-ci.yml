@@ -32,6 +32,12 @@ jobs:
       with:
         setup-node: true
 
+    - name: Run zizmor
+      uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      with:
+        inputs: |
+          .github/
+
     - name: Run unused associations check
       run: bundle exec rake unused_associations_check
 
@@ -43,12 +49,6 @@ jobs:
 
     - name: Run route specs checking no SSH access from web process
       run: bundle exec rake route_spec
-
-    - name: Run zizmor
-      uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
-      with:
-        inputs: |
-          .github/
 
     - name: Send notification if failed
       if: ${{ failure() && github.ref_name == 'main' }}
