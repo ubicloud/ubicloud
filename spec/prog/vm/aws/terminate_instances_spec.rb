@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../../model/spec_helper"
+require "aws-sdk-ec2"
 
 RSpec.describe Prog::Vm::Aws::TerminateInstances do
   subject(:nx) { described_class.new(st) }
