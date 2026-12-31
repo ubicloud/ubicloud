@@ -12,7 +12,7 @@
   },
   "overrides": {
     "@rollup/plugin-commonjs": {
-      "glob": "^14.0.6"
+      "glob": "^15.0.14"
     }
   },
   "engines": {
