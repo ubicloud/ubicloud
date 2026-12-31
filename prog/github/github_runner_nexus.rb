@@ -367,33 +367,35 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
     if e.message.include?("API rate limit exceeded")
       rate_limit = client.rate_limit
-      Prog::PageNexus.assemble(
-        "GitHub API rate limit exceeded for installation #{installation_ubid}",
-        ["GithubRateLimitExceeded", installation_ubid],
-        installation_ubid,
-        resource_id: github_runner.installation_id,
-        severity: "info",
-        extra_data: {
-          remaining: rate_limit.remaining,
-          limit: rate_limit.limit,
-          resets_at: rate_limit.resets_at,
-        },
-      )
-      remaining_seconds = rate_limit.resets_at - Time.now
-      if destroying_set?
-        register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying after GitHub API rate limit")
-        if remaining_seconds >= 15 * 60
-          github_runner.incr_skip_deregistration
-          nap 0
+      start_transaction_if_needed do
+        Prog::PageNexus.assemble(
+          "GitHub API rate limit exceeded for installation #{installation_ubid}",
+          ["GithubRateLimitExceeded", installation_ubid],
+          installation_ubid,
+          resource_id: github_runner.installation_id,
+          severity: "info",
+          extra_data: {
+            remaining: rate_limit.remaining,
+            limit: rate_limit.limit,
+            resets_at: rate_limit.resets_at,
+          },
+        )
+        remaining_seconds = rate_limit.resets_at - Time.now
+        if destroying_set?
+          register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying after GitHub API rate limit")
+          if remaining_seconds >= 15 * 60
+            github_runner.incr_skip_deregistration
+            nap 0
+          end
+        else
+          register_deadline("wait", 10 * 60, allow_extension: true, message: "recover from GitHub API rate limit")
+          if remaining_seconds >= 10 * 60
+            github_runner.incr_destroy
+            nap 0
+          end
         end
-      else
-        register_deadline("wait", 10 * 60, allow_extension: true, message: "recover from GitHub API rate limit")
-        if remaining_seconds >= 10 * 60
-          github_runner.incr_destroy
-          nap 0
-        end
+        nap [remaining_seconds, 30].max
       end
-      nap [remaining_seconds, 30].max
     end
 
     # The rate limit endpoint doesn't report the secondary rate limit.
@@ -449,7 +451,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   # during that I/O.
   def transaction_around_run?
     case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "wait", "destroy", "wait_vm_destroy"
+    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "register_runner", "wait", "destroy", "wait_vm_destroy"
       false
     else
       true
@@ -820,14 +822,16 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     response = rescue_common_github_api_errors do
       client.post(runners_path("generate-jitconfig"), data)
     end
-    github_runner.update(runner_id: response[:runner][:id], ready_at: Time.now)
     vm.sshable.cmd(<<~COMMAND, stdin: response[:encoded_jit_config], log: :on_error)
     sudo -u runner tee /home/runner/actions-runner/.jit_token > /dev/null
     sudo systemctl start runner-script.service
     COMMAND
     log_registered
 
-    hop_wait
+    start_transaction do
+      github_runner.update(runner_id: response[:runner][:id], ready_at: Time.now)
+      hop_wait
+    end
   rescue Octokit::Conflict => e
     raise unless e.message.include?("Already exists")
 
@@ -858,12 +862,16 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # The runner script is already started. We persist the runner_id and allow
     # wait label to decide the next step.
     Clog.emit("The runner already exists but the runner script is started too", [github_runner, {existing_runner: {runner_id:}}])
-    github_runner.update(runner_id:, ready_at: Time.now)
-    hop_wait
+    start_transaction do
+      github_runner.update(runner_id:, ready_at: Time.now)
+      hop_wait
+    end
   rescue Octokit::NotFound
     Clog.emit("Repository not found", {repository_not_found: {installation_ubid: github_runner.installation.ubid, label: github_runner.label, repository_name: github_runner.repository_name}})
-    github_runner.incr_destroy
-    nap 0
+    start_transaction do
+      github_runner.incr_destroy
+      nap 0
+    end
   end
 
   def generate_jit_config(regenerate: false)
