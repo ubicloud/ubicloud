@@ -100,6 +100,35 @@ RSpec.describe Util do
     end
   end
 
+  describe "#reissue_certificate" do
+    it "keeps subject, key, not_before and extensions and sets a new serial and not_after" do
+      root_cert, root_key = described_class.create_root_certificate(common_name: "test CA", duration: 60 * 60 * 24 * 365)
+      original = OpenSSL::X509::Certificate.new(root_cert)
+      not_after = Time.now + 60 * 60 * 24 * 180
+
+      reissued = OpenSSL::X509::Certificate.new(described_class.reissue_certificate(root_cert, root_key, not_after:))
+
+      expect(reissued.subject).to eq original.subject
+      expect(reissued.public_key.to_der).to eq original.public_key.to_der
+      expect(reissued.not_before).to eq original.not_before
+      expect(reissued.extensions.map(&:to_der)).to eq original.extensions.map(&:to_der)
+      expect(reissued.serial).not_to eq original.serial
+      expect(reissued.not_after).to be_within(1).of(not_after)
+      expect(reissued.verify(original.public_key)).to be true
+    end
+
+    it "verifies certificates issued by the original root" do
+      root_cert, root_key = described_class.create_root_certificate(common_name: "test CA", duration: 60 * 60 * 24 * 365)
+      cert, _ = described_class.create_certificate(subject: "/CN=server", duration: 60 * 60 * 24 * 30, issuer_cert: OpenSSL::X509::Certificate.new(root_cert), issuer_key: OpenSSL::PKey::EC.new(root_key))
+      reissued = described_class.reissue_certificate(root_cert, root_key, not_after: Time.now + 60 * 60 * 24 * 180)
+
+      store = OpenSSL::X509::Store.new
+      store.flags = OpenSSL::X509::V_FLAG_X509_STRICT
+      store.add_cert(OpenSSL::X509::Certificate.new(reissued))
+      expect(store.verify(cert)).to be true
+    end
+  end
+
   describe "#cert_expires_at" do
     let(:cert_pem) { described_class.create_root_certificate(common_name: "test CA", duration: 60 * 60 * 24 * 30)[0] }
 

@@ -55,6 +55,29 @@ module PostgresTestHelpers
     Strand.create_with_id(s, prog: "Postgres::PostgresServerNexus", label: "start")
     s
   end
+
+  # Roots made before October 2026 have a non-critical basicConstraints, like this one.
+  def create_p256_root_certificate(common_name:, duration:)
+    cert = OpenSSL::X509::Certificate.new
+    key = OpenSSL::PKey::EC.generate("prime256v1")
+    cert.version = 2
+    cert.serial = OpenSSL::BN.rand(128, 0)
+    cert.subject = OpenSSL::X509::Name.parse("/C=US/O=Ubicloud/CN=#{common_name}")
+    cert.issuer = cert.subject
+    cert.not_before = Time.now
+    cert.not_after = Time.now + duration
+    cert.public_key = key
+
+    ef = OpenSSL::X509::ExtensionFactory.new
+    ef.subject_certificate = cert
+    ef.issuer_certificate = cert
+    ["basicConstraints=CA:TRUE", "keyUsage=cRLSign,keyCertSign", "subjectKeyIdentifier=hash"].each do |extension|
+      cert.add_extension(ef.create_extension(extension))
+    end
+
+    cert.sign(key, OpenSSL::Digest.new("SHA256"))
+    [cert.to_pem, key.to_pem]
+  end
 end
 
 RSpec.configure do |config|

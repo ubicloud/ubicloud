@@ -82,6 +82,16 @@ module Util
     [cert, key]
   end
 
+  # Keeps subject, issuer, key, not_before and extensions, so certificates the
+  # original issued verify against it.
+  def self.reissue_certificate(cert, key, not_after:)
+    cert = OpenSSL::X509::Certificate.new(cert)
+    cert.serial = OpenSSL::BN.rand(128, 0)
+    cert.not_after = not_after
+    cert.sign(OpenSSL::PKey::EC.new(key), OpenSSL::Digest.new("SHA256"))
+    cert.to_pem
+  end
+
   # Retain only the tail of very long stderr when serializing exceptions.
   STDERR_LOG_TAIL = 2000
 

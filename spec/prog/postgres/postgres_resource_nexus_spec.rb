@@ -945,6 +945,112 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
       expect(cert.strand.stack[0]["wakeup_semaphore"]).to eq "cert_renewed"
       expect(cert.strand.stack[0]["remaining_auto_restarts"]).to eq 100
     end
+
+    it "leaves P-384 client roots alone" do
+      postgres_server
+      nx.incr_upgrade_client_roots
+      old_root_1 = postgres_resource.client_root_cert_1
+      old_root_2 = postgres_resource.client_root_cert_2
+      root_1 = OpenSSL::X509::Certificate.new(old_root_1)
+      expect(Clog).to receive(:emit).with("Postgres client roots left alone", {postgres_client_roots_left_alone: {resource: postgres_resource.ubid, root_1_curve: "secp384r1", root_1_not_after: root_1.not_after}}).and_call_original
+
+      expect { nx.refresh_certificates }.to hop("wait")
+      expect(postgres_resource.reload.client_root_cert_1).to eq old_root_1
+      expect(postgres_resource.client_root_cert_2).to eq old_root_2
+      expect(Semaphore.where(strand_id: postgres_server.strand.id, name: "refresh_certificates")).to be_empty
+      expect(Semaphore.where(strand_id: st.id, name: "upgrade_client_roots")).to be_empty
+    end
+
+    context "when upgrade_client_roots is set" do
+      let(:client_root_1) { create_p256_root_certificate(common_name: "#{postgres_resource.ubid} Client Certificate Authority", duration: 60 * 60 * 24 * 365 * 5) }
+      let(:client_root_2) { create_p256_root_certificate(common_name: "#{postgres_resource.ubid} Client Certificate Authority", duration: 60 * 60 * 24 * 365 * 10) }
+      let(:issued_client_cert) do
+        Util.create_certificate(
+          subject: "/C=US/O=Ubicloud/CN=#{postgres_resource.identity}",
+          extensions: ["keyUsage=digitalSignature,keyEncipherment", "subjectKeyIdentifier=hash", "extendedKeyUsage=clientAuth"],
+          duration: 60 * 60 * 24 * 366,
+          issuer_cert: OpenSSL::X509::Certificate.new(client_root_1[0]),
+          issuer_key: OpenSSL::PKey::EC.new(client_root_1[1]),
+        ).map(&:to_pem)
+      end
+
+      before do
+        postgres_resource.update(
+          client_root_cert_1: client_root_1[0], client_root_cert_key_1: client_root_1[1],
+          client_root_cert_2: client_root_2[0], client_root_cert_key_2: client_root_2[1],
+          client_cert: issued_client_cert[0], client_cert_key: issued_client_cert[1],
+        )
+        postgres_server
+        nx.incr_upgrade_client_roots
+      end
+
+      it "moves P-256 client roots to P-384 and keeps issued certificates valid" do
+        old_root_1 = OpenSSL::X509::Certificate.new(postgres_resource.client_root_cert_1)
+        old_root_1_key = postgres_resource.client_root_cert_key_1
+        old_client_cert = postgres_resource.client_cert
+
+        expect { nx.refresh_certificates }.to hop("wait")
+        postgres_resource.reload
+
+        new_root_1 = OpenSSL::X509::Certificate.new(postgres_resource.client_root_cert_1)
+        new_root_2 = OpenSSL::X509::Certificate.new(postgres_resource.client_root_cert_2)
+
+        expect(new_root_2.public_key.group.curve_name).to eq "secp384r1"
+        expect(new_root_2.subject.to_s).to eq "/C=US/O=Ubicloud/CN=#{postgres_resource.ubid} Client Certificate Authority"
+        expect(new_root_2.not_after).to be_within(60).of(Time.now + 60 * 60 * 24 * 365 * 5)
+
+        expect(new_root_1.public_key.to_der).to eq old_root_1.public_key.to_der
+        expect(new_root_1.not_before).to eq old_root_1.not_before
+        expect(new_root_1.serial).not_to eq old_root_1.serial
+        expect(new_root_1.not_after).to be_within(60).of(Time.now + PostgresResource::CLIENT_SIGNING_LEAD + 60 * 60 * 24)
+        expect(new_root_1.verify(old_root_1.public_key)).to be true
+        expect(postgres_resource.client_root_cert_key_1).to eq old_root_1_key
+        expect(new_root_2.check_private_key(OpenSSL::PKey::EC.new(postgres_resource.client_root_cert_key_2))).to be true
+
+        store = OpenSSL::X509::Store.new
+        store.add_cert(new_root_1)
+        store.add_cert(new_root_2)
+        expect(store.verify(OpenSSL::X509::Certificate.new(old_client_cert))).to be true
+
+        expect(postgres_resource.client_signing_key.first.to_der).to eq new_root_1.to_der
+
+        expect(postgres_resource.client_cert).to eq old_client_cert
+
+        expect(Semaphore.where(strand_id: postgres_server.strand.id, name: "refresh_certificates").first).to exist
+        expect(Semaphore.where(strand_id: st.id, name: "upgrade_client_roots")).to be_empty
+      end
+
+      it "leaves the roots alone on a second run" do
+        expect { nx.refresh_certificates }.to hop("wait")
+        postgres_resource.reload
+        first_root_1 = postgres_resource.client_root_cert_1
+        first_root_2 = postgres_resource.client_root_cert_2
+        root_1 = OpenSSL::X509::Certificate.new(first_root_1)
+
+        fresh_nx = described_class.new(st)
+        fresh_nx.incr_upgrade_client_roots
+        expect(Clog).to receive(:emit).with("Postgres client roots left alone", {postgres_client_roots_left_alone: {resource: postgres_resource.ubid, root_1_curve: "prime256v1", root_1_not_after: root_1.not_after}}).and_call_original
+
+        expect { fresh_nx.refresh_certificates }.to hop("wait")
+        expect(postgres_resource.reload.client_root_cert_1).to eq first_root_1
+        expect(postgres_resource.client_root_cert_2).to eq first_root_2
+        expect(Semaphore.where(strand_id: st.id, name: "upgrade_client_roots")).to be_empty
+      end
+
+      it "leaves P-256 client roots alone when client root 1 no longer signs" do
+        short_root_1 = create_p256_root_certificate(common_name: "#{postgres_resource.ubid} Client Certificate Authority", duration: 60 * 60 * 24 * 400)
+        postgres_resource.update(client_root_cert_1: short_root_1[0], client_root_cert_key_1: short_root_1[1])
+        old_root_1 = postgres_resource.client_root_cert_1
+        old_root_2 = postgres_resource.client_root_cert_2
+        root_1 = OpenSSL::X509::Certificate.new(old_root_1)
+        expect(Clog).to receive(:emit).with("Postgres client roots left alone", {postgres_client_roots_left_alone: {resource: postgres_resource.ubid, root_1_curve: "prime256v1", root_1_not_after: root_1.not_after}}).and_call_original
+
+        expect { nx.refresh_certificates }.to hop("wait")
+        expect(postgres_resource.reload.client_root_cert_1).to eq old_root_1
+        expect(postgres_resource.client_root_cert_2).to eq old_root_2
+        expect(Semaphore.where(strand_id: postgres_server.strand.id, name: "refresh_certificates")).to be_empty
+      end
+    end
   end
 
   describe "#wait_servers" do
@@ -1102,6 +1208,11 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
 
     it "hops to refresh_certificates when refresh_certificates is set" do
       nx.incr_refresh_certificates
+      expect { nx.wait }.to hop("refresh_certificates")
+    end
+
+    it "hops to refresh_certificates when upgrade_client_roots is set" do
+      nx.incr_upgrade_client_roots
       expect { nx.wait }.to hop("refresh_certificates")
     end
 
