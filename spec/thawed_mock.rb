@@ -131,6 +131,7 @@ module ThawedMock
   allow_mocking(EmailRenderer, :sendmail)
   allow_mocking(Hosting::ProviderApis, :for)
   allow_mocking(InvoiceGenerator, :new)
+  allow_mocking(InvoiceRules, :issuers)
   allow_mocking(Minio::Client, :new)
   allow_mocking(Minio::Crypto, :new)
   allow_mocking(MonitorResourceType, :sleep, :raise)
