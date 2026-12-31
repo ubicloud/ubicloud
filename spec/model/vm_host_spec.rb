@@ -866,6 +866,23 @@ RSpec.describe VmHost do
     end
   end
 
+  describe "#provision_spare_runners" do
+    it "provisions a spare runner for every runner on the host" do
+      project = Project.create(name: "customer")
+      installation = GithubInstallation.create(installation_id: 123, name: "ubicloud", type: "Organization", project_id: project.id)
+      runners = Array.new(2) do |i|
+        vm = create_vm(vm_host_id: vm_host.id)
+        runner = GithubRunner.create(installation_id: installation.id, repository_name: "ubicloud/test-#{i}", label: "ubicloud", vm_id: vm.id, location_id: vm_host.location_id)
+        Strand.create_with_id(runner, prog: "Github::GithubRunnerNexus", label: "wait")
+        runner
+      end
+
+      expect { vm_host.provision_spare_runners }.to change(GithubRunner, :count).from(2).to(4)
+      expect(runners.all? { it.reload.spare_runner_provisioned_set?(cached: false) }).to be true
+      expect(GithubRunner.where(vm_id: nil).select_order_map(:repository_name)).to eq ["ubicloud/test-0", "ubicloud/test-1"]
+    end
+  end
+
   describe "#check_clock_source" do
     it "succeeds if arm64 machine uses arch_sys_counter" do
       vm_host.arch = "arm64"
