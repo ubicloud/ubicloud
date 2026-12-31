@@ -47,8 +47,12 @@ class Clover < Roda
     "(_no_kw: nil)"
   end
 
+  compressor = lambda { |content| content.gsub(/^ +/, "").squeeze("\n") }
+  js_compressor = lambda { |content| compressor.call(content.gsub(%r{^ *//.*}, "")) }
+  css_compressor = lambda { |content| compressor.call(content.gsub(%r{/\*.*?\*/}m, "")) }
+
   plugin :all_verbs
-  plugin :assets, js: "app.js", css: "app.css", css_opts: {style: :compressed, cache: false}, timestamp_paths: true, compiled_digest_segment: true, gzip: true, precompiled: "compiled_assets.json"
+  plugin :assets, js: "app.js", css: "app.css", timestamp_paths: true, compiled_digest_segment: true, gzip: true, css_compressor:, js_compressor:, precompiled: "compiled_assets.json"
   plugin :disallow_multipart_parsing
   plugin :flash
   plugin :forme_route_csrf
