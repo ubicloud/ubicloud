@@ -13,6 +13,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
   frame_accessor :boot_bug_checked, :vm_family, :concurrency_limited
 
+  VM_HEALTHY_TIMEOUT = 7 * 60
+
   SHOW_RUNNER_SCRIPT_SUBSTATE = "systemctl show -p SubState --value runner-script"
   RUNNER_SCRIPT_SUBSTATE_COMMAND = "sudo #{SHOW_RUNNER_SCRIPT_SUBSTATE} 2>/dev/null || #{SHOW_RUNNER_SCRIPT_SUBSTATE}".freeze
 
@@ -672,9 +674,17 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # again when the vm is ready, so the nap is only a fallback for signals
     # we never receive.
     unless vm.provisioned_at
-      if vm.vm_host && !boot_bug_checked && Time.now > vm.allocated_at + 5 * 60
-        self.boot_bug_checked = true
-        replace_runner_on_known_kernel_boot_bug
+      if vm.allocated_at && Time.now > vm.allocated_at + VM_HEALTHY_TIMEOUT
+        known_boot_bug = false
+        if vm.vm_host && !boot_bug_checked
+          known_boot_bug = known_kernel_boot_bug?
+        end
+
+        if known_boot_bug
+          replace_runner("replacing runner vm on known kernel boot bug", :known_kernel_boot_bug)
+        else
+          replace_runner("replacing runner vm that did not become healthy in time", :unhealthy_vm_timeout)
+        end
       end
       nap 10
     end
@@ -752,7 +762,9 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     begin
       vm.sshable.cmd("bash", stdin: NetSsh.combine(*command, joiner: "").gsub(/^(\s*# .*)?\n/, ""), log: :on_error)
     rescue Errno::ECONNREFUSED, Errno::EHOSTUNREACH
-      replace_runner_on_known_kernel_boot_bug
+      if known_kernel_boot_bug?
+        replace_runner("replacing runner vm on known kernel boot bug", :known_kernel_boot_bug)
+      end
       raise
     end
     github_runner.encoded_jit_config ? hop_start_runner : hop_register_runner
@@ -761,13 +773,17 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   def known_kernel_boot_bug?
     return false unless (host = vm.vm_host)
 
+    self.boot_bug_checked = true
     host.sshable.cmd("sudo grep -qszE :re /vm/:name/serial.log && echo match || true", re: KNOWN_KERNEL_BOOT_BUG_SIGNATURES.join("|"), name: vm.inhost_name).include?("match")
+  rescue Net::SSH::AuthenticationFailed, *Sshable::SSH_CONNECTION_ERRORS, Sshable::SshError => ex
+    Clog.emit("Failed to check known kernel boot bug", Util.exception_to_hash(ex, into: {known_kernel_boot_bug_check_failed: {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}}))
+    false
   end
 
-  def replace_runner_on_known_kernel_boot_bug
-    return unless known_kernel_boot_bug?
+  def replace_runner(log_message, log_key)
+    return if github_runner.spare_runner_set?(cached: false)
 
-    Clog.emit("replacing runner vm on known kernel boot bug", {known_kernel_boot_bug: {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}})
+    Clog.emit(log_message, {log_key => {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}})
     github_runner.provision_spare_runner
     github_runner.incr_destroy
     nap 0
