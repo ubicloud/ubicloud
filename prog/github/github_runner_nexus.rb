@@ -446,16 +446,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     update_billing_record
   end
 
-  # The wait label polls the runner over SSH and the GitHub API. Running it
-  # outside a transaction keeps a database connection from staying open
-  # during that I/O.
   def transaction_around_run?
-    case strand.label
-    when "start", "wait_concurrency_limit", "apply_custom_label_quota", "wait_allocation_slot", "allocate_vm", "wait_vm", "setup_environment", "register_runner", "wait", "destroy", "wait_vm_destroy"
-      false
-    else
-      true
-    end
+    false
   end
 
   label def start
@@ -932,10 +924,12 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     sudo -u runner tee /home/runner/actions-runner/.jit_token > /dev/null
     sudo systemctl start runner-script.service
     COMMAND
-    github_runner.update(ready_at: Time.now, encoded_jit_config: nil)
     log_registered
 
-    hop_wait
+    start_transaction do
+      github_runner.update(ready_at: Time.now, encoded_jit_config: nil)
+      hop_wait
+    end
   end
 
   label def wait
