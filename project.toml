@@ -1,0 +1,13 @@
+[_]
+schema-version = "0.2"
+
+[io.buildpacks]
+exclude = [
+  "/package.json"
+]
+
+[[io.buildpacks.group]]
+id = "heroku/ruby"
+
+[[io.buildpacks.group]]
+id = "heroku/procfile"
