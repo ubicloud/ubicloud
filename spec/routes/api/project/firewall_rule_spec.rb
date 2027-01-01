@@ -132,6 +132,23 @@ RSpec.describe Clover, "firewall" do
       expect(rule.protocol).to eq "udp"
     end
 
+    it "clears the description when it is empty" do
+      post "/project/#{project.ubid}/location/#{TEST_LOCATION}/firewall/#{firewall.ubid}/firewall-rule", {
+        cidr: "0.0.0.0/1",
+        port_range: "53",
+        description: "my desc",
+      }.to_json
+      rule = FirewallRule.first
+      expect(rule.description).to eq "my desc"
+
+      patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/firewall/#{firewall.ubid}/firewall-rule/#{rule.ubid}", {
+        description: " ",
+      }.to_json
+
+      expect(last_response.status).to eq(200)
+      expect(rule.reload.description).to be_nil
+    end
+
     it "fails with invalid protocol" do
       post "/project/#{project.ubid}/location/#{TEST_LOCATION}/firewall/#{firewall.ubid}/firewall-rule", {
         cidr: "0.0.0.0/0",

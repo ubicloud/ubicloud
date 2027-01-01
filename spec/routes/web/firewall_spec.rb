@@ -542,6 +542,20 @@ RSpec.describe Clover, "firewall" do
         expect(rule.description).to eq "my desc"
       end
 
+      it "can clear the description of a rule" do
+        firewall.insert_firewall_rule("1.0.0.0/8", Sequel.pg_range(80..80), description: "my desc")
+        rule = firewall.firewall_rules_dataset.first
+
+        visit "#{project.path}#{firewall.path}/networking"
+        find("#edit-#{rule.ubid}").click
+
+        fill_in "Rule Description", with: ""
+        click_button "Edit Firewall Rule"
+
+        expect(page).to have_flash_notice("Firewall rule updated")
+        expect(rule.reload.description).to be_nil
+      end
+
       it "can edit rule to change protocol to udp" do
         firewall.insert_firewall_rule("1.0.0.0/8", Sequel.pg_range(53..53))
         rule = firewall.firewall_rules_dataset.first
