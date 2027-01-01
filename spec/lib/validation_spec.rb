@@ -348,6 +348,14 @@ RSpec.describe Validation do
         expect { described_class.validate_short_text("%", "name") }.to raise_error described_class::ValidationFailed
         expect { described_class.validate_short_text("~", "name") }.to raise_error described_class::ValidationFailed
       end
+
+      it "uses field_name as the error details key" do
+        expect { described_class.validate_short_text("'", "discount_code") }.to raise_error(described_class::ValidationFailed) { |e|
+          expect(e.details).to have_key("discount_code")
+          expect(e.details).not_to have_key(:field_name)
+          expect(e.message).to include("discount_code")
+        }
+      end
     end
 
     describe "#validate_cloudflare_turnstile" do

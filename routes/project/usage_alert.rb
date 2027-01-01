@@ -10,8 +10,9 @@ class Clover
 
     r.post true do
       handle_validation_failure("project/billing")
-      name = typecast_params.nonempty_str!(api? ? "name" : "alert_name")
-      Validation.validate_short_text(name, "name")
+      name_field = api? ? "name" : "alert_name"
+      name = typecast_params.nonempty_str!(name_field)
+      Validation.validate_short_text(name, name_field)
       limit = typecast_params.pos_int!("limit")
 
       ua = nil

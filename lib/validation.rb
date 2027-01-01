@@ -368,7 +368,7 @@ module Validation
   end
 
   def self.validate_short_text(text, field_name)
-    fail ValidationFailed.new({field_name: "The #{field_name} must have max length 63 and only contain alphanumeric characters, hyphen, underscore, space, parantheses, exclamation, question mark and star."}) unless text.match?(ALLOWED_SHORT_TEXT_PATTERN)
+    fail ValidationFailed.new({field_name => "The #{field_name} must have max length 63 and only contain alphanumeric characters, hyphen, underscore, space, parantheses, exclamation, question mark and star."}) unless text.match?(ALLOWED_SHORT_TEXT_PATTERN)
   end
 
   def self.validate_account_name(name)
