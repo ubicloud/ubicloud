@@ -7,6 +7,13 @@ require_relative "../../lib/util"
 class Prog::Postgres::PostgresResourceNexus < Prog::Base
   subject_is :postgres_resource
 
+  DEFAULT_CUSTOMER_FIREWALL_RULES = [
+    {cidr: "0.0.0.0/0", port_range: Sequel.pg_range(5432..5432)},
+    {cidr: "0.0.0.0/0", port_range: Sequel.pg_range(6432..6432)},
+    {cidr: "::/0", port_range: Sequel.pg_range(5432..5432)},
+    {cidr: "::/0", port_range: Sequel.pg_range(6432..6432)},
+  ].freeze
+
   frame_reader :initial_cert_id
   frame_accessor :refresh_cert_id, :current_cert_id, :dns_checked_at
 
@@ -20,7 +27,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     user_config: {}, pgbouncer_user_config: {}, private_subnet_name: nil, private_subnet_ipv4_range: nil, init_script: nil,
     hostname_version: Config.postgres_hostname_version_default, restore_from_timeline_id: nil,
     target_image_family: Config.postgres_default_image_family,
-    preferred_availability_zone_id: nil, required_availability_zone_id: nil)
+    preferred_availability_zone_id: nil, required_availability_zone_id: nil, pool_id: nil)
 
     unless (project = Project[project_id])
       fail "No existing project"
@@ -122,7 +129,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
         target_storage_size_gib:, server_cert:, server_cert_key:, superuser_password:,
         ha_type:, target_version:, parent_id:, tags:, restore_target:,
         hostname_version:, user_config:, pgbouncer_user_config:, target_image_family:,
-        preferred_availability_zone_id:, required_availability_zone_id:)
+        preferred_availability_zone_id:, required_availability_zone_id:, pool_id:)
 
       if need_initial_cert_id
         strand_frame["current_cert_id"] = strand_frame["initial_cert_id"] = Prog::Vnet::CertNexus.assemble(
@@ -147,14 +154,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
       internal_firewall = Firewall.create(name: "#{postgres_resource.ubid}-internal-firewall", location_id: location.id, description: "Postgres default firewall", project_id: Config.postgres_service_project_id)
       internal_firewall.replace_firewall_rules(postgres_resource.internal_firewall_rules)
 
-      if with_firewall_rules
-        firewall.replace_firewall_rules([
-          {cidr: "0.0.0.0/0", port_range: Sequel.pg_range(5432..5432)},
-          {cidr: "0.0.0.0/0", port_range: Sequel.pg_range(6432..6432)},
-          {cidr: "::/0", port_range: Sequel.pg_range(5432..5432)},
-          {cidr: "::/0", port_range: Sequel.pg_range(6432..6432)},
-        ])
-      end
+      firewall.replace_firewall_rules(DEFAULT_CUSTOMER_FIREWALL_RULES) if with_firewall_rules
 
       Prog::Postgres::PostgresServerNexus.assemble(resource_id: postgres_resource.id, timeline_id:, timeline_access:, is_representative: true,
         availability_zone: postgres_resource.requested_availability_zone_suffix, availability_zone_required: postgres_resource.availability_zone_required?)
@@ -166,6 +166,38 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
       end
 
       strand
+    end
+  end
+
+  # Returns nil when no pooled resource can serve the request. A pooled
+  # resource has no init script and an automatic subnet range. It runs
+  # already, so a parameter that needs a restart would not apply.
+  def self.claim_from_pool(project:, location:, name:, target_vm_size:, target_storage_size_gib:, target_version:,
+    ha_type:, tags:, with_firewall_rules:, user_config:, pgbouncer_user_config:, private_subnet_name:, private_subnet_ipv4_range:, init_script:,
+    hostname_version: Config.postgres_hostname_version_default, target_image_family: Config.postgres_default_image_family)
+    return unless project.get_ff_postgres_warm_pool && init_script.nil? && private_subnet_ipv4_range.nil?
+
+    validator = Validation::PostgresConfigValidator.new(target_version)
+    return if user_config.each_key.any? { validator.requires_restart?(it) }
+
+    DB.transaction do
+      pool = PostgresResourcePool.first(project_id: project.id, location_id: location.id, vm_size: target_vm_size, version: target_version, hostname_version:)
+      next unless (postgres_resource = pool&.pick_resource(target_storage_size_gib:, target_image_family:))
+
+      postgres_resource.update(pool_id: nil, name:, tags:, user_config:, pgbouncer_user_config:, ha_type:, superuser_password: SecureRandom.urlsafe_base64(15))
+      if private_subnet_name
+        Validation.validate_name(private_subnet_name)
+        postgres_resource.private_subnet.update(name: private_subnet_name)
+      end
+
+      firewall = postgres_resource.customer_firewall
+      firewall.update(description: "Firewall for PostgreSQL database #{name}")
+      firewall.replace_firewall_rules(with_firewall_rules ? DEFAULT_CUSTOMER_FIREWALL_RULES : [])
+
+      postgres_resource.incr_claiming
+      pool.schedule_strand
+
+      postgres_resource.strand
     end
   end
 
@@ -287,7 +319,8 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
   label def refresh_dns_record
     decr_refresh_dns_record
 
-    if (dns_zone = postgres_resource.dns_zone)
+    # A pooled resource gets its records on claim, under its final name.
+    if !postgres_resource.pool_id && (dns_zone = postgres_resource.dns_zone)
       aws = postgres_resource.location.aws?
       vm = representative_server.vm
       record_name = postgres_resource.hostname
@@ -313,6 +346,13 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
 
     when_initial_provisioning_set? do
       hop_initialize_certificates
+    end
+
+    when_claiming_set? do
+      when_refresh_certificates_set? do
+        hop_refresh_certificates
+      end
+      hop_wait_claim
     end
 
     # Without a DNS zone, the server certificate names the IP addresses
@@ -400,6 +440,9 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     end
 
     decr_refresh_certificates
+    when_claiming_set? do
+      hop_wait_claim
+    end
     hop_wait
   end
 
@@ -454,8 +497,28 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
     )
   end
 
+  label def wait_claim
+    ready = Strand.where(id: representative_server.id, label: "wait")
+      .exclude(id: Semaphore.where(name: %w[update_superuser_password configure refresh_certificates]).select(:strand_id))
+      .any?
+    nap 5 unless ready
+
+    decr_claiming
+    hop_wait
+  end
+
   label def wait
     reap(fallthrough: true)
+
+    when_claiming_set? do
+      representative_server.incr_update_superuser_password
+      # /etc/hosts, metric labels and log attributes contain the name.
+      DB.ignore_duplicate_queries do
+        postgres_resource.server_incr("configure", "configure_metrics", "configure_logs")
+      end
+      incr_refresh_certificates unless postgres_resource.hostname_version == "v3"
+      hop_refresh_dns_record
+    end
 
     if postgres_resource.needs_convergence? && strand.children_dataset.where(prog: "Postgres::ConvergePostgresResource").empty?
       bud Prog::Postgres::ConvergePostgresResource, frame, :start
@@ -595,7 +658,7 @@ class Prog::Postgres::PostgresResourceNexus < Prog::Base
   end
 
   def check_all_dns_records
-    return unless postgres_resource.dns_zone
+    return if postgres_resource.pool_id || !postgres_resource.dns_zone
 
     now = Time.now.to_i
     return if dns_checked_at&.>(now - 300)

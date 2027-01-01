@@ -31,29 +31,31 @@ class Clover
 
     parsed_size = Option::POSTGRES_SIZE_OPTIONS[postgres_params["size"]]
     requested_standby_count = Option::POSTGRES_HA_OPTIONS[postgres_params["ha_type"]].standby_count
-    requested_postgres_vcpu_count = (requested_standby_count + 1) * parsed_size.vcpu_count
-    Validation.validate_vcpu_quota(@project, "PostgresVCpu", requested_postgres_vcpu_count)
 
     validate_postgres_config(version, user_config, pgbouncer_user_config, memory_gib: parsed_size.memory_gib)
 
+    args = {
+      name:,
+      target_vm_size: parsed_size.name,
+      target_storage_size_gib: storage_size,
+      target_version: version,
+      ha_type:,
+      with_firewall_rules:,
+      private_subnet_name:,
+      private_subnet_ipv4_range:,
+      user_config:,
+      pgbouncer_user_config:,
+      tags:,
+      init_script:,
+    }
+
     pg = nil
     DB.transaction do
-      pg = Prog::Postgres::PostgresResourceNexus.assemble(
-        project_id: @project.id,
-        location_id: @location.id,
-        name:,
-        target_vm_size: parsed_size.name,
-        target_storage_size_gib: storage_size,
-        target_version: version,
-        ha_type:,
-        with_firewall_rules:,
-        private_subnet_name:,
-        private_subnet_ipv4_range:,
-        user_config:,
-        pgbouncer_user_config:,
-        tags:,
-        init_script:,
-      ).subject
+      pg = Prog::Postgres::PostgresResourceNexus.claim_from_pool(project: @project, location: @location, **args)&.subject
+      # A claimed primary is already in the usage.
+      requested_postgres_vcpu_count = (requested_standby_count + (pg ? 0 : 1)) * parsed_size.vcpu_count
+      Validation.validate_vcpu_quota(@project, "PostgresVCpu", requested_postgres_vcpu_count)
+      pg ||= Prog::Postgres::PostgresResourceNexus.assemble(project_id: @project.id, location_id: @location.id, **args).subject
       audit_log(pg, "create")
     end
 
@@ -62,6 +64,29 @@ class Clover
     else
       flash["notice"] = "'#{name}' will be ready in a few minutes"
       request.redirect pg, "/overview"
+    end
+  end
+
+  def postgres_pool_post
+    fail Validation::ValidationFailed.new({billing_info: "Project doesn't have valid billing information"}) unless @project.has_valid_payment_method?
+    check_cutoff
+
+    size = typecast_params.Integer!("size")
+    vm_size = typecast_params.nonempty_str!("vm_size")
+    version = typecast_params.nonempty_str("version", PostgresResource.default_version)
+
+    pool = nil
+    DB.transaction do
+      pool = Prog::Postgres::PostgresResourcePoolNexus.assemble(project_id: @project.id, location_id: @location.id, vm_size:, version:, size:).subject
+      Validation.validate_vcpu_quota(@project, "PostgresVCpu", size * pool.size_option.vcpu_count, name: :size)
+      audit_log(pool, "create")
+    end
+
+    if api?
+      Serializers::PostgresPool.serialize(pool)
+    else
+      flash["notice"] = "PostgreSQL pool created"
+      request.redirect @project, "/postgres-pool"
     end
   end
 
@@ -105,6 +130,9 @@ class Clover
       dataset = dataset.where(location_id: @location.id) if @location
       paginated_result(dataset, Serializers::Postgres)
     else
+      if (pool_id = typecast_params.ubid_uuid("pool"))
+        dataset = dataset.where(pool_id:)
+      end
       @postgres_databases = dataset.order(:name).all
         .group_by { |r| r.read_replica? ? r[:parent_id] : r[:id] }
         .flat_map { |group_id, rs| rs.sort_by { |r| r[:created_at] } }

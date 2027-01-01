@@ -185,6 +185,10 @@ RSpec.describe Clover, "private-link-service" do
         post "#{base}/pl-1", {private_subnet_id: ps.ubid, postgres_resource_id: pg.ubid, aws: {allowed_principals: ["*"]}}.to_json
         expect(last_response).to have_api_error(400, "Validation failed for following fields: postgres_resource_id")
 
+        pooled = create_pooled_postgres_resource(create_postgres_resource_pool(project:, location_id: aws_location.id))
+        post "#{base}/pl-1", {private_subnet_id: pooled.private_subnet.ubid, postgres_resource_id: pooled.ubid, aws: {allowed_principals: ["*"]}}.to_json
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: postgres_resource_id")
+
         assemble_pls("taken")
         post "#{base}/taken", {private_subnet_id: ps.ubid, aws: {allowed_principals: ["*"]}}.to_json
         expect(last_response).to have_api_error(400, "Validation failed for following fields: name")

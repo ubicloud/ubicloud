@@ -55,6 +55,24 @@ module PostgresTestHelpers
     Strand.create_with_id(s, prog: "Postgres::PostgresServerNexus", label: "start")
     s
   end
+
+  def create_postgres_resource_pool(project:, location_id: Location[name: "us-east-1", project_id: nil].id, size: 1, **)
+    LocationAz.find_or_create(location_id:, az: "a") { it.zone_id = "use1-az6" }
+    Prog::Postgres::PostgresResourcePoolNexus.assemble(project_id: project.id, location_id:, vm_size: "m8gd.large", version: "17", size:, **).subject
+  end
+
+  def create_pooled_postgres_resource(pool, ready: true)
+    pg = Prog::Postgres::PostgresResourceNexus.assemble(
+      project_id: pool.project_id, location_id: pool.location_id, name: "pool-#{SecureRandom.hex(4)}",
+      target_vm_size: pool.vm_size, target_storage_size_gib: 118, target_version: pool.version,
+      hostname_version: pool.hostname_version, with_firewall_rules: false, pool_id: pool.id,
+    ).subject
+    if ready
+      pg.strand.update(label: "wait")
+      pg.representative_server.strand.update(label: "wait")
+    end
+    pg
+  end
 end
 
 RSpec.configure do |config|

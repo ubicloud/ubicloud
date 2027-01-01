@@ -2371,6 +2371,104 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - Postgres Database
+  /project/{project_id}/location/{location}/postgres-pool:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+      - $ref: '#/components/parameters/location'
+    get:
+      operationId: listLocationPostgresPools
+      summary: List Postgres pools in a location
+      parameters:
+        - $ref: '#/components/parameters/start_after'
+        - $ref: '#/components/parameters/page_size'
+        - $ref: '#/components/parameters/order_column'
+      responses:
+        '200':
+          $ref: '#/components/responses/PostgresPools'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Postgres Pool
+    post:
+      operationId: createLocationPostgresPool
+      summary: Create a pool of ready Postgres databases that new databases of the same size and version use
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                size:
+                  description: Number of databases the pool keeps
+                  type: integer
+                  minimum: 0
+                vm_size:
+                  description: Instance size of the pooled databases
+                  type: string
+                version:
+                  description: PostgreSQL major version of the pooled databases
+                  type: string
+              additionalProperties: false
+              required:
+                - size
+                - vm_size
+      responses:
+        '200':
+          $ref: '#/components/responses/PostgresPool'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Postgres Pool
+  /project/{project_id}/location/{location}/postgres-pool/{postgres_pool_id}:
+    parameters:
+      - $ref: '#/components/parameters/project_id'
+      - $ref: '#/components/parameters/location'
+      - $ref: '#/components/parameters/postgres_pool_id'
+    delete:
+      operationId: deleteLocationPostgresPool
+      summary: Delete a Postgres pool and its unused databases
+      responses:
+        '204':
+          $ref: '#/components/responses/Delete'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Postgres Pool
+    get:
+      operationId: getLocationPostgresPool
+      summary: Get details of a Postgres pool
+      responses:
+        '200':
+          $ref: '#/components/responses/PostgresPool'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Postgres Pool
+    patch:
+      operationId: updateLocationPostgresPool
+      summary: Change the number of databases a Postgres pool keeps
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                size:
+                  description: Number of databases the pool keeps
+                  type: integer
+                  minimum: 0
+              additionalProperties: false
+              required:
+                - size
+      responses:
+        '200':
+          $ref: '#/components/responses/PostgresPool'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Postgres Pool
   /project/{project_id}/location/{location}/private-link-service:
     parameters:
       - $ref: '#/components/parameters/project_id'
@@ -2957,6 +3055,22 @@ paths:
           $ref: '#/components/responses/Error'
       tags:
         - Postgres Database
+  /project/{project_id}/postgres-pool:
+    get:
+      operationId: listPostgresPools
+      summary: List all Postgres pools in the project
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/start_after'
+        - $ref: '#/components/parameters/page_size'
+        - $ref: '#/components/parameters/order_column'
+      responses:
+        '200':
+          $ref: '#/components/responses/PostgresPools'
+        default:
+          $ref: '#/components/responses/Error'
+      tags:
+        - Postgres Pool
   /project/{project_id}/private-link-service:
     get:
       operationId: listPrivateLinkServices
@@ -3495,6 +3609,15 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Reference'
+    postgres_pool_id:
+      description: Postgres pool ID
+      example: ppn30gjk1d1e2jj34v9x0dq4rp
+      in: path
+      name: postgres_pool_id
+      required: true
+      schema:
+        type: string
+        pattern: ^pp[0-9a-hj-km-np-tv-z]{24}$
     private_link_service_reference:
       description: Private link service ID or name
       examples:
@@ -4630,6 +4753,42 @@ components:
       required:
         - name
         - aws
+    PostgresPool:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^pp[0-9a-hj-km-np-tv-z]{24}$
+        location:
+          type: string
+        vm_size:
+          description: Instance size of the pooled databases
+          type: string
+        version:
+          description: PostgreSQL major version of the pooled databases
+          type: string
+        size:
+          description: Number of databases the pool keeps
+          type: integer
+        ready_count:
+          description: Number of pooled databases that a new database can use now
+          type: integer
+        provisioning_count:
+          description: Number of pooled databases that are not ready yet
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+        - id
+        - location
+        - vm_size
+        - version
+        - size
+        - ready_count
+        - provisioning_count
+        - created_at
     PrivateLinkService:
       type: object
       properties:
@@ -5951,6 +6110,29 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/CertAuthUserList'
+    PostgresPool:
+      description: Details of a Postgres pool
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PostgresPool'
+    PostgresPools:
+      description: A list of Postgres pools
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              count:
+                type: integer
+              items:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PostgresPool'
+            additionalProperties: false
+            required:
+              - count
+              - items
     PrivateLinkService:
       description: Details of a private link service
       content:
@@ -6210,6 +6392,8 @@ tags:
     name: Postgres Metric Destination
   - description: Postgres Log Destination
     name: Postgres Log Destination
+  - description: Postgres Pool Operations
+    name: Postgres Pool
   - description: Private Link Service Operations
     name: Private Link Service
   - description: Private Subnet Operations

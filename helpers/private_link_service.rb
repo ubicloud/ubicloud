@@ -35,7 +35,7 @@ class Clover
 
   def private_link_service_load_options(provider)
     @private_subnets = private_link_service_in_provider(dataset_authorize(@project.private_subnets_dataset, "PrivateSubnet:view"), :private_subnet, provider).eager(:location).all
-    @postgres_resources = private_link_service_in_provider(dataset_authorize(@project.postgres_resources_dataset, "Postgres:edit"), :postgres_resource, provider).without_private_link_service.eager(:location).all
+    @postgres_resources = private_link_service_in_provider(dataset_authorize(@project.postgres_resources_dataset.where(pool_id: nil), "Postgres:edit"), :postgres_resource, provider).without_private_link_service.eager(:location).all
   end
 
   # table qualifies the columns the join on location would make ambiguous.
@@ -106,7 +106,7 @@ class Clover
     return unless (postgres_resource_id = typecast_params.ubid_uuid("postgres_resource_id"))
 
     pg = authorized_object(association: :postgres_resources, key: "postgres_resource_id", perm: "Postgres:edit", id: postgres_resource_id)
-    unless pg && pg.private_subnet_id == ps.id
+    unless pg && pg.pool_id.nil? && pg.private_subnet_id == ps.id
       fail Validation::ValidationFailed.new("postgres_resource_id" => "PostgreSQL resource not found in the selected private subnet")
     end
     pg
@@ -259,7 +259,7 @@ class Clover
 
   def private_link_service_attachable_postgres_resources(pls)
     dataset_authorize(@project.postgres_resources_dataset, "Postgres:edit")
-      .where(private_subnet_id: pls.private_subnet_id)
+      .where(private_subnet_id: pls.private_subnet_id, pool_id: nil)
       .without_private_link_service
       .order(:name)
       .all

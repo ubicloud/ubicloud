@@ -477,6 +477,140 @@ RSpec.describe Prog::Postgres::PostgresResourceNexus do
     end
   end
 
+  describe ".claim_from_pool" do
+    let(:pool) { create_postgres_resource_pool(project:) }
+    let(:pooled) { create_pooled_postgres_resource(pool) }
+
+    before do
+      project.set_ff_postgres_warm_pool(true)
+      pooled
+    end
+
+    def claim(**)
+      described_class.claim_from_pool(project:, location: pool.location, name: "claimed", target_vm_size: "m8gd.large", target_storage_size_gib: 118, target_version: "17",
+        ha_type: "none", tags: [], with_firewall_rules: true, user_config: {}, pgbouncer_user_config: {}, private_subnet_name: nil, private_subnet_ipv4_range: nil, init_script: nil, **)
+    end
+
+    it "claims a ready pooled resource" do
+      billing_record = BillingRecord.create(
+        project_id: project.id, resource_id: pooled.id, resource_name: pooled.name, amount: 2,
+        billing_rate_id: BillingRate.from_resource_properties("PostgresVCpu", "standard-m8gd", "us-east-1", false)["id"],
+        span: Sequel.pg_range((Time.now - 3600)..nil),
+      )
+      pool.strand.update(schedule: Time.now + 3600)
+      tags = [{"key" => "env", "value" => "prod"}]
+      pooled_password = pooled.superuser_password
+
+      st = claim(ha_type: "sync", tags:, user_config: {"work_mem" => "8MB"}, pgbouncer_user_config: {"max_client_conn" => "100"}, private_subnet_name: "claimed-subnet")
+
+      expect(st.id).to eq(pooled.id)
+      expect(PostgresResource.count).to eq(1)
+      pg = st.subject
+      expect(pg.superuser_password).not_to eq(pooled_password)
+      expect(pg.values.slice(:pool_id, :name, :tags, :ha_type, :user_config, :pgbouncer_user_config)).to eq(
+        pool_id: nil, name: "claimed", tags:, ha_type: "sync",
+        user_config: {"work_mem" => "8MB"}, pgbouncer_user_config: {"max_client_conn" => "100"},
+      )
+      expect(pg.private_subnet.name).to eq("claimed-subnet")
+      firewall = pg.customer_firewall
+      expect(firewall.description).to eq("Firewall for PostgreSQL database claimed")
+      expect(firewall.firewall_rules.map { [it.cidr.to_s, it.port_range.begin] }).to contain_exactly(
+        ["0.0.0.0/0", 5432], ["0.0.0.0/0", 6432], ["::/0", 5432], ["::/0", 6432],
+      )
+      expect(pg.active_billing_records.map(&:id)).to eq([billing_record.id])
+      expect(Semaphore.where(strand_id: pg.id).select_order_map(:name)).to eq(%w[claiming])
+      expect(pg.display_state).to eq("creating")
+      expect(pool.strand.reload.schedule).to be < Time.now
+    end
+
+    it "keeps the subnet name and leaves no firewall rules when not requested" do
+      pooled.customer_firewall.replace_firewall_rules(described_class::DEFAULT_CUSTOMER_FIREWALL_RULES)
+      subnet_name = pooled.private_subnet.name
+      pg = claim(with_firewall_rules: false).subject
+      expect(pg.id).to eq(pooled.id)
+      expect(pg.private_subnet.name).to eq(subnet_name)
+      expect(pg.customer_firewall.firewall_rules).to be_empty
+    end
+
+    it "rejects an invalid subnet name and leaves the resource in the pool" do
+      name = pooled.name
+      expect { claim(private_subnet_name: "Invalid Name") }.to raise_error Validation::ValidationFailed, "Validation failed for following fields: name"
+      expect(pooled.reload.values.slice(:pool_id, :name)).to eq(pool_id: pool.id, name:)
+    end
+
+    it "finishes claim through the strand and refreshes certificates for non-v3 hostnames" do
+      pg = claim(name: "claimed-v3").subject
+      nx = described_class.new(pg.strand)
+      expect { nx.wait }.to hop("refresh_dns_record")
+      expect(Semaphore.where(strand_id: pg.id).select_order_map(:name)).to eq(%w[claiming])
+      expect(Semaphore.where(strand_id: pg.representative_server.id).select_order_map(:name)).to include("configure", "configure_logs", "configure_metrics", "update_superuser_password")
+      expect { nx.refresh_dns_record }.to hop("wait_claim")
+
+      expect { nx.wait_claim }.to nap(5)
+      Semaphore.where(strand_id: pg.representative_server.id, name: %w[update_superuser_password configure]).delete
+      pg.representative_server.strand.update(label: "configure")
+      expect { nx.wait_claim }.to nap(5)
+      pg.representative_server.strand.update(label: "wait")
+      expect { nx.wait_claim }.to hop("wait")
+      expect(Semaphore.where(strand_id: pg.id, name: "claiming").all).to be_empty
+      expect(pg.reload.display_state).to eq("running")
+
+      v2 = create_pooled_postgres_resource(create_postgres_resource_pool(project:, hostname_version: "v2"))
+      add_ipv4_to_vm(v2.representative_server.vm, "198.51.100.1")
+      cert_pem, key_pem = Util.create_root_certificate(common_name: "Test Root CA", duration: 60 * 60 * 24 * 365 * 5)
+      v2.update(root_cert_1: cert_pem, root_cert_key_1: key_pem, root_cert_2: cert_pem, root_cert_key_2: key_pem, server_cert: cert_pem, server_cert_key: key_pem, client_root_cert_1: cert_pem, client_root_cert_key_1: key_pem, client_root_cert_2: cert_pem, client_root_cert_key_2: key_pem, client_cert: cert_pem, client_cert_key: key_pem)
+      pg_v2 = claim(hostname_version: "v2").subject
+      expect(pg_v2.id).to eq(v2.id)
+      nx_v2 = described_class.new(pg_v2.strand)
+      expect { nx_v2.wait }.to hop("refresh_dns_record")
+      expect { nx_v2.refresh_dns_record }.to hop("refresh_certificates")
+      expect { nx_v2.refresh_certificates }.to hop("wait_claim")
+      expect(Semaphore.where(strand_id: pg_v2.representative_server.id, name: "refresh_certificates").all).not_to be_empty
+    end
+
+    it "returns nil when the pool has no ready resource" do
+      pooled.strand.update(label: "wait_servers")
+      expect(claim).to be_nil
+    end
+
+    it "returns nil when no pool matches or the request cannot use a pooled resource" do
+      [
+        {target_version: "16"},
+        {hostname_version: "v2"},
+        {init_script: "echo 1"},
+        {user_config: {"max_connections" => "200"}},
+        {private_subnet_ipv4_range: "172.17.0.0/26"},
+      ].each do |args|
+        expect(claim(**args)).to be_nil
+      end
+      expect(claim.id).to eq(pooled.id)
+    end
+
+    it "returns nil when the project does not have the feature flag" do
+      project.set_ff_postgres_warm_pool(false)
+      expect(claim).to be_nil
+    end
+  end
+
+  describe "pooled resource" do
+    let(:postgres_resource) { create_pooled_postgres_resource(create_postgres_resource_pool(project:)) }
+
+    before do
+      DnsZone.create(project_id: postgres_project.id, name: postgres_resource.hostname_suffix)
+    end
+
+    it "does not create dns records" do
+      nx.incr_initial_provisioning
+      expect { nx.refresh_dns_record }.to hop("initialize_certificates")
+      expect(DnsRecord.all).to be_empty
+    end
+
+    it "does not check dns records" do
+      nx.check_all_dns_records
+      expect(nx.dns_checked_at).to be_nil
+    end
+  end
+
   describe "#before_run" do
     it "hops to destroy and stops billing records when needed" do
       postgres_server

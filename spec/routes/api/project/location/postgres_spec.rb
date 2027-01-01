@@ -103,6 +103,45 @@ RSpec.describe Clover, "postgres" do
         expect(PostgresResource.first(name: "test-postgres-range").private_subnet.net4.to_s).to eq("172.17.0.0/20")
       end
 
+      it "claims a pooled database" do
+        project.set_ff_postgres_warm_pool(true)
+        pool = create_postgres_resource_pool(project:)
+        pooled = create_pooled_postgres_resource(pool)
+
+        post "/project/#{project.ubid}/location/us-east-1/postgres/test-postgres-claim", {
+          size: "m8gd.large",
+          storage_size: 118,
+          version: "17",
+        }.to_json
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)["id"]).to eq(pooled.ubid)
+        expect(pooled.reload.values.slice(:pool_id, :name)).to eq(pool_id: nil, name: "test-postgres-claim")
+      end
+
+      it "counts only the standbys of a claimed database toward the quota" do
+        project.set_ff_postgres_warm_pool(true)
+        pooled = create_pooled_postgres_resource(create_postgres_resource_pool(project:))
+        ProjectQuota.create(project_id: project.id, quota_id: ProjectQuota.default_quotas["PostgresVCpu"]["id"], value: 2)
+
+        post "/project/#{project.ubid}/location/us-east-1/postgres/test-postgres-ha", {size: "m8gd.large", storage_size: 118, version: "17", ha_type: "async"}.to_json
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: size")
+        expect(pooled.reload.pool_id).not_to be_nil
+
+        post "/project/#{project.ubid}/location/us-east-1/postgres/test-postgres-claim", {size: "m8gd.large", storage_size: 118, version: "17"}.to_json
+        expect(JSON.parse(last_response.body)["id"]).to eq(pooled.ubid)
+      end
+
+      it "rejects mutations on a pooled database" do
+        project.set_ff_postgres_warm_pool(true)
+        pooled = create_pooled_postgres_resource(create_postgres_resource_pool(project:))
+
+        post "/project/#{project.ubid}/location/us-east-1/postgres/#{pooled.name}/restart"
+        expect(last_response).to have_api_error(400, "Pooled PostgreSQL databases cannot be modified")
+
+        delete "/project/#{project.ubid}/location/us-east-1/postgres/#{pooled.name}"
+        expect(last_response).to have_api_error(400, "Pooled PostgreSQL databases cannot be modified")
+      end
+
       it "with an invalid private subnet IPv4 range" do
         post "/project/#{project.ubid}/location/eu-central-h1/postgres/test-postgres-range", {
           size: "standard-2",
