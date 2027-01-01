@@ -19,6 +19,10 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     vm.active_billing_records.each(&:finalize)
   end
 
+  def transaction_around_run?
+    strand.label != "find_instance"
+  end
+
   label def start
     nap 1 unless vm.nics.all? { it.strand.label == "wait" }
     register_deadline("wait", 10 * 60, message: "finish setup")
@@ -394,7 +398,12 @@ class Prog::Vm::Aws::Nexus < Prog::Base
     end
 
     vm.update(display_state: "deleting")
-    hop_wait_instance_terminated if is_runner? && aws_instance
+
+    if is_runner?
+      hop_wait_instance_terminated if aws_instance
+      nap_hop(10, :find_instance)
+    end
+
     client = vm.location.location_credential_aws.client(retry_limit: 0)
 
     if aws_instance
@@ -404,23 +413,13 @@ class Prog::Vm::Aws::Nexus < Prog::Base
       end
 
       aws_instance.destroy
-    else
-      reservations = client.describe_instances(filters: [{name: "client-token", values: [client_token]}]).reservations
-      if (instance = reservations.flat_map(&:instances).first)
-        client.terminate_instances(instance_ids: [instance.instance_id])
-      end
-    end
-
-    if is_runner?
-      final_clean_up
-      pop "vm destroyed"
+    elsif (instance = unrecorded_instance)
+      client.terminate_instances(instance_ids: [instance.instance_id])
     end
 
     hop_cleanup_roles
   rescue Aws::EC2::Errors::RequestLimitExceeded => e
-    Clog.emit("AWS throttled instance termination", {aws_throttled_instance_termination: {vm: vm.ubid, location: vm.location.name, error_message: e.message}})
-    register_deadline(nil, 10 * 60, allow_extension: 60 * 60, message: "finish destroying")
-    nap rand(30..90)
+    nap_throttled(e)
   end
 
   label def wait_instance_terminated
@@ -432,6 +431,22 @@ class Prog::Vm::Aws::Nexus < Prog::Base
 
     register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying")
     nap 5 * 60
+  end
+
+  label def find_instance
+    instance = unrecorded_instance
+
+    start_transaction do
+      if instance
+        AwsInstance.create_with_id(vm, instance_id: instance.instance_id)
+        hop_wait_instance_terminated
+      else
+        final_clean_up
+        pop "vm destroyed"
+      end
+    end
+  rescue Aws::EC2::Errors::RequestLimitExceeded => e
+    nap_throttled(e)
   end
 
   label def cleanup_roles
@@ -498,6 +513,18 @@ class Prog::Vm::Aws::Nexus < Prog::Base
 
   def client
     @client ||= vm.location.location_credential_aws.client
+  end
+
+  def unrecorded_instance
+    client = vm.location.location_credential_aws.client(retry_limit: 0)
+    reservations = client.describe_instances(filters: [{name: "client-token", values: [client_token]}]).reservations
+    reservations.flat_map(&:instances).first
+  end
+
+  def nap_throttled(e)
+    Clog.emit("AWS throttled instance termination", {aws_throttled_instance_termination: {vm: vm.ubid, location: vm.location.name, error_message: e.message}})
+    register_deadline(nil, 10 * 60, allow_extension: 60 * 60, message: "finish destroying")
+    nap rand(30..90)
   end
 
   def client_token
