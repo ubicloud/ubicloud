@@ -384,6 +384,7 @@ class Project < Sequel::Model
     :private_link_service_gcp,
     :postgres_gcp_dual_nic,
     :postgres_gcp_ssh_ipv6,
+    :postgres_tls_only,
   )
 end
 

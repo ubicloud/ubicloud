@@ -183,6 +183,7 @@ class PostgresServer < Sequel::Model
       metrics_config:,
       disk_throughput_baseline_mbps:,
       strict_overcommit: !resource.skip_strict_memory_overcommit_set?,
+      tls_only: !!resource.project.get_ff_postgres_tls_only || resource.tls_only_set?,
       lockout: hold_lockout_set?,
     }
   end
