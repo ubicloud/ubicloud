@@ -265,12 +265,23 @@ LOCK
   end
 
   describe Sshable::KnownHosts do
-    it "returns a known P-384 host key first and keeps the order of the others" do
-      ed25519_pub = -> { "ssh-ed25519 #{[Net::SSH::Buffer.from(:string, "ssh-ed25519", :string, Ed25519::SigningKey.generate.verify_key.to_bytes).to_s].pack("m0")}" }
-      p384 = OpenSSL::PKey::EC.generate("secp384r1")
-      pubs = [ed25519_pub.call, "#{p384.ssh_type} #{[p384.to_blob].pack("m0")}", ed25519_pub.call]
-      keys = described_class.new(pubs, []).search_for("test.localhost")
-      expect(keys.map { "#{it.ssh_type} #{[it.to_blob].pack("m0")}" }).to eq pubs.values_at(1, 0, 2)
+    def search_keys(pubs)
+      described_class.new(pubs, []).search_for("test.localhost").map { "#{it.ssh_type} #{[it.to_blob].pack("m0")}" }
+    end
+
+    it "returns only the P-384 host keys once one is recorded" do
+      ed25519 = SshKey.new(Ed25519::SigningKey.generate).public_key
+      p384_a, = p384_host_key
+      p384_b, = p384_host_key
+      pubs = [ed25519, p384_a, ed25519, p384_b]
+      expect(search_keys(pubs)).to eq [p384_a, p384_b]
+    end
+
+    it "returns every host key in order when no P-384 host key is recorded" do
+      ed25519 = SshKey.new(Ed25519::SigningKey.generate).public_key
+      p256 = OpenSSL::PKey::EC.generate("prime256v1")
+      pubs = [ed25519, "#{p256.ssh_type} #{[p256.to_blob].pack("m0")}", ed25519]
+      expect(search_keys(pubs)).to eq pubs
     end
   end
 
@@ -303,9 +314,12 @@ LOCK
       end
     end
 
-    def session_negotiating(host_key)
-      algorithms = instance_double(Net::SSH::Transport::Algorithms, host_key:)
-      ssh_session(transport: instance_double(Net::SSH::Transport::Session, algorithms:))
+    def expect_ssh_start_rejected(server_key)
+      expect(Net::SSH).to receive(:start).with("test.localhost", "testuser", hash_including(known_hosts: Sshable::KnownHosts, verify_host_key: :always)) do |*, **opts|
+        transport = instance_double(Net::SSH::Transport::Session, host_keys: opts[:known_hosts].search_for("test.localhost", opts))
+        args = {key: server_key, key_blob: server_key.to_blob, fingerprint: "SHA256:test", session: transport}
+        Net::SSH::Verifiers::Always.new.verify(args)
+      end
     end
 
     before { sa.save_changes }
@@ -361,38 +375,11 @@ LOCK
       expect(sa.reload.host_keys).to eq [other_pub, pub]
     end
 
-    it "logs and accepts when a P-384 host key is recorded and the host uses a weaker host key" do
-      pub, server_key = host_key
-      p384_pub, = p384_host_key
-      sa.update(host_keys: [pub, p384_pub])
-      session = session_negotiating("ssh-ed25519")
-      expect_ssh_start(server_key, session, verifier_class: Net::SSH::Verifiers::Always)
-      expect(Clog).to receive(:emit).with("sshable weak host key", {sshable_weak_host_key: {ubid: sa.ubid, key_type: "ssh-ed25519"}}).and_call_original
-
-      expect(sa.start_fresh_session).to equal(session)
-      expect(sa.reload.host_keys).to eq [pub, p384_pub]
-    end
-
-    it "logs when called with a block" do
-      pub, server_key = host_key
-      p384_pub, = p384_host_key
-      sa.update(host_keys: [pub, p384_pub])
-      session = session_negotiating("ssh-ed25519")
-      expect_ssh_start(server_key, session, verifier_class: Net::SSH::Verifiers::Always)
-      expect(Clog).to receive(:emit).with("sshable weak host key", {sshable_weak_host_key: {ubid: sa.ubid, key_type: "ssh-ed25519"}}).and_call_original
-
-      result = sa.start_fresh_session do |sess|
-        expect(sess).to equal(session)
-        :block_result
-      end
-      expect(result).to eq :block_result
-    end
-
-    it "does not log when the host uses the recorded P-384 host key" do
+    it "accepts the recorded P-384 host key" do
       pub, = host_key
       p384_pub, p384_key = p384_host_key
       sa.update(host_keys: [pub, p384_pub])
-      session = session_negotiating("ecdsa-sha2-nistp384")
+      session = ssh_session
       expect_ssh_start(p384_key, session, verifier_class: Net::SSH::Verifiers::Always)
       expect(Clog).not_to receive(:emit)
 
@@ -404,15 +391,22 @@ LOCK
       pub, = host_key
       _, server_key = host_key
       sa.update(host_keys: [pub])
-      expect(Net::SSH).to receive(:start).with("test.localhost", "testuser", hash_including(known_hosts: Sshable::KnownHosts, verify_host_key: :always)) do |*, **opts|
-        transport = instance_double(Net::SSH::Transport::Session, host_keys: opts[:known_hosts].search_for("test.localhost", opts))
-        args = {key: server_key, key_blob: server_key.to_blob, fingerprint: "SHA256:test", session: transport}
-        Net::SSH::Verifiers::Always.new.verify(args)
-      end
+      expect_ssh_start_rejected(server_key)
       expect(Clog).not_to receive(:emit)
 
       expect { sa.start_fresh_session }.to raise_error(Net::SSH::HostKeyMismatch)
       expect(sa.reload.host_keys).to eq [pub]
+    end
+
+    it "raises HostKeyMismatch when the host offers its Ed25519 host key and a P-384 host key is recorded" do
+      pub, server_key = host_key
+      p384_pub, = p384_host_key
+      sa.update(host_keys: [pub, p384_pub])
+      expect_ssh_start_rejected(server_key)
+      expect(Clog).not_to receive(:emit)
+
+      expect { sa.start_fresh_session }.to raise_error(Net::SSH::HostKeyMismatch)
+      expect(sa.reload.host_keys).to eq [pub, p384_pub]
     end
 
     it "does not overwrite host keys concurrently recorded by another process" do

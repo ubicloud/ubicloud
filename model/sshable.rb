@@ -304,8 +304,10 @@ LOCK
 
   KnownHosts = Data.define(:host_keys, :new_host_keys) do
     def search_for(host, options = {})
-      # net-ssh offers the known host key types first, in this order.
-      keys = host_keys.partition { it.start_with?("ecdsa-sha2-nistp384 ") }.flatten.map do |str|
+      # net-ssh accepts any key returned here, so other keys are left out
+      # once a P-384 key is recorded.
+      p384_keys = host_keys.select { it.start_with?("ecdsa-sha2-nistp384 ") }
+      keys = (p384_keys.empty? ? host_keys : p384_keys).map do |str|
         _, blob = str.split(" ", 3)
         Net::SSH::HostKeyEntries::PubKey.new(Net::SSH::Buffer.new(blob.unpack1("m")).read_key)
       end
@@ -328,13 +330,11 @@ LOCK
 
     if block
       Net::SSH.start(host, unix_user, **args) do |session|
-        log_weak_host_key(session)
         add_host_keys(new_host_keys)
         yield session
       end
     else
       sess = Net::SSH.start(host, unix_user, **args)
-      log_weak_host_key(sess)
       add_host_keys(new_host_keys)
       sess
     end
@@ -391,14 +391,6 @@ LOCK
 
   HOSTKEYS_PROVE_REQUEST = "hostkeys-prove-00@openssh.com"
   RSA_SIGNATURE_TYPES = %w[ssh-rsa rsa-sha2-256 rsa-sha2-512].freeze
-
-  # Temporary, until weaker host keys are refused.
-  def log_weak_host_key(sess)
-    return unless host_keys&.any? { it.start_with?("ecdsa-sha2-nistp384 ") }
-
-    key_type = sess.transport.algorithms.host_key
-    Clog.emit("sshable weak host key", {sshable_weak_host_key: {ubid:, key_type:}}) unless key_type == "ecdsa-sha2-nistp384"
-  end
 
   # For hosts with known host keys, check if they have additional host keys
   # using OpenSSH protocol extensions. If so, add those keys to host_keys.
