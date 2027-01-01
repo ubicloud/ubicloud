@@ -110,6 +110,15 @@ class Clover
 
               fail Validation::ValidationFailed.new("vms" => "VM is already attached to a load balancer")
             end
+
+            unless vm.location_id == @location.id
+              fail Validation::ValidationFailed.new("vms" => "No matching VM found in #{lb.display_location}")
+            end
+
+            if lb.ipv4_enabled? && !vm.ip4_enabled
+              fail Validation::ValidationFailed.new("vms" => "You cannot attach a VM to a load balancer with IPv4 enabled if the VM does not have IPv4 enabled")
+            end
+
             lb.add_vm(vm)
           end
 
