@@ -240,9 +240,9 @@ end
 
 # Other
 
-desc "Create admin account in production environment"
-task "create_prod_admin_account", [:login] do |_, args|
-  task_runner.call("production", "create_prod_admin_account", args[:login])
+desc "Create admin account in production environment. The role is admin (default) or viewer (read-only)."
+task "create_prod_admin_account", [:login, :role] do |_, args|
+  task_runner.call("production", "create_prod_admin_account", *args)
 end
 
 desc "Check generated SQL for parameterization"

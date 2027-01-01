@@ -193,4 +193,52 @@ RSpec.describe CloverAdmin do
     expect(page).to have_flash_error "Unable to close admin account for \"foo\"."
     expect(audit_log_hash).to eq({"close_account" => ip_hash({"closer" => "admin"})})
   end
+
+  it "does not create an account with an unknown role" do
+    expect { described_class.create_admin_account("foo", role: "viewr") }.to raise_error(Sequel::CheckConstraintViolation)
+    expect(DB[:admin_account].count).to eq 0
+    expect(audit_log_hash).to eq({})
+  end
+
+  it "allows viewer accounts to browse and manage their own login, but not to make changes" do
+    @password = described_class.create_admin_account("viewer@example.com", role: "viewer")
+    strand = Strand.create(prog: "Test", label: "hop_entry", schedule: Time.now + 10)
+
+    visit "/"
+    fill_in "Login", with: "viewer@example.com"
+    fill_in "Password", with: @password
+    click_button "Login"
+    expect(page.title).to eq "Ubicloud Admin - Setup WebAuthn Authentication"
+    admin_webauthn_auth_setup
+
+    visit "/admin-list"
+    expect(page.all("#admin-list li").map(&:text)).to eq ["viewer@example.com (viewer)"]
+    select "viewer@example.com"
+    click_button "Close Admin Account"
+    expect(page.status_code).to eq 403
+    expect(page.title).to eq "Ubicloud Admin - Your account has read-only access"
+    expect(DB[:admin_account].select_map(:login)).to eq ["viewer@example.com"]
+
+    visit "/model/Strand/#{strand.ubid}"
+    click_button "Schedule Strand to Run Immediately"
+    expect(page.status_code).to eq 403
+    expect(strand.reload.schedule).to be > Time.now
+
+    visit "/"
+    click_button "Dark"
+    expect(page).to have_css("form.current[action='/theme/dark']")
+
+    click_link "Change Password"
+    fill_in "Password", with: @password
+    fill_in "New Password", with: TEST_USER_PASSWORD + "1"
+    fill_in "Confirm Password", with: TEST_USER_PASSWORD + "1"
+    click_button "Change Password"
+    expect(page).to have_flash_notice("Your password has been changed")
+
+    DB[:admin_account].update(role: "admin")
+    visit "/model/Strand/#{strand.ubid}"
+    click_button "Schedule Strand to Run Immediately"
+    expect(page).to have_flash_notice("Scheduled strand to run immediately")
+    expect(audit_log_hash.keys).to contain_exactly("create_account", "login", "webauthn_setup", "change_password")
+  end
 end
