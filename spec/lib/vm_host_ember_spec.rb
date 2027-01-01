@@ -44,4 +44,12 @@ RSpec.describe VmHostEmber do
   it "tells the host what it needs to set itself up" do
     expect(ember.host_config).to eq({"max_slots" => ember.max_slots, "ip6_block" => "fd00:1::/79", "ch_version" => Config.ember_ch_version})
   end
+
+  it "sends what the host needs to know about itself along with a command's payload" do
+    expect(host.sshable).to receive(:_cmd).with("sudo host/bin/ember template-status ct1", stdin: {
+      "host" => {"max_slots" => ember.max_slots, "ip6_block" => "fd00:1::/79", "ch_version" => Config.ember_ch_version},
+      "detail" => true,
+    }.to_json).and_return("{}")
+    expect(ember.cmd_json("sudo host/bin/ember template-status :template", template: "ct1", stdin: {"detail" => true})).to eq({})
+  end
 end

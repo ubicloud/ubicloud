@@ -52,10 +52,10 @@ RSpec.describe Prog::Vm::HostNexus do
       expect { nx.prep_embers }.to nap(5)
     end
 
-    it "goes on once the slots are set up" do
+    it "learns the CPU signature once the slots are set up" do
       expect(sshable).to receive(:d_check).with("ember_setup").and_return("Succeeded")
       expect(sshable).to receive(:d_clean).with("ember_setup")
-      expect { nx.prep_embers }.to hop("start_slices")
+      expect { nx.prep_embers }.to hop("learn_ember_signature")
     end
 
     it "logs a failed setup and runs it again" do
@@ -66,6 +66,24 @@ RSpec.describe Prog::Vm::HostNexus do
         stdin: {"host" => vm_host.ember.host_config}.to_json)
       expect { nx.prep_embers }.to nap(60)
     end
+  end
+
+  it "learns the CPU signature" do
+    expect(sshable).to receive(:_cmd).with("cat /proc/cpuinfo").and_return(<<~CPUINFO)
+      vendor_id\t: AuthenticAMD
+      cpu family\t: 25
+      model\t\t: 97
+      model name\t: AMD Ryzen 9 7950X3D
+      stepping\t: 2
+    CPUINFO
+    expect { nx.learn_ember_signature }.to hop("start_slices")
+    expect(vm_host.reload.ember_restore_signature).to eq("AuthenticAMD-25-97-2/#{Config.ember_ch_version}")
+  end
+
+  it "refuses a CPU it cannot identify" do
+    expect(sshable).to receive(:_cmd).with("cat /proc/cpuinfo").and_return("CPU implementer\t: 0x41\nCPU part\t: 0xd0c\n")
+    expect { nx.learn_ember_signature }.to raise_error(RuntimeError, "no vendor_id in /proc/cpuinfo of #{vm_host.ubid}")
+    expect(vm_host.reload.ember_restore_signature).to eq("AuthenticAMD-25-97-2/53.0")
   end
 
   describe "after a reboot" do

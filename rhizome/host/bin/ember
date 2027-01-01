@@ -5,13 +5,26 @@ require_relative "../lib/ember_manager"
 require "json"
 
 command = ARGV.shift
-host = JSON.parse($stdin.read).fetch("host")
+if command == "run-template-build"
+  template_id = ARGV.fetch(0)
+  EmberManager.for_template_build(template_id).run_template_build(template_id)
+  exit
+end
+
+params = JSON.parse($stdin.read)
+host = params.fetch("host")
 manager = EmberManager.new(max_slots: host.fetch("max_slots"), ip6_block: host.fetch("ip6_block"),
   ch_version: host.fetch("ch_version"))
 
-case command
-when "setup" then puts JSON.generate(manager.setup)
+result = case command
+when "setup" then manager.setup
+when "build-template"
+  manager.build_template(ARGV.fetch(0), root_image: params.fetch("root_image"), data_image: params.fetch("data_image"),
+    memory_mib: params.fetch("memory_mib"), vcpus: params.fetch("vcpus"), ch_version: params.fetch("ch_version"))
+when "template-status" then manager.template_status(ARGV.fetch(0))
+when "delete-template" then manager.delete_template(ARGV.fetch(0))
 else
-  warn "usage: host/bin/ember setup < payload"
+  warn "usage: host/bin/ember <command> [template id] < payload"
   exit 1
 end
+puts JSON.generate(result)

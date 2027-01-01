@@ -10,6 +10,7 @@ class Prog::RemoveBootImage < Prog::Base
 
   label def wait_volumes
     nap 30 unless boot_image.vm_storage_volumes_dataset.empty?
+    nap 30 unless ember_templates_using_it.empty?
     hop_remove
   end
 
@@ -25,5 +26,14 @@ class Prog::RemoveBootImage < Prog::Base
     )
     boot_image.destroy
     pop "Boot image was removed."
+  end
+
+  # A template's copy on the host restores from its images, so they stay
+  # until the copy is deleted.
+  def ember_templates_using_it
+    image = "#{boot_image.name}-#{boot_image.version}"
+    EmberTemplate
+      .where(id: EmberTemplateHost.where(vm_host_id: boot_image.vm_host_id).select(:ember_template_id))
+      .where(Sequel.|({root_image: image}, {data_image: image}))
   end
 end
