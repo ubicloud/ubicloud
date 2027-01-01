@@ -283,9 +283,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # side without talking to the GitHub API.
     installation_ubid = github_runner.installation.ubid
     Clog.emit("GitHub installation is suspended", {github_installation_suspended: {installation_ubid:, label: github_runner.label, repository_name: github_runner.repository_name}})
-    github_runner.incr_skip_deregistration
-    github_runner.incr_destroy unless destroying_set?
-    nap 0
+    start_transaction_if_needed do
+      github_runner.incr_skip_deregistration
+      github_runner.incr_destroy unless destroying_set?
+      nap 0
+    end
   rescue Octokit::Error => e
     installation_ubid = github_runner.installation.ubid
     page_args, email_body = case e.message
@@ -328,22 +330,24 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       Clog.emit("Matched a known GitHub API error", {matched_github_api_error: {error_message: e.message, label: github_runner.label, repository_name: github_runner.repository_name}})
       summary, tag_parts, resource_id = page_args
       # Only notify when a new page is created, to avoid duplicate emails.
-      page = Prog::PageNexus.assemble(summary, tag_parts, installation_ubid, resource_id:, severity: "info")
-      if page && (receivers = Authorization.allowed_accounts_dataset(project.id, "Project:github", project).select_map(:email)).any?
-        repository_name = github_runner.repository_name
-        Util.send_email(
-          receivers,
-          "Action Required: Couldn't provision Ubicloud runners for the \"#{repository_name}\" repository",
-          greeting: "Hello,",
-          body: [
-            "Our monitoring system detected that we can't provision Ubicloud runners for your \"#{repository_name}\" repository due to the following error:",
-            *email_body,
-            "Please don't hesitate to reach out at support@ubicloud.com if you have any questions or need any help.",
-          ],
-        )
+      start_transaction_if_needed do
+        page = Prog::PageNexus.assemble(summary, tag_parts, installation_ubid, resource_id:, severity: "info")
+        if page && (receivers = Authorization.allowed_accounts_dataset(project.id, "Project:github", project).select_map(:email)).any?
+          repository_name = github_runner.repository_name
+          Util.send_email(
+            receivers,
+            "Action Required: Couldn't provision Ubicloud runners for the \"#{repository_name}\" repository",
+            greeting: "Hello,",
+            body: [
+              "Our monitoring system detected that we can't provision Ubicloud runners for your \"#{repository_name}\" repository due to the following error:",
+              *email_body,
+              "Please don't hesitate to reach out at support@ubicloud.com if you have any questions or need any help.",
+            ],
+          )
+        end
+        github_runner.incr_destroy
+        nap 0
       end
-      github_runner.incr_destroy
-      nap 0
     end
 
     if e.message.match?(/has reached max limit of \d+ runners/)
@@ -363,33 +367,35 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
     if e.message.include?("API rate limit exceeded")
       rate_limit = client.rate_limit
-      Prog::PageNexus.assemble(
-        "GitHub API rate limit exceeded for installation #{installation_ubid}",
-        ["GithubRateLimitExceeded", installation_ubid],
-        installation_ubid,
-        resource_id: github_runner.installation_id,
-        severity: "info",
-        extra_data: {
-          remaining: rate_limit.remaining,
-          limit: rate_limit.limit,
-          resets_at: rate_limit.resets_at,
-        },
-      )
-      remaining_seconds = rate_limit.resets_at - Time.now
-      if destroying_set?
-        register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying after GitHub API rate limit")
-        if remaining_seconds >= 15 * 60
-          github_runner.incr_skip_deregistration
-          nap 0
+      start_transaction_if_needed do
+        Prog::PageNexus.assemble(
+          "GitHub API rate limit exceeded for installation #{installation_ubid}",
+          ["GithubRateLimitExceeded", installation_ubid],
+          installation_ubid,
+          resource_id: github_runner.installation_id,
+          severity: "info",
+          extra_data: {
+            remaining: rate_limit.remaining,
+            limit: rate_limit.limit,
+            resets_at: rate_limit.resets_at,
+          },
+        )
+        remaining_seconds = rate_limit.resets_at - Time.now
+        if destroying_set?
+          register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying after GitHub API rate limit")
+          if remaining_seconds >= 15 * 60
+            github_runner.incr_skip_deregistration
+            nap 0
+          end
+        else
+          register_deadline("wait", 10 * 60, allow_extension: true, message: "recover from GitHub API rate limit")
+          if remaining_seconds >= 10 * 60
+            github_runner.incr_destroy
+            nap 0
+          end
         end
-      else
-        register_deadline("wait", 10 * 60, allow_extension: true, message: "recover from GitHub API rate limit")
-        if remaining_seconds >= 10 * 60
-          github_runner.incr_destroy
-          nap 0
-        end
+        nap [remaining_seconds, 30].max
       end
-      nap [remaining_seconds, 30].max
     end
 
     # The rate limit endpoint doesn't report the secondary rate limit.
@@ -440,17 +446,16 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     update_billing_record
   end
 
-  # The wait label polls the runner over SSH and the GitHub API. Running it
-  # outside a transaction keeps a database connection from staying open
-  # during that I/O.
   def transaction_around_run?
-    strand.label != "wait"
+    false
   end
 
   label def start
     unless project.active?
-      github_runner.destroy
-      pop "Could not provision a runner for inactive project"
+      start_transaction do
+        github_runner.destroy
+        pop "Could not provision a runner for inactive project"
+      end
     end
     hop_wait_concurrency_limit unless quota_available?
     hop_apply_custom_label_quota if github_runner.custom_label
@@ -586,8 +591,10 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
         ControlPlaneMetrics.count_runner_admission(decision: "spilled_over")
         Clog.emit("spilled over runner", {spilled_over_runner: {family_utilization:, label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-        github_runner.incr_spill_over
-        hop_allocate_vm
+        start_transaction do
+          github_runner.incr_spill_over
+          hop_allocate_vm
+        end
       end
 
       ControlPlaneMetrics.count_runner_admission(decision: "high_utilization")
@@ -599,12 +606,20 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       nap nap_seconds
     end
 
-    if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
-      github_runner.incr_not_upgrade_premium
-    end
     ControlPlaneMetrics.count_runner_admission(decision: "low_utilization")
     Clog.emit("allowed because of low utilization", {exceeded_concurrency_limit: {family_utilization:, label: github_runner.label, repository_name: github_runner.repository_name}})
 
+    if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
+      start_transaction do
+        github_runner.incr_not_upgrade_premium
+        concurrency_available_hop
+      end
+    end
+
+    concurrency_available_hop
+  end
+
+  def concurrency_available_hop
     hop_apply_custom_label_quota if github_runner.custom_label
     hop_wait_allocation_slot
   end
@@ -614,16 +629,18 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     hop_wait_allocation_slot unless custom_label.concurrent_runner_count_limit
 
     new_allocated_runner_count = Sequel[:allocated_runner_count] + 1
-    updated_rows = GithubCustomLabel
-      .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
-      .where(new_allocated_runner_count <= Sequel[:concurrent_runner_count_limit])
-      .update(allocated_runner_count: new_allocated_runner_count)
+    start_transaction do
+      updated_rows = GithubCustomLabel
+        .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
+        .where(new_allocated_runner_count <= Sequel[:concurrent_runner_count_limit])
+        .update(allocated_runner_count: new_allocated_runner_count)
 
-    if updated_rows != 1
-      Clog.emit("hit custom label concurrency limit", {custom_label_concurrency_limit: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
-      nap rand(5..15)
+      if updated_rows != 1
+        Clog.emit("hit custom label concurrency limit", {custom_label_concurrency_limit: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
+        nap rand(5..15)
+      end
+      hop_wait_allocation_slot
     end
-    hop_wait_allocation_slot
   end
 
   label def wait_allocation_slot
@@ -638,29 +655,33 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   label def allocate_vm
-    if project.cutoff?
-      github_runner.incr_destroy
-      nap 0
+    start_transaction do
+      if project.cutoff?
+        github_runner.incr_destroy
+        nap 0
+      end
+
+      picked_vm = pick_vm
+      github_runner.update(vm_id: picked_vm.id, location_id: picked_vm.location_id, allocated_at: Time.now)
+      picked_vm.update(name: github_runner.ubid.to_s)
+      github_runner.reload
+      allocation = github_runner.allocated_at - github_runner.created_at
+      observe_duration("allocation", allocation)
+      github_runner.log_duration("runner_allocated", allocation)
+
+      hop_wait_vm
     end
-
-    picked_vm = pick_vm
-    github_runner.update(vm_id: picked_vm.id, location_id: picked_vm.location_id, allocated_at: Time.now)
-    picked_vm.update(name: github_runner.ubid.to_s)
-    github_runner.reload
-    allocation = github_runner.allocated_at - github_runner.created_at
-    observe_duration("allocation", allocation)
-    github_runner.log_duration("runner_allocated", allocation)
-
-    hop_wait_vm
   end
 
   label def wait_vm
     if spill_unallocated_vm?
       Clog.emit("spilled over unallocated runner", {spilled_over_unallocated_runner: {label: github_runner.label, arch:, repository_name: github_runner.repository_name}})
-      destroy_vm
-      github_runner.update(vm_id: nil, location_id: nil, allocated_at: nil)
-      github_runner.incr_spill_over
-      hop_allocate_vm
+      start_transaction do
+        destroy_vm
+        github_runner.update(vm_id: nil, location_id: nil, allocated_at: nil)
+        github_runner.incr_spill_over
+        hop_allocate_vm
+      end
     end
 
     if project.get_ff_early_jit_registration && vm.allocated_at && !github_runner.encoded_jit_config
@@ -674,13 +695,20 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     unless vm.provisioned_at
       if vm.vm_host && !boot_bug_checked && Time.now > vm.allocated_at + 5 * 60
         self.boot_bug_checked = true
+        # Note that if the runner is replaced, the generated jit_config will
+        # not be saved for it, but that shouldn't be matter as replacing the
+        # runner results in the runner being destroyed anyway.
         replace_runner_on_known_kernel_boot_bug
       end
       nap 10
     end
 
     register_deadline("wait", 10 * 60, message: "finish setup")
-    hop_setup_environment
+    start_transaction do
+      # This saves the changes made by generate_jit_config
+      github_runner.save_changes
+      hop_setup_environment
+    end
   end
 
   def setup_info
@@ -768,9 +796,11 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     return unless known_kernel_boot_bug?
 
     Clog.emit("replacing runner vm on known kernel boot bug", {known_kernel_boot_bug: {github_runner_ubid: github_runner.ubid, repository_name: github_runner.repository_name, vm_ubid: vm.ubid}})
-    github_runner.provision_spare_runner
-    github_runner.incr_destroy
-    nap 0
+    start_transaction do
+      github_runner.provision_spare_runner
+      github_runner.incr_destroy
+      nap 0
+    end
   end
 
   # The old route, taken when the jit config was not generated at wait_vm
@@ -784,14 +814,16 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     response = rescue_common_github_api_errors do
       client.post(runners_path("generate-jitconfig"), data)
     end
-    github_runner.update(runner_id: response[:runner][:id], ready_at: Time.now)
     vm.sshable.cmd(<<~COMMAND, stdin: response[:encoded_jit_config], log: :on_error)
     sudo -u runner tee /home/runner/actions-runner/.jit_token > /dev/null
     sudo systemctl start runner-script.service
     COMMAND
     log_registered
 
-    hop_wait
+    start_transaction do
+      github_runner.update(runner_id: response[:runner][:id], ready_at: Time.now)
+      hop_wait
+    end
   rescue Octokit::Conflict => e
     raise unless e.message.include?("Already exists")
 
@@ -822,12 +854,16 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     # The runner script is already started. We persist the runner_id and allow
     # wait label to decide the next step.
     Clog.emit("The runner already exists but the runner script is started too", [github_runner, {existing_runner: {runner_id:}}])
-    github_runner.update(runner_id:, ready_at: Time.now)
-    hop_wait
+    start_transaction do
+      github_runner.update(runner_id:, ready_at: Time.now)
+      hop_wait
+    end
   rescue Octokit::NotFound
     Clog.emit("Repository not found", {repository_not_found: {installation_ubid: github_runner.installation.ubid, label: github_runner.label, repository_name: github_runner.repository_name}})
-    github_runner.incr_destroy
-    nap 0
+    start_transaction do
+      github_runner.incr_destroy
+      nap 0
+    end
   end
 
   def generate_jit_config(regenerate: false)
@@ -839,7 +875,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       rescue Octokit::NotFound
         nil
       end
-      github_runner.update(runner_id: nil, encoded_jit_config: nil)
+      github_runner.encoded_jit_config = github_runner.runner_id = nil
     end
 
     # We use generate-jitconfig instead of registration-token because it's
@@ -849,8 +885,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     response = rescue_common_github_api_errors do
       client.post(runners_path("generate-jitconfig"), data)
     end
-    github_runner.update(runner_id: response[:runner][:id], encoded_jit_config: response[:encoded_jit_config])
-    response[:encoded_jit_config]
+    github_runner.runner_id = response[:runner][:id]
+    github_runner.encoded_jit_config = response[:encoded_jit_config]
   rescue Octokit::Conflict => e
     raise unless e.message.include?("Already exists")
 
@@ -888,10 +924,12 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     sudo -u runner tee /home/runner/actions-runner/.jit_token > /dev/null
     sudo systemctl start runner-script.service
     COMMAND
-    github_runner.update(ready_at: Time.now, encoded_jit_config: nil)
     log_registered
 
-    hop_wait
+    start_transaction do
+      github_runner.update(ready_at: Time.now, encoded_jit_config: nil)
+      hop_wait
+    end
   end
 
   label def wait
@@ -1002,8 +1040,6 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
   end
 
   label def destroy
-    decr_destroy
-
     # If the runner is still running a job and mistakenly hopped to destroy due
     # to stale data, we check with the GitHub API to verify if it's busy or not.
     # This prevents the underlying VM from being destroyed and the job from failing.
@@ -1018,33 +1054,44 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
         Clog.emit("The runner is still running a job", github_runner)
         register_deadline(nil, 15 * 60, allow_extension: true, message: "finish destroying while running a job")
         register_deadline("wait_vm_destroy", 2 * 60 * 60, message: "finish running job before destroying")
-        nap 15
+        start_transaction do
+          decr_destroy
+          nap 15
+        end
       when false
         rescue_common_github_api_errors do
           client.delete(runners_path(github_runner.runner_id))
         end
-        nap 5
+        start_transaction do
+          decr_destroy
+          nap 5
+        end
       end
     end
 
-    if vm
-      collect_final_telemetry if vm.allocated_at
-      self.vm_family = vm.family
-      destroy_vm
-    end
+    collect_final_telemetry if vm&.allocated_at
 
-    if github_runner.custom_label
-      new_runner_count = Sequel[:allocated_runner_count] - 1
-      updated_rows = GithubCustomLabel
-        .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
-        .where(new_runner_count >= 0)
-        .update(allocated_runner_count: new_runner_count)
+    start_transaction do
+      decr_destroy
 
-      if updated_rows != 1
-        Clog.emit("failed to decrement custom label allocated runner count", {failed_decrement_custom_label_allocated_runner_count: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
+      if vm
+        self.vm_family = vm.family
+        destroy_vm
       end
+
+      if github_runner.custom_label
+        new_runner_count = Sequel[:allocated_runner_count] - 1
+        updated_rows = GithubCustomLabel
+          .where(name: github_runner.actual_label, installation_id: github_runner.installation_id)
+          .where(new_runner_count >= 0)
+          .update(allocated_runner_count: new_runner_count)
+
+        if updated_rows != 1
+          Clog.emit("failed to decrement custom label allocated runner count", {failed_decrement_custom_label_allocated_runner_count: {actual_label: github_runner.actual_label, label: github_runner.label, installation_id: github_runner.installation_id, repository_name: github_runner.repository_name}})
+        end
+      end
+      hop_wait_vm_destroy
     end
-    hop_wait_vm_destroy
   end
 
   label def wait_vm_destroy
@@ -1070,7 +1117,8 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
 
       if workflow_run_create_date
         begin
-          DB.transaction(savepoint: true) do
+          allow_database_modifications!
+          DB.transaction(savepoint: :only) do
             GithubCompletedWorkflowJob.insert(
               workflow_run_create_date:,
               label: github_runner.label,
@@ -1108,7 +1156,9 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       end
     end
 
-    github_runner.destroy
-    pop "github runner deleted"
+    start_transaction do
+      github_runner.destroy
+      pop "github runner deleted"
+    end
   end
 end
