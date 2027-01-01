@@ -71,6 +71,7 @@ PGDATA=/dat/#{version}/data
       admin_client = blob_storage_admin_client
       admin_client.admin_remove_user(access_key)
       admin_client.admin_policy_remove(ubid)
+      true
     end
 
     def metal_setup_blob_storage

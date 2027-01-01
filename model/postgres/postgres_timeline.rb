@@ -18,6 +18,8 @@ class PostgresTimeline < Sequel::Model
   SENTINEL_MAX_BYTES = 64 * 1024
   BACKUP_PERIOD_HOURS_OPTIONS = [6, 8, 12, 24, 48, 72, 168].freeze
   DOWNLOAD_CREDENTIALS_DURATION_SECONDS = 60 * 60 * 36
+  OBJECT_STORAGE_DESTROY_BATCH_SIZE = 200
+  OBJECT_STORAGE_DESTROY_TIME_BUDGET_SECONDS = 20
 
   def bucket_name
     ubid
@@ -217,6 +219,10 @@ class PostgresTimeline < Sequel::Model
 
   def latest_restore_time
     Time.now
+  end
+
+  def clock_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   def aws?

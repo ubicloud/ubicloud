@@ -80,10 +80,19 @@ PGDATA=/dat/#{version}/data
       end
     end
 
+    # Returns false while the bucket may still hold objects.
     def gcp_destroy_blob_storage
       bucket = blob_storage_client.bucket(ubid)
       if bucket
-        bucket.files.each(&:delete)
+        files = bucket.files(max: OBJECT_STORAGE_DESTROY_BATCH_SIZE)
+        unless files.empty?
+          deadline = clock_time + OBJECT_STORAGE_DESTROY_TIME_BUDGET_SECONDS
+          files.each do
+            break if clock_time >= deadline
+            it.delete
+          end
+          return false
+        end
         bucket.delete
       end
 
@@ -98,6 +107,8 @@ PGDATA=/dat/#{version}/data
           nil
         end
       end
+
+      true
     end
 
     def gcp_setup_blob_storage

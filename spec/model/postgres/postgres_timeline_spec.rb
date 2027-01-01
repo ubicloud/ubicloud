@@ -835,7 +835,31 @@ PGDATA=/dat/17/data
         expect(iam_client).to receive(:delete_user).with(user_name: postgres_timeline.ubid)
         expect(iam_client).to receive(:delete_policy).with(policy_arn:)
 
-        postgres_timeline.destroy_blob_storage
+        expect(postgres_timeline.destroy_blob_storage).to be(true)
+      end
+
+      it "returns false after deleting a full batch, leaving the bucket and policy for the next run" do
+        batch_size = described_class::OBJECT_STORAGE_DESTROY_BATCH_SIZE
+        objects = Array.new(batch_size) { {key: "basebackups_005/backup#{it}"} }
+        s3_client.stub_responses(:list_objects_v2, {contents: objects})
+
+        expect(s3_client).to receive(:list_objects_v2).with(bucket: postgres_timeline.ubid, max_keys: batch_size).and_call_original
+        expect(s3_client).to receive(:delete_objects).with(bucket: postgres_timeline.ubid, delete: {objects:})
+        expect(s3_client).not_to receive(:delete_bucket)
+        expect(iam_client).not_to receive(:delete_policy)
+
+        expect(postgres_timeline.destroy_blob_storage).to be(false)
+      end
+
+      it "returns false once the time budget is spent" do
+        expect(postgres_timeline).to receive(:clock_time).and_return(0, 21)
+        s3_client.stub_responses(:list_objects_v2, {contents: [{key: "basebackups_005/backup"}]})
+
+        expect(s3_client).to receive(:delete_objects).with(bucket: postgres_timeline.ubid, delete: {objects: [{key: "basebackups_005/backup"}]})
+        expect(s3_client).not_to receive(:delete_bucket)
+        expect(iam_client).not_to receive(:delete_policy)
+
+        expect(postgres_timeline.destroy_blob_storage).to be(false)
       end
 
       it "detaches the policy from its server role and deletes it (iam-access mode)" do

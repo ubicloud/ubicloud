@@ -387,6 +387,7 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
 
       expect(Clog).to receive(:emit).with(/Self-destructing timeline/, postgres_timeline)
       expect { nx.wait }.to hop("destroy")
+      expect(Time.new(frame_value(nx, "deadline_at"))).to be_within(60).of(Time.now + described_class::DESTROY_DEADLINE_SECONDS)
     end
 
     it "hops to take_backup if backup is needed" do
@@ -448,6 +449,20 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
       expect { nx.wait }.to nap(20 * 60)
       expect(Semaphore.where(strand_id: postgres_timeline.id, name: "refresh_lifecycle_policy").count).to eq(0)
       expect(postgres_timeline.reload.cached_earliest_backup_at).to be_nil
+    end
+  end
+
+  describe "#before_destroy" do
+    it "replaces an already paged backup deadline with the destroy deadline" do
+      refresh_frame(nx, new_values: {"deadline_at" => (Time.now - 60).to_s, "deadline_target" => "wait", "deadline_notified" => true})
+      nx.incr_destroy
+
+      expect { nx.before_run }.to hop("destroy")
+
+      frame = nx.strand.stack.first
+      expect(Time.new(frame["deadline_at"])).to be_within(60).of(Time.now + described_class::DESTROY_DEADLINE_SECONDS)
+      expect(frame["deadline_target"]).to be_nil
+      expect(frame).not_to have_key("deadline_notified")
     end
   end
 
@@ -828,6 +843,17 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
         expect(postgres_timeline).not_to exist
       end
 
+      it "keeps the destroy deadline when the first destroy run raises" do
+        s3_client.stub_responses(:list_objects_v2, "AccessDenied")
+        postgres_timeline.incr_destroy
+
+        st.unsynchronized_run
+        expect(st.reload.label).to eq("destroy")
+        expect { st.unsynchronized_run }.to raise_error(Strand::RunError)
+
+        expect(st.reload.stack.first["deadline_at"]).not_to be_nil
+      end
+
       it "ignores a missing bucket (NoSuchBucket) during teardown" do
         s3_client.stub_responses(:list_objects_v2, "NoSuchBucket")
 
@@ -839,23 +865,36 @@ RSpec.describe Prog::Postgres::PostgresTimelineNexus do
     describe "when blob storage is gcp gcs" do
       let(:iam_service) { instance_double(Google::Apis::IamV1::IamService) }
 
-      it "deletes bucket contents and bucket then destroys timeline" do
+      it "naps and keeps the timeline while the bucket still has objects" do
+        postgres_timeline.update(location_id: create_gcp_location.id)
+
+        file = instance_double(Google::Cloud::Storage::File)
+        bucket = instance_double(Google::Cloud::Storage::Bucket)
+        storage_client = instance_double(Google::Cloud::Storage::Project)
+
+        expect(nx.postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
+        expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
+        expect(bucket).to receive(:files).with(max: PostgresTimeline::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([file])
+        expect(file).to receive(:delete)
+        expect(bucket).not_to receive(:delete)
+
+        expect { nx.destroy }.to nap(0.5)
+        expect(postgres_timeline).to exist
+      end
+
+      it "deletes the bucket and destroys timeline once the bucket is empty" do
         gcp_location = create_gcp_location
         postgres_timeline.update(location_id: gcp_location.id)
         gcp_credential = gcp_location.location_credential_gcp
         expect(gcp_credential).to receive(:iam_client).and_return(iam_service)
 
-        file1 = instance_double(Google::Cloud::Storage::File)
-        file2 = instance_double(Google::Cloud::Storage::File)
         bucket = instance_double(Google::Cloud::Storage::Bucket)
         storage_client = instance_double(Google::Cloud::Storage::Project)
 
         expect(nx.postgres_timeline).to receive(:blob_storage_client).and_return(storage_client)
         expect(nx.postgres_timeline.location).to receive(:location_credential_gcp).and_return(gcp_credential)
         expect(storage_client).to receive(:bucket).with(postgres_timeline.ubid).and_return(bucket)
-        expect(bucket).to receive(:files).and_return([file1, file2])
-        expect(file1).to receive(:delete)
-        expect(file2).to receive(:delete)
+        expect(bucket).to receive(:files).with(max: PostgresTimeline::OBJECT_STORAGE_DESTROY_BATCH_SIZE).and_return([])
         expect(bucket).to receive(:delete)
 
         expect(iam_service).to receive(:delete_project_service_account).with(
