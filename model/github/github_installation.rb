@@ -47,8 +47,12 @@ class GithubInstallation < Sequel::Model
     end
   end
 
+  def family_filter
+    allocator_preferences["family_filter"] || ["standard"]
+  end
+
   def premium_runner_enabled?
-    !!allocator_preferences["family_filter"]&.include?("premium")
+    family_filter.include?("premium")
   end
 
   def has_billing_info?

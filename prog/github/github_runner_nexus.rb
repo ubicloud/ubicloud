@@ -567,8 +567,13 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
     std_util = family_utilization.fetch("standard", 100)
     prem_util = family_utilization.fetch("premium", 100)
 
+    allows_standard = installation.family_filter.include?("standard")
     is_high_util = if x64? && label_data["family"] == "standard" && installation.premium_runner_enabled?
-      prem_util > 90 && std_util > 90
+      if allows_standard
+        prem_util > 90 && std_util > 90
+      else
+        prem_util > 90
+      end
     else
       family_utilization.fetch(label_data["family"], 0) > 90
     end
@@ -599,7 +604,7 @@ class Prog::Github::GithubRunnerNexus < Prog::Base
       nap nap_seconds
     end
 
-    if x64? && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
+    if x64? && allows_standard && ((prem_util > 90) || (installation.free_runner_upgrade? && prem_util > 50))
       github_runner.incr_not_upgrade_premium
     end
     ControlPlaneMetrics.count_runner_admission(decision: "low_utilization")
