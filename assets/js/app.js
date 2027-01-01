@@ -1324,6 +1324,7 @@ $(document).on("click", ".add-multi-input", function (event) {
   const container = $($(this).data("target"));
   const row = container.find(".multi-input-row").last().clone();
   row.find("input, select").val("").removeAttr("id");
+  row.find("[data-multi-input-readonly]").text("");
   container.append(row);
 });
 
@@ -1335,8 +1336,30 @@ $(document).on("click", ".remove-multi-input", function (event) {
     row.remove();
   } else {
     row.find("input, select").val("");
+    row.find("[data-multi-input-readonly]").text("");
   }
 });
+
+// GCP private link service consumer access: a service accepts one kind of
+// consumer, so the kind that has entries greys out the editors of the
+// others. Disabled inputs are not posted, which empties those lists.
+// Bound after the multi-input handlers, so it sees the rows they changed.
+function updateConsumerKinds() {
+  const sections = $("#form-private-link-service-consumer-access [data-consumer-kind]");
+  const filled = sections.filter(function () {
+    return $(this).find("input[type=text]").filter(function () { return $(this).val().trim() !== ""; }).length > 0;
+  });
+  const active = filled.first().data("consumer-kind");
+  sections.each(function () {
+    const locked = active !== undefined && $(this).data("consumer-kind") !== active;
+    $(this).toggleClass("opacity-50", locked);
+    $(this).find("input, button").prop("disabled", locked);
+  });
+}
+
+$(document).on("input", "#form-private-link-service-consumer-access input", updateConsumerKinds);
+$(document).on("click", "#form-private-link-service-consumer-access .add-multi-input, #form-private-link-service-consumer-access .remove-multi-input", updateConsumerKinds);
+$(updateConsumerKinds);
 
 function updateBackupMaintenanceWarning() {
   const form = $("#backup-schedule-form");

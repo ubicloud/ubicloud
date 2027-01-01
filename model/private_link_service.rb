@@ -13,8 +13,9 @@ class PrivateLinkService < Sequel::Model
   many_to_one :postgres_resource, read_only: true
   one_to_many :ports, class: :PrivateLinkServicePort, order: :port, read_only: true
   one_to_one :private_link_service_aws_resource, key: :id, read_only: true
+  one_to_one :private_link_service_gcp_resource, key: :id, read_only: true
 
-  plugin :association_dependencies, ports: :destroy, private_link_service_aws_resource: :destroy
+  plugin :association_dependencies, ports: :destroy, private_link_service_aws_resource: :destroy, private_link_service_gcp_resource: :destroy
   plugin ResourceMethods
   plugin ProviderDispatcher, __FILE__
   plugin SemaphoreMethods, :destroy, :reconcile, :update_permissions, :reconcile_connections
@@ -151,4 +152,5 @@ end
 #  private_link_service_private_subnet_fkey    | (private_subnet_id, project_id, location_id) REFERENCES private_subnet(id, project_id, location_id)
 # Referenced By:
 #  private_link_service_aws_resource | private_link_service_aws_resource_id_fkey              | (id) REFERENCES private_link_service(id) ON DELETE CASCADE
+#  private_link_service_gcp_resource | private_link_service_gcp_resource_id_fkey              | (id) REFERENCES private_link_service(id) ON DELETE CASCADE
 #  private_link_service_port         | private_link_service_port_private_link_service_id_fkey | (private_link_service_id) REFERENCES private_link_service(id) ON DELETE CASCADE

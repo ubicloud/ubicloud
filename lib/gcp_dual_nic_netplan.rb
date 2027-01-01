@@ -5,6 +5,7 @@ GcpDualNicNetplan = Data.define(:mgmt_ip, :mgmt_gateway, :user_ip, :user_gateway
 class GcpDualNicNetplan
   VLAN = 2
   USER_NIC_NAME = "nic0.#{VLAN}"
+  USER_INTERFACE = "user-nic"
   MGMT_TABLE = 100
   USER_TABLE = 200
   MTU = 1460
@@ -62,7 +63,7 @@ class GcpDualNicNetplan
       "network" => {
         "version" => 2,
         "ethernets" => {"mgmt-nic" => mgmt_ethernet},
-        "vlans" => {"user-nic" => user_vlan},
+        "vlans" => {USER_INTERFACE => user_vlan},
       },
     }.to_yaml.delete_prefix("---\n")
   end

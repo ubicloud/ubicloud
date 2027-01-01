@@ -1,0 +1,92 @@
+<% @page_title = "Create GCP PSC service" %>
+
+<%== part(
+  "components/page_header",
+  breadcrumbs: [
+    %w[Projects /project].freeze,
+    [@project.name, @project.path],
+    ["GCP Private Service Connect", "#{@project.path}/private-link-service/gcp"],
+    %w[Create #].freeze
+  ]
+) %>
+
+<div class="overflow-hidden rounded-lg shadow ring-1 ring-black ring-opacity-5 bg-white divide-y divide-gray-200">
+  <div class="p-6">
+    <p class="text-sm text-gray-500">
+      Publishes a PostgreSQL resource through GCP Private Service Connect: a service attachment in front of an internal
+      passthrough load balancer whose target is the resource's primary server. The resource must use dual-NIC servers.
+      The service starts closed: every consumer endpoint waits until you approve it on the Connections tab.
+    </p>
+  </div>
+
+  <div class="p-6">
+    <% form(action: "#{@project.path}/private-link-service/gcp", method: :post, id: "form-private-link-service-create") do %>
+      <div class="grid grid-cols-6 gap-6">
+        <div class="col-span-6 col-start-1 md:col-end-4 xl:col-end-3">
+          <%== part(
+            "components/form/text",
+            name: "name",
+            label: "Name",
+            attributes: {placeholder: "Enter name", required: true}
+          ) %>
+        </div>
+
+        <div class="col-span-6 col-start-1 md:col-end-4 xl:col-end-3">
+          <%== part(
+            "components/form/select",
+            name: "postgres_resource_id",
+            label: "PostgreSQL Resource",
+            placeholder: "Select PostgreSQL resource",
+            options: @postgres_resources.map { [it.ubid, "#{it.name} (#{it.display_location})"] },
+            attributes: {required: true}
+          ) %>
+        </div>
+
+        <div class="col-span-6">
+          <%== part(
+            "components/form/section",
+            label: "Ports",
+            content: "GCP does not remap ports, so the consumer connects on the port the server listens on. This project may expose: #{(allowed_ports = PrivateLinkServiceGcpResource.allowed_ports(@project)).empty? ? "no ports" : allowed_ports.join(", ")}.",
+            separator: true
+          ) %>
+        </div>
+
+        <div class="col-span-6 col-start-1 md:col-end-4 xl:col-end-3 space-y-2 text-gray-900">
+          <div id="ports" class="space-y-2" data-multi-input>
+            <% (allowed_ports.empty? ? [nil] : allowed_ports).each_with_index do |port, i| %>
+              <div class="flex gap-2 multi-input-row">
+                <input
+                  type="number"
+                  id="port-<%= i %>"
+                  name="ports[]"
+                  value="<%= port %>"
+                  min="1"
+                  max="65535"
+                  required
+                  class="
+                    block w-full rounded-md border-0 py-1.5 shadow-sm ring-1 ring-inset text-sm sm:leading-6
+                    text-gray-900 ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset
+                    focus:ring-orange-600
+                  "
+                >
+
+                <%== part("components/button", text: "Remove", type: "danger", extra_class: "remove-multi-input", attributes: {"type" => "button"}) %>
+              </div>
+            <% end %>
+          </div>
+
+          <% if (error = flash.dig("errors", "ports")) %>
+            <%== part("components/form/error", name: "ports", error:) %>
+          <% end %>
+
+          <%== part("components/button", text: "Add another port", extra_class: "add-multi-input", attributes: {"type" => "button", "data-target" => "#ports"}) %>
+        </div>
+
+        <div class="col-span-6 flex items-center justify-end gap-x-6">
+          <a href="<%= @project.path %>/private-link-service/gcp" class="text-sm font-semibold leading-6 text-gray-900">Cancel</a>
+          <%== part("components/form/submit_button", text: "Create GCP PSC service") %>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>

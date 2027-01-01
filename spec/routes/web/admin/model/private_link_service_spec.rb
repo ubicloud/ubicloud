@@ -43,4 +43,19 @@ RSpec.describe CloverAdmin, "PrivateLinkService" do
     expect(page.status_code).to eq 200
     expect(page.all(".object-table td").map(&:text)).to include('["172.25.1.233"]')
   end
+
+  it "shows a GCP service, which has no AWS row, with an empty approved endpoints table" do
+    project = Project[@instance.project_id]
+    location = Location.create(name: "gcp-us-central1", display_name: "gcp-us-central1", ui_name: "GCP US Central 1", visible: true, provider: "gcp", project_id: project.id)
+    ps = PrivateSubnet.create(name: "gcp-ps", project_id: project.id, location_id: location.id, net4: "10.0.1.0/26", net6: "fdfb::/64")
+    pls = PrivateLinkService.create(name: "test-psc", project_id: project.id, location_id: location.id, private_subnet_id: ps.id)
+    vpc = GcpVpc.create(project_id: project.id, location_id: location.id, name: "ubicloud-vpc-test")
+    PrivateLinkServiceGcpResource.create_with_id(pls, gcp_vpc_id: vpc.id, **PrivateLinkServiceGcpResource.initial_names(pls.ubid))
+
+    visit "/model/PrivateLinkService/#{pls.ubid}"
+    expect(page.status_code).to eq 200
+    expect(page.title).to eq "Ubicloud Admin - PrivateLinkService #{pls.ubid}"
+    expect(page).to have_content "No data available for Approved Consumer Endpoints table"
+    expect(page.all(".private-link-service-allowed-endpoints-table td")).to be_empty
+  end
 end

@@ -231,6 +231,13 @@ RSpec.describe PrivateLinkService do
       expect(pls.managed_private_dns_zone).to be_nil
     end
 
+    it "finds a zone that lost its servers only when asked for unserved zones too" do
+      zone = zone_with_server("c0.example.com", with_vm: false)
+      expect(described_class.managed_dns_zone_for("db.c0.example.com")).to be_nil
+      expect(described_class.managed_dns_zone_for("db.c0.example.com", served_only: false)).to eq zone
+      expect(described_class.managed_dns_zone_for(nil, served_only: false)).to be_nil
+    end
+
     it "is the longest served zone containing the name" do
       pls.update(private_dns_name: "db.c0.example.com")
       parent = zone_with_server("example.com")
@@ -253,6 +260,20 @@ RSpec.describe PrivateLinkService do
     expect(PrivateLinkServiceAwsResource[pls.id]).to be_nil
   end
 
+  it "destroys its GCP provider row with it" do
+    gcp_pls = create_pls(create_location("gcp"))
+    vpc = GcpVpc.create(project_id: project.id, location_id: gcp_pls.location_id, name: "ubicloud-vpc-test")
+    gcp = PrivateLinkServiceGcpResource.create_with_id(gcp_pls, gcp_vpc_id: vpc.id, **PrivateLinkServiceGcpResource.initial_names(gcp_pls.ubid))
+    PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: gcp.id, gcp_vpc_id: vpc.id, cidr: "100.16.0.0/23", name: "nat-a")
+    expect(gcp_pls.private_link_service_gcp_resource).to eq gcp
+    expect(gcp_pls.private_link_service_aws_resource).to be_nil
+
+    gcp_pls.destroy
+    expect(PrivateLinkServiceGcpResource[gcp.id]).to be_nil
+    expect(PrivateLinkServiceGcpNatSubnet.where(private_link_service_gcp_resource_id: gcp.id).count).to eq 0
+    expect(GcpVpc[vpc.id]).not_to be_nil
+  end
+
   it "refuses a second PostgreSQL resource while one is attached, keeping the first and its name" do
     Strand.create_with_id(pls, prog: "Vnet::Aws::PrivateLinkServiceNexus", label: "wait")
     pg_a, pg_b = %w[pg-a pg-b].map { create_pg(it) }
@@ -268,6 +289,15 @@ RSpec.describe PrivateLinkService do
 
     pls.update(postgres_resource_id: nil)
     expect(pls.private_hostname).to be_nil
+  end
+
+  it "has no private hostname while the attached resource has neither a DNS zone nor a representative server" do
+    pg = create_pg
+    pls.update(postgres_resource_id: pg.id)
+    expect(pls.private_hostname).to eq pg.private_hostname
+
+    pg.servers_dataset.update(is_representative: false)
+    expect(described_class[pls.id].private_hostname).to be_nil
   end
 
   it "refuses a PostgreSQL resource that already has a private link service" do

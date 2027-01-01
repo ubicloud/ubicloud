@@ -186,6 +186,28 @@ RSpec.configure do |config|
       loc
     end
 
+    def create_gcp_private_subnet(vpc, name, octet)
+      ps = PrivateSubnet.create(name:, location_id: vpc.location_id, project_id: vpc.project_id, net4: "10.0.#{octet}.0/26", net6: "fdfa:b5aa:14a3:#{octet}::/64")
+      vpc.add_private_subnet(ps)
+      ps
+    end
+
+    # A PostgreSQL resource in a subnet of its own in the VPC, with one
+    # server. A GCP private link service takes it only with dual_nic, which
+    # gives the server's VM a management NIC.
+    def create_gcp_postgres_resource(vpc, name, octet, dual_nic: true)
+      ps = create_gcp_private_subnet(vpc, "#{name}-subnet", octet)
+      pg = PostgresResource.create(name:, project_id: vpc.project_id, location_id: vpc.location_id, private_subnet_id: ps.id, target_vm_size: "standard-2", target_storage_size_gib: 128, target_version: "16", superuser_password: "x")
+      vm = create_vm(project_id: vpc.project_id, location_id: vpc.location_id, name: "#{name}-vm")
+      nics = [["nic", 5, false]]
+      nics << ["mgmt-nic", 6, true] if dual_nic
+      nics.each do |suffix, host, is_management|
+        Nic.create(private_subnet_id: ps.id, vm_id: vm.id, name: "#{name}-#{suffix}", private_ipv4: "10.0.#{octet}.#{host}", private_ipv6: "fdfa:b5aa:14a3:#{octet}::#{host}", mac: "00:00:00:00:0#{octet}:0#{host}", state: "active", is_management:)
+      end
+      PostgresServer.create(timeline: create_postgres_timeline(location_id: vpc.location_id), resource: pg, vm_id: vm.id, is_representative: true, synchronization_status: "ready", timeline_access: "push", version: "16")
+      pg
+    end
+
     def create_minio_cluster_for_blob_storage
       allow(Config).to receive(:minio_host_name).and_return("minio.test")
       DnsZone.create(project_id: Config.postgres_service_project_id, name: "minio.test")

@@ -92,22 +92,40 @@ RSpec.describe Clover, "private link service" do
       expect(page.status_code).to eq 404
     end
 
-    it "ignores provider flags that have no web implementation yet" do
+    it "shows each provider's pages only while that provider's project feature flag is on" do
       project.set_ff_private_link_service_aws(false)
       project.set_ff_private_link_service_gcp(true)
 
       visit "#{project.path}/private-subnet"
       expect(page).to have_no_link "AWS service endpoints"
-      expect(page).to have_no_link "GCP Private Service Connect"
+      click_link "GCP Private Service Connect"
+      expect(page).to have_current_path("#{project.path}/private-link-service/gcp")
+      expect(page.title).to eq("Ubicloud - GCP Private Service Connect")
+      expect(page).to have_content "No GCP Private Service Connect"
+      click_link "Create GCP PSC service"
+      expect(page).to have_current_path("#{project.path}/private-link-service/gcp/create")
+      expect(page.title).to eq("Ubicloud - Create GCP PSC service")
 
-      visit "#{project.path}/private-link-service/gcp"
+      visit "#{project.path}/private-link-service/aws"
       expect(page.status_code).to eq 404
-
-      visit "#{project.path}/private-link-service/gcp/create"
+      visit "#{project.path}/private-link-service/aws/create"
       expect(page.status_code).to eq 404
 
       project.set_ff_private_link_service_aws(true)
+      project.set_ff_private_link_service_gcp(false)
+
+      visit "#{project.path}/private-subnet"
+      expect(page).to have_no_link "GCP Private Service Connect"
+      click_link "AWS service endpoints"
+      expect(page.title).to eq("Ubicloud - AWS service endpoints")
+
+      visit "#{project.path}/private-link-service/gcp"
+      expect(page.status_code).to eq 404
       visit "#{project.path}/private-link-service/gcp/create"
+      expect(page.status_code).to eq 404
+
+      # A provider without a web implementation has no pages.
+      visit "#{project.path}/private-link-service/azure"
       expect(page.status_code).to eq 404
     end
 
@@ -752,6 +770,526 @@ RSpec.describe Clover, "private link service" do
         PrivateLinkServiceAwsAllowedEndpoint.where(private_link_service_aws_resource_id: aws.id).destroy
         page.refresh
         expect(page).to have_content "No endpoint approved yet"
+      end
+    end
+
+    describe "GCP" do
+      let(:gcp_location) {
+        Location.create(name: "gcp-us-central1", provider: "gcp", project_id: project.id,
+          display_name: "gcp-us-central1", ui_name: "GCP US Central 1", visible: true)
+      }
+      let(:gcp_vpc) { GcpVpc.create(project_id: project.id, location_id: gcp_location.id, name: "ubicloud-vpc-test") }
+      let(:pls) { gcp_service("psc-1", create_gcp_private_subnet(gcp_vpc, "ps-gcp", 0)) }
+      let(:endpoint) { "projects/consumer-project/regions/us-central1/forwardingRules/1673827880183912117" }
+      let(:gcp_services_path) { "#{project.path}/private-link-service/gcp" }
+
+      def gcp_service(name, ps, label: "wait", postgres_resource_id: nil)
+        pls = PrivateLinkService.create(project_id: project.id, location_id: gcp_location.id, private_subnet_id: ps.id, name:, postgres_resource_id:)
+        Strand.create_with_id(pls, prog: "Vnet::Gcp::PrivateLinkServiceNexus", label:)
+        PrivateLinkServiceGcpResource.create_with_id(pls, gcp_vpc_id: gcp_vpc.id, **PrivateLinkServiceGcpResource.initial_names(pls.ubid))
+        pls
+      end
+
+      def approve(position, kind: "endpoint", service: pls, **)
+        PrivateLinkServiceGcpAllowedEndpoint.create(private_link_service_gcp_resource_id: service.id, position:, kind:, **)
+      end
+
+      def view_only
+        AccessControlEntry.dataset.destroy
+        AccessControlEntry.create(project_id: project.id, subject_id: user.id, action_id: ActionType::NAME_MAP["PrivateLinkService:view"])
+      end
+
+      def post_gcp_create(**params)
+        visit "#{gcp_services_path}/create"
+        page.driver.post gcp_services_path, {name: "psc-new", ports: ["5432"], _csrf: csrf_token("form-private-link-service-create")}.merge(params)
+      end
+
+      before do
+        project.set_ff_private_link_service_gcp(true)
+      end
+
+      it "does not ask for a private DNS domain on the create form" do
+        visit "#{project.path}/private-link-service/gcp/create"
+        expect(page.status_code).to eq 200
+        expect(page).to have_no_content "Private DNS"
+        expect(page).to have_no_field("private_dns_name")
+      end
+
+      it "shows private DNS as not available yet on the overview" do
+        visit "#{project.path}#{pls.path}"
+        expect(page).to have_content "Private DNS Domain Not available yet"
+      end
+
+      it "shows an endpoint approved by PSC connection ID in the PSC endpoints view, read-only and with a note" do
+        approve(0, psc_connection_id: "132500888008261634", value: endpoint, connected: true, status: "ACCEPTED", description: "analytics team")
+        approve(1, psc_connection_id: "999", description: "not matched yet")
+        visit "#{project.path}#{pls.path}/connections"
+        expect(page.status_code).to eq 200
+
+        # Managed where it was approved: the PSC connection IDs list.
+        expect(page).to have_no_select("consumer_type")
+        expect(page).to have_field("psc_connection_ids[]", with: "132500888008261634")
+        expect(page).to have_field("psc_connection_ids[]", with: "999")
+
+        within "#pl-endpoints-by-psc-connection" do
+          expect(page).to have_content "Approved by PSC connection ID"
+          expect(page).to have_content "they cannot be changed here"
+          expect(page).to have_content endpoint
+          expect(page).to have_content "approved as PSC connection ID 132500888008261634, ACCEPTED - analytics team"
+          # An ID without an endpoint yet has nothing to show here.
+          expect(page).to have_no_content "999"
+          expect(page).to have_no_css "input, select, textarea, button"
+        end
+
+        # Shown in the PSC endpoints view, below its own rows, which stay empty.
+        within "#pl-consumer-section-endpoint" do
+          expect(page).to have_css "#pl-endpoints-by-psc-connection"
+          expect(page).to have_field("endpoints[]", with: "", count: 1)
+          expect(page).to have_no_field("endpoints[]", with: endpoint)
+        end
+      end
+
+      it "keeps PSC connection IDs and endpoints together and greys out the other kinds" do
+        approve(0, psc_connection_id: "132500888008261634", value: endpoint, connected: true, status: "ACCEPTED")
+        other = "projects/consumer-project/regions/us-central1/forwardingRules/42"
+        visit "#{project.path}#{pls.path}/connections"
+        _csrf = csrf_token("form-private-link-service-consumer-access")
+        page.driver.post "#{project.path}#{pls.path}/consumer-access", {
+          psc_connection_ids: ["132500888008261634"], psc_connection_descriptions: ["kept"],
+          endpoints: [other, ""], endpoint_descriptions: ["by endpoint", ""],
+          _csrf:,
+        }
+        expect(page.driver.response.status).to eq 302
+
+        gcp = pls.private_link_service_gcp_resource.reload
+        expect(gcp.approved_psc_connections).to eq [{psc_connection_id: "132500888008261634", state: "matched", endpoint:, connected: true, status: "ACCEPTED", description: "kept"}]
+        expect(gcp.approved_endpoints.map { it[:endpoint] }).to eq [other]
+        expect(Semaphore.where(strand_id: pls.id, name: "update_permissions").count).to be >= 1
+
+        visit "#{project.path}#{pls.path}/connections"
+        expect(page).to have_field("psc_connection_ids[]", with: "132500888008261634")
+        expect(page).to have_field("endpoints[]", with: other)
+        # The other kinds cannot be edited while endpoints are approved.
+        %w[project network].each do |kind|
+          within "#pl-consumer-section-#{kind}" do
+            expect(page).to have_no_css "input:not([disabled]), button:not([disabled])"
+            expect(page).to have_css "input[disabled]"
+            expect(page).to have_css "button[disabled]", text: "Add another"
+            expect(page).to have_css "button[disabled]", text: "Remove"
+          end
+        end
+        expect(page).to have_css "#pl-consumer-section-project.opacity-50"
+        expect(page).to have_no_css "#pl-consumer-section-endpoint.opacity-50"
+        expect(page).to have_no_css "#pl-consumer-section-endpoint [disabled]"
+
+        # An endpoint a PSC connection ID found is that entry's.
+        _csrf = csrf_token("form-private-link-service-consumer-access")
+        page.driver.post "#{project.path}#{pls.path}/consumer-access", {psc_connection_ids: ["132500888008261634"], psc_connection_descriptions: [""], endpoints: [endpoint], endpoint_descriptions: [""], _csrf:}
+        expect(page.driver.response.body).to include "Already approved by PSC connection ID 132500888008261634"
+        expect(gcp.reload.approved_endpoints.map { it[:endpoint] }).to eq [other]
+      end
+
+      it "refuses to mix endpoints, projects and networks" do
+        approve(0, value: endpoint)
+        visit "#{project.path}#{pls.path}/connections"
+        _csrf = csrf_token("form-private-link-service-consumer-access")
+        page.driver.post "#{project.path}#{pls.path}/consumer-access", {endpoints: [endpoint], endpoint_descriptions: [""], project_ids: ["consumer-project"], project_connection_limits: [""], project_descriptions: [""], _csrf:}
+        expect(page.driver.response.body).to include "A service accepts consumers of one kind"
+        gcp = pls.private_link_service_gcp_resource.reload
+        expect(gcp.approved_projects).to eq []
+        expect(gcp.approved_endpoints.map { it[:endpoint] }).to eq [endpoint]
+
+        # Changing kind: the endpoints are left out, so that list is emptied.
+        page.driver.post "#{project.path}#{pls.path}/consumer-access", {project_ids: ["consumer-project"], project_connection_limits: ["3"], project_descriptions: [""], _csrf:}
+        expect(page.driver.response.status).to eq 302
+        gcp.reload
+        expect(gcp.approved_endpoints).to eq []
+        expect(gcp.approved_projects.map { [it[:project], it[:connection_limit]] }).to eq [["consumer-project", 3]]
+
+        visit "#{project.path}#{pls.path}/connections"
+        expect(page).to have_no_css "#pl-consumer-section-project [disabled]"
+        expect(page).to have_css "#pl-consumer-section-endpoint input[disabled]"
+        expect(page).to have_css "#pl-consumer-section-network input[disabled]"
+      end
+
+      it "leaves every kind open while nothing is approved" do
+        visit "#{project.path}#{pls.path}/connections"
+        expect(page).to have_no_css "#form-private-link-service-consumer-access [disabled]"
+      end
+
+      it "has no such note for endpoints approved as endpoints" do
+        approve(0, value: endpoint, description: "analytics team")
+        visit "#{project.path}#{pls.path}/connections"
+        expect(page.status_code).to eq 200
+
+        expect(page).to have_field("endpoints[]", with: endpoint)
+        expect(page).to have_no_css "#pl-endpoints-by-psc-connection"
+        expect(page).to have_no_content "Approved by PSC connection ID"
+      end
+
+      it "notes an endpoint found from a PSC connection ID that has no status or description yet" do
+        approve(0, psc_connection_id: "132500888008261634", value: endpoint)
+        visit "#{project.path}#{pls.path}/connections"
+
+        within "#pl-endpoints-by-psc-connection" do
+          expect(page).to have_content "#{endpoint} - approved as PSC connection ID 132500888008261634"
+          expect(page).to have_no_content "132500888008261634,"
+          expect(page).to have_no_content "132500888008261634 -"
+        end
+      end
+
+      it "re-renders the connections page with the validation message and keeps the stored list" do
+        approve(0, value: endpoint, description: "analytics team")
+        visit "#{project.path}#{pls.path}/connections"
+        fill_in "endpoints[]", with: "projects/consumer-project/regions/us-central1/forwardingRules/by-name"
+        click_button "Apply"
+
+        expect(page.status_code).to eq 400
+        expect(page.title).to eq("Ubicloud - psc-1")
+        expect(page).to have_flash_error("Validation failed for following fields: consumer_access")
+        expect(page).to have_content "Give the endpoint by its ID, as projects/<project>/regions/<region>/forwardingRules/<endpoint ID> (its selfLinkWithId), not by its name: projects/consumer-project/regions/us-central1/forwardingRules/by-name"
+        expect(pls.private_link_service_gcp_resource.approved_endpoints).to eq [{endpoint:, connected: false, status: nil, description: "analytics team"}]
+        expect(Semaphore.where(strand_id: pls.id).count).to eq 0
+        expect(DB[:audit_log].where(ubid_type: "pn").count).to eq 0
+      end
+
+      it "asks for the connections to be read again" do
+        visit "#{project.path}#{pls.path}/connections"
+        click_button "Check connections now"
+
+        expect(page).to have_current_path("#{project.path}#{pls.path}/connections")
+        expect(page).to have_flash_notice("The connections are being checked; reload the page in a moment.")
+        expect(Semaphore.where(strand_id: pls.id, name: "reconcile_connections").count).to eq 1
+        expect(Semaphore.where(strand_id: pls.id).count).to eq 1
+        expect(DB[:audit_log].where(ubid_type: "pn", action: "update").count).to eq 1
+      end
+
+      it "shows the approved consumers read-only without PrivateLinkService:edit permission" do
+        pls
+        view_only
+        visit "#{project.path}#{pls.path}/connections"
+        expect(page.status_code).to eq 200
+        expect(page).to have_content "No consumer approved yet."
+        expect(page).to have_content "Consumers create a Private Service Connect endpoint to the service attachment."
+        expect(page).to have_no_css "form#form-private-link-service-consumer-access"
+        expect(page).to have_no_button "Check connections now"
+
+        other = "projects/consumer-project/regions/us-central1/forwardingRules/42"
+        waiting = "projects/consumer-project/regions/us-central1/forwardingRules/43"
+        approve(0, psc_connection_id: "132500888008261634", value: endpoint, connected: true, status: "ACCEPTED", description: "analytics team")
+        approve(1, psc_connection_id: "999")
+        approve(2, value: other, connected: true)
+        approve(3, value: waiting, description: "not created yet")
+        pls.private_link_service_gcp_resource.update(service_attachment_uri: "projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}")
+        page.refresh
+
+        expect(page).to have_content "Consumers create a Private Service Connect endpoint to projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}."
+        expect(page).to have_no_content "No consumer approved yet."
+        expect(page).to have_no_field("endpoints[]")
+        expect(page.all("h4").map(&:text)).to eq ["PSC connection IDs", "PSC endpoints"]
+        expect(find_by_id("pl-approved-132500888008261634").text).to eq "132500888008261634 (endpoint #{endpoint}) (connected, ACCEPTED) - analytics team"
+        expect(find_by_id("pl-approved-999").text).to eq "999 (not connected)"
+        expect(find_by_id("pl-approved-#{other.tr("/", "-")}").text).to eq "#{other} (connected)"
+        expect(find_by_id("pl-approved-#{waiting.tr("/", "-")}").text).to eq "#{waiting} (not connected) - not created yet"
+
+        PrivateLinkServiceGcpAllowedEndpoint.where(private_link_service_gcp_resource_id: pls.id).destroy
+        approve(0, kind: "project", value: "consumer-project", connection_limit: 3, connected: true, status: "2 accepted", description: "analytics team")
+        page.refresh
+        expect(page.all("h4").map(&:text)).to eq ["Projects"]
+        expect(find_by_id("pl-approved-consumer-project").text).to eq "consumer-project (connected, 2 accepted) (limit 3) - analytics team"
+
+        PrivateLinkServiceGcpAllowedEndpoint.where(private_link_service_gcp_resource_id: pls.id).destroy
+        approve(0, kind: "network", value: "projects/consumer-project/global/networks/vpc", connection_limit: 10)
+        page.refresh
+        expect(page.all("h4").map(&:text)).to eq ["VPC networks"]
+        expect(find_by_id("pl-approved-projects-consumer-project-global-networks-vpc").text).to eq "projects/consumer-project/global/networks/vpc (not connected) (limit 10)"
+      end
+
+      it "shows what respirate last saw of each approved consumer in the editor" do
+        approve(0, kind: "project", value: "consumer-project", connection_limit: 3, connected: true, status: "2 accepted", description: "analytics team")
+        approve(1, kind: "project", value: "other-project", connection_limit: 10)
+        visit "#{project.path}#{pls.path}/connections"
+
+        within "#pl-consumer-rows-project" do
+          expect(page).to have_field("project_ids[]", with: "consumer-project")
+          expect(page).to have_field("project_connection_limits[]", with: "3")
+          expect(page).to have_field("project_descriptions[]", with: "analytics team")
+          expect(page.all(".multi-input-row").map { |row| row.all("[data-multi-input-readonly]").map(&:text) }).to eq [["Yes", "2 accepted"], ["No", ""]]
+        end
+        # A placeholder row of a list with no entries says nothing of a connection.
+        within "#pl-consumer-rows-network" do
+          expect(page.all("[data-multi-input-readonly]").map(&:text)).to eq ["", ""]
+        end
+      end
+
+      it "refuses the connection POSTs without PrivateLinkService:edit" do
+        visit "#{project.path}#{pls.path}/connections"
+        access_csrf = csrf_token("form-private-link-service-consumer-access")
+        refresh_csrf = csrf_token("form-private-link-service-refresh-connections")
+        visit "#{project.path}#{pls.path}/settings"
+        reconcile_csrf = csrf_token("form-private-link-service-reconcile")
+        view_only
+
+        [
+          ["consumer-access", {endpoints: [endpoint], endpoint_descriptions: [""], _csrf: access_csrf}],
+          ["refresh-connections", {_csrf: refresh_csrf}],
+          ["reconcile", {_csrf: reconcile_csrf}],
+        ].each do |action, params|
+          page.driver.post "#{project.path}#{pls.path}/#{action}", params
+          expect(page.status_code).to eq 403
+        end
+        expect(Semaphore.where(strand_id: pls.id).count).to eq 0
+        expect(pls.private_link_service_gcp_resource.approved_endpoints).to eq []
+        expect(DB[:audit_log].where(ubid_type: "pn").count).to eq 0
+      end
+
+      describe "list" do
+        it "lists the GCP services with their service attachment, and no AWS service" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          pls = gcp_service("psc-1", pg.private_subnet, postgres_resource_id: pg.id)
+          pending = gcp_service("psc-0", create_gcp_private_subnet(gcp_vpc, "ps-gcp", 0), label: "start")
+          pls.private_link_service_gcp_resource.update(service_attachment_uri: "projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}")
+          assemble_pls("pl-aws", assemble_ps("ps-aws", aws_location.id))
+
+          visit gcp_services_path
+          expect(page.title).to eq("Ubicloud - GCP Private Service Connect")
+          expect(page.all("#pl-#{pls.ubid} td").map { it.text.strip }).to eq ["psc-1", "pg-gcp-subnet", "projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}", "pg-gcp", "available"]
+          expect(page.all("#pl-#{pending.ubid} td").map { it.text.strip }).to eq ["psc-0", "ps-gcp", "Provisioning", "None", "creating"]
+          expect(page).to have_no_content "pl-aws"
+          expect(page).to have_link "Create GCP PSC service", href: "#{gcp_services_path}/create"
+
+          click_link "psc-1"
+          expect(page.title).to eq("Ubicloud - psc-1")
+          expect(page).to have_current_path("#{project.path}#{pls.path}/overview")
+        end
+      end
+
+      describe "create" do
+        it "offers the GCP PostgreSQL resources the user may edit that have no service yet, and the ports the project may expose" do
+          create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          taken = create_gcp_postgres_resource(gcp_vpc, "pg-taken", 2)
+          gcp_service("psc-taken", taken.private_subnet, postgres_resource_id: taken.id)
+          assemble_pg("pg-aws", aws_location.id)
+
+          visit "#{gcp_services_path}/create"
+          expect(page.title).to eq("Ubicloud - Create GCP PSC service")
+          expect(page).to have_select("postgres_resource_id", options: ["Select PostgreSQL resource", "pg-gcp (gcp-us-central1)"])
+          expect(page).to have_no_select("private_subnet_id")
+          expect(page).to have_content "This project may expose: 5432, 6432."
+          expect(page.all("input[name='ports[]']").map(&:value)).to eq %w[5432 6432]
+
+          project.set_ff_private_link_service_gcp_allowed_ports([])
+          page.refresh
+          expect(page).to have_content "This project may expose: no ports."
+          expect(page.all("input[name='ports[]']").map(&:value)).to eq [""]
+        end
+
+        it "creates a service for a dual-NIC PostgreSQL resource and shows its overview" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+
+          visit "#{gcp_services_path}/create"
+          fill_in "name", with: "psc-new"
+          select "pg-gcp (gcp-us-central1)", from: "postgres_resource_id"
+          click_button "Create GCP PSC service"
+
+          expect(page.title).to eq("Ubicloud - psc-new")
+          expect(page).to have_flash_notice("'psc-new' is being created")
+          created = PrivateLinkService.first(name: "psc-new")
+          expect(page).to have_current_path("#{project.path}#{created.path}/overview")
+          expect(created.location_id).to eq gcp_location.id
+          expect(created.private_subnet_id).to eq pg.private_subnet_id
+          expect(created.postgres_resource_id).to eq pg.id
+          expect(created.private_dns_name).to be_nil
+          expect(created.ip_address_type).to eq "dual"
+          expect(created.allowed_principals).to eq []
+          expect(created.ports.map { [it.port, it.target_port] }.sort).to eq [[5432, 5432], [6432, 6432]]
+          expect(created.private_link_service_aws_resource).to be_nil
+          expect(created.private_link_service_gcp_resource.gcp_vpc_id).to eq gcp_vpc.id
+          expect(created.strand.prog).to eq "Vnet::Gcp::PrivateLinkServiceNexus"
+          expect(created.strand.label).to eq "start"
+          expect(DB[:audit_log].where(ubid_type: "pn", action: "create").count).to eq 1
+
+          expect(page).to have_content "creating"
+          expect(page).to have_content "5432 -> 5432, 6432 -> 6432"
+          expect(page).to have_content "Dual stack"
+          expect(page).to have_content "Service Attachment Provisioning"
+          expect(page).to have_content "Forwarding Rule IP Provisioning"
+          expect(page).to have_content "PSC NAT Subnets None"
+          expect(page).to have_content "Private DNS Domain Not available yet"
+          expect(page).to have_content "Accepted Consumers None (service is closed)"
+        end
+
+        it "stores no private DNS name, even for a resource whose zone is served and with one posted" do
+          allow(Config).to receive(:postgres_service_project_id).and_return(project.id)
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          zone = DnsZone.create(project_id: project.id, name: pg.hostname_suffix)
+          server = DnsServer.create(name: "ns.#{pg.hostname_suffix}")
+          zone.add_dns_server(server)
+          server.add_vm(create_vm(project_id: project.id, name: "dns-vm"))
+
+          post_gcp_create(postgres_resource_id: pg.ubid, private_dns_name: "us-central1.p.example.com")
+          expect(page.status_code).to eq 302
+          expect(PrivateLinkService.first(name: "psc-new").private_dns_name).to be_nil
+        end
+
+        it "rejects a missing, malformed, AWS or unauthorized PostgreSQL resource" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          pg_aws = assemble_pg("pg-aws", aws_location.id)
+          message = "Select a GCP PostgreSQL resource to expose"
+
+          post_gcp_create
+          expect(page.status_code).to eq 400
+          expect(page.driver.response.body).to include message
+
+          [{postgres_resource_id: ""}, {postgres_resource_id: "not-an-id"}, {postgres_resource_id: PostgresResource.generate_ubid.to_s}, {postgres_resource_id: pg_aws.ubid}].each do |params|
+            post_gcp_create(**params)
+            expect(page.status_code).to eq 400
+            expect(page.driver.response.body).to include message
+          end
+
+          visit "#{gcp_services_path}/create"
+          _csrf = csrf_token("form-private-link-service-create")
+          AccessControlEntry.dataset.destroy
+          AccessControlEntry.create(project_id: project.id, subject_id: user.id, action_id: ActionType::NAME_MAP["PrivateLinkService:create"])
+          AccessControlEntry.create(project_id: project.id, subject_id: user.id, action_id: ActionType::NAME_MAP["Postgres:view"])
+          page.driver.post gcp_services_path, {name: "psc-new", postgres_resource_id: pg.ubid, _csrf:}
+          expect(page.status_code).to eq 400
+          expect(page.driver.response.body).to include message
+          expect(PrivateLinkService.count).to eq 0
+        end
+
+        it "refuses the create page and the create without PrivateLinkService:create" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          visit "#{gcp_services_path}/create"
+          _csrf = csrf_token("form-private-link-service-create")
+          AccessControlEntry.dataset.destroy
+          AccessControlEntry.create(project_id: project.id, subject_id: user.id, action_id: ActionType::NAME_MAP["Postgres:edit"])
+
+          page.driver.post gcp_services_path, {name: "psc-new", postgres_resource_id: pg.ubid, _csrf:}
+          expect(page.status_code).to eq 403
+          expect(PrivateLinkService.count).to eq 0
+
+          visit "#{gcp_services_path}/create"
+          expect(page.title).to eq("Ubicloud - Forbidden")
+          expect(page.status_code).to eq 403
+        end
+
+        it "rejects a resource without dual-NIC servers" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-single", 1, dual_nic: false)
+
+          visit "#{gcp_services_path}/create"
+          fill_in "name", with: "psc-new"
+          select "pg-single (gcp-us-central1)", from: "postgres_resource_id"
+          click_button "Create GCP PSC service"
+
+          expect(page.status_code).to eq 400
+          expect(page).to have_flash_error("Validation failed for following fields: postgres_resource_id")
+          expect(page).to have_content "The PostgreSQL resource must use dual-NIC servers"
+          expect(pg.reload.private_link_service).to be_nil
+        end
+
+        it "rejects a port the project may not expose and shows the message under the ports" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+
+          post_gcp_create(postgres_resource_id: pg.ubid, ports: %w[5432 22])
+          expect(page.status_code).to eq 400
+          expect(page.driver.response.body).to include "Port 22 cannot be exposed; this project may expose: 5432, 6432"
+          expect(page.driver.response.body).to include 'id="ports-error"'
+
+          project.set_ff_private_link_service_gcp_allowed_ports([])
+          post_gcp_create(postgres_resource_id: pg.ubid)
+          expect(page.status_code).to eq 400
+          expect(page.driver.response.body).to include "Port 5432 cannot be exposed; this project may expose: none"
+
+          project.set_ff_private_link_service_gcp_allowed_ports([5432, 8080])
+          post_gcp_create(postgres_resource_id: pg.ubid, ports: %w[8080])
+          expect(page.status_code).to eq 302
+          expect(PrivateLinkService.first(name: "psc-new").ports.map { [it.port, it.target_port] }).to eq [[8080, 8080]]
+        end
+
+        it "rejects a taken name, a resource that has a service and a subnet without a GCP VPC" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          visit "#{gcp_services_path}/create"
+          fill_in "name", with: pls.name
+          select "pg-gcp (gcp-us-central1)", from: "postgres_resource_id"
+          click_button "Create GCP PSC service"
+          expect(page.status_code).to eq 400
+          expect(page).to have_content "A private link service named 'psc-1' already exists in location 'gcp-us-central1'"
+
+          taken = create_gcp_postgres_resource(gcp_vpc, "pg-taken", 2)
+          gcp_service("psc-taken", taken.private_subnet, postgres_resource_id: taken.id)
+          post_gcp_create(postgres_resource_id: taken.ubid)
+          expect(page.status_code).to eq 400
+          expect(page.driver.response.body).to include "PostgreSQL resource already has a private link service"
+
+          DB[:private_subnet_gcp_vpc].where(private_subnet_id: pg.private_subnet_id).delete
+          post_gcp_create(postgres_resource_id: pg.ubid)
+          expect(page.status_code).to eq 400
+          expect(page.driver.response.body).to include "The private subnet of the PostgreSQL resource has no GCP VPC yet"
+          expect(PrivateLinkService.select_order_map(:name)).to eq ["psc-1", "psc-taken"]
+        end
+      end
+
+      describe "overview and settings" do
+        it "shows the forwarding rule, target, NAT subnets and accepted consumers once respirate filled them in" do
+          pg = create_gcp_postgres_resource(gcp_vpc, "pg-gcp", 1)
+          pls = gcp_service("psc-1", pg.private_subnet, postgres_resource_id: pg.id)
+          gcp = pls.private_link_service_gcp_resource
+          gcp.update(
+            service_attachment_uri: "projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}",
+            forwarding_rule_ip: "10.0.1.9",
+          )
+          PrivateLinkServiceGcpNatSubnet.create(private_link_service_gcp_resource_id: gcp.id, gcp_vpc_id: gcp_vpc.id, cidr: "100.16.0.0/23", name: "psc-nat-0", created: true)
+          approve(0, service: pls, value: endpoint, connected: true, status: "ACCEPTED")
+          approve(1, service: pls, psc_connection_id: "999")
+
+          visit "#{project.path}#{pls.path}/overview"
+          expect(page).to have_content "projects/p/regions/us-central1/serviceAttachments/psc-#{pls.ubid}"
+          expect(page).to have_no_content "Provisioning"
+          expect(page).to have_content "Forwarding Rule IP 10.0.1.9"
+          expect(page).to have_no_content "Registered Target"
+          expect(page).to have_content "PSC NAT Subnets 100.16.0.0/23"
+          expect(page).to have_content "Accepted Consumers #{endpoint}"
+          expect(page).to have_no_content "999"
+          expect(page).to have_link "pg-gcp"
+
+          visit "#{project.path}#{pls.path}/postgres"
+          expect(page.all("#pl-pg-#{pg.ubid} td").map { it.text.strip }).to include("pg-gcp", "10.0.1.5")
+        end
+
+        it "reconciles the service from the settings page" do
+          visit "#{project.path}#{pls.path}/settings"
+          expect(page).to have_content "Re-runs the whole chain: load balancer, guest routes, target, service attachment."
+          expect(page).to have_no_button "Save principals"
+          click_button "Reconcile now"
+
+          expect(page).to have_current_path("#{project.path}#{pls.path}/settings")
+          expect(page).to have_flash_notice("The private link service is being reconciled and the private DNS record checked again.")
+          expect(Semaphore.where(strand_id: pls.id, name: "reconcile").count).to eq 1
+          expect(Semaphore.where(strand_id: pls.id).count).to eq 1
+          expect(DB[:audit_log].where(ubid_type: "pn", action: "update").count).to eq 1
+        end
+
+        it "hides Reconcile without PrivateLinkService:edit" do
+          pls
+          view_only
+          visit "#{project.path}#{pls.path}/settings"
+          expect(page.status_code).to eq 200
+          expect(page).to have_no_button "Reconcile now"
+          expect(page).to have_no_css ".delete-btn"
+        end
+
+        it "deletes the service and returns to the GCP list" do
+          visit "#{project.path}#{pls.path}/settings"
+          click_button "Delete"
+
+          expect(page).to have_current_path(gcp_services_path)
+          expect(page.title).to eq("Ubicloud - GCP Private Service Connect")
+          expect(page).to have_flash_notice("Private link service 'psc-1' scheduled for deletion.")
+          expect(Semaphore.where(strand_id: pls.id, name: "destroy").count).to eq 1
+          expect(page.all("#pl-#{pls.ubid} td").map { it.text.strip }).to include("deleting")
+          expect(DB[:audit_log].where(ubid_type: "pn", action: "destroy").count).to eq 1
+        end
       end
     end
 

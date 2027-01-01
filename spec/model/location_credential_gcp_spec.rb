@@ -48,6 +48,11 @@ RSpec.describe LocationCredentialGcp do
     compute_client: :Instances,
     network_firewall_policies_client: :NetworkFirewallPolicies,
     networks_client: :Networks,
+    service_attachments_client: :ServiceAttachments,
+    forwarding_rules_client: :ForwardingRules,
+    region_backend_services_client: :RegionBackendServices,
+    region_health_checks_client: :RegionHealthChecks,
+    network_endpoint_groups_client: :NetworkEndpointGroups,
   }.each do |method, service|
     it "returns a #{service} client with an 8 second timeout on every RPC" do
       client = location_credential_gcp.public_send(method)

@@ -17,10 +17,26 @@ class Serializers::PrivateLinkService < Serializers::Base
     }
 
     if options[:detailed]
-      base[:aws] = serialize_aws(pls.private_link_service_aws_resource)
+      base[:aws] = serialize_aws(pls.private_link_service_aws_resource) if pls.private_link_service_aws_resource
+      base[:gcp] = serialize_gcp(pls.private_link_service_gcp_resource) if pls.private_link_service_gcp_resource
     end
 
     base
+  end
+
+  def self.serialize_gcp(gcp)
+    {
+      service_attachment_uri: gcp.service_attachment_uri,
+      forwarding_rule_ip: gcp.forwarding_rule_ip&.to_s,
+      nat_cidrs: gcp.nat_subnets.map { it.cidr.to_s },
+      private_dns_state: gcp.private_dns_state,
+      private_dns_error: gcp.private_dns_error,
+      accept_list: gcp.accept_entries.map! { |value, connection_limit| {value:, connection_limit:} },
+      approved_endpoints: gcp.approved_endpoints,
+      approved_psc_connections: gcp.approved_psc_connections,
+      approved_projects: gcp.approved_projects,
+      approved_networks: gcp.approved_networks,
+    }
   end
 
   def self.serialize_aws(aws)
