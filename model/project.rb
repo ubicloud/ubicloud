@@ -137,7 +137,7 @@ class Project < Sequel::Model
   def default_location
     location_max_capacity = DB[:vm_host]
       .join(:location, id: :location_id)
-      .where(allocation_state: "accepting")
+      .where(allocation_state: "accepting", accepts_embers: false)
       .select_group(:location_id)
       .reverse { sum(Sequel[:total_cores] - Sequel[:used_cores]) }
       .single_value

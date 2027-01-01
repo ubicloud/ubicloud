@@ -1,0 +1,17 @@
+#!/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/ember_manager"
+require "json"
+
+command = ARGV.shift
+host = JSON.parse($stdin.read).fetch("host")
+manager = EmberManager.new(max_slots: host.fetch("max_slots"), ip6_block: host.fetch("ip6_block"),
+  ch_version: host.fetch("ch_version"))
+
+case command
+when "setup" then puts JSON.generate(manager.setup)
+else
+  warn "usage: host/bin/ember setup < payload"
+  exit 1
+end
