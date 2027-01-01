@@ -475,6 +475,63 @@ When you change any template file, format them with the
 $ rake linter:erb_formatter
 ```
 
+### Testing OmniAuth OAuth Sign-In Locally
+
+`spec/routes/web/auth_spec.rb` runs with `OmniAuth.config.test_mode = true`, so
+it never exercises the real redirect, token exchange, and callback. To try that
+flow locally without registering GitHub or Google OAuth apps, point the
+providers at a free hosted mock OAuth provider, [Mockatoo](https://github.com/mockatoo/examples).
+It accepts client ID `mockatoo` and client secret `mockatoo-secret`.
+
+In `clover.rb`, replace the `omniauth_provider` calls with the following in
+development only:
+
+```ruby
+if !Config.production?
+  require "omniauth-github"
+  require "omniauth-google-oauth2"
+
+  mock = "https://app.mockatoo.globalunderdog.com"
+
+  omniauth_provider :github, "mockatoo", "mockatoo-secret",
+    scope: "user:email", name: "github",
+    client_options: {
+      site: "#{mock}/github/api/v3",
+      authorize_url: "#{mock}/github/login/oauth/authorize",
+      token_url: "#{mock}/github/login/oauth/access_token"
+    }
+
+  # omniauth-google-oauth2 hardcodes Google's userinfo and tokeninfo URLs and
+  # checks the ID token issuer, so override both.
+  class MockGoogle < OmniAuth::Strategies::GoogleOauth2
+    option :name, "google"
+
+    def raw_info
+      @raw_info ||= access_token.get("#{options.client_options[:site]}/v1/userinfo").parsed
+    end
+
+    def token_info(_access_token) = {}
+  end
+
+  omniauth_provider MockGoogle, "mockatoo", "mockatoo-secret",
+    client_options: {
+      site: "#{mock}/google",
+      authorize_url: "#{mock}/google/o/oauth2/v2/auth",
+      token_url: "#{mock}/google/token",
+      skip_jwt: true
+    }
+end
+```
+
+Also add the mock origin to `csp.form_action` (`clover.rb`), because the
+browser follows the redirect from the sign-in form to the mock authorize URL:
+
+```ruby
+csp.form_action :self, "https://checkout.stripe.com", "https://github.com/login/oauth/authorize", "https://accounts.google.com/o/oauth2/auth", "https://app.mockatoo.globalunderdog.com"
+```
+
+Keep these changes local and uncommitted. Production keeps the real providers.
+
 ### Metrics setup
 
 To have the metrics system function during local development, start a
