@@ -165,7 +165,6 @@ class Clover
             if web?
               cidrs, pg_range, protocol, description = firewall_rule_params
               cidr = cidrs[0].to_s
-              description = nil if description == ""
             else
               cidr, port_range, protocol, description = typecast_params.str(%w[cidr port_range protocol description].freeze)
               cidr = Validation.validate_cidr(cidr).to_s if cidr
@@ -181,7 +180,10 @@ class Clover
             firewall_rule.cidr = cidr if cidr
             firewall_rule.port_range = pg_range if pg_range
             firewall_rule.protocol = protocol if protocol
-            firewall_rule.description = description.strip if description
+            unless description.nil?
+              description = description.strip
+              firewall_rule.description = description.empty? ? nil : description
+            end
 
             DB.transaction do
               firewall_rule.save_changes
