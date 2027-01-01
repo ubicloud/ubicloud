@@ -325,6 +325,14 @@ LOCK
       expect(sa.reload.host_keys).to be_nil
     end
 
+    it "uses the provided keys" do
+      some_key = SshKey.generate
+      session = ssh_session
+      expect(Net::SSH).to receive(:start).with("test.localhost", "testuser", hash_including(key_data: [some_key.private_key])).and_return(session)
+
+      expect(sa.start_fresh_session(keys: [some_key])).to equal(session)
+    end
+
     it "records the host key when the sshable has no host keys" do
       pub, server_key = host_key
       session = ssh_session

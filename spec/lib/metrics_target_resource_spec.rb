@@ -269,6 +269,18 @@ RSpec.describe MetricsTargetResource do
       resource.export_metrics
       expect(resource.instance_variable_get(:@session)).to be_nil
     end
+
+    it "drops the session and swallows the error when the reconnect is rejected" do
+      session = {ssh_session: Net::SSH::Connection::Session.allocate, last_export: Time.now - 10}
+      resource.instance_variable_set(:@session, session)
+      expect(postgres_server).to receive(:export_metrics).and_raise(IOError.new("closed stream"))
+      expect(session[:ssh_session]).to receive(:shutdown!).twice
+      expect(postgres_server).to receive(:init_metrics_export_session).and_raise(Net::SSH::AuthenticationFailed.new("testuser"))
+      expect(session[:ssh_session]).to receive(:close)
+      expect(Clog).to receive(:emit).with("Metrics export has failed.", instance_of(Hash)).and_call_original
+      resource.export_metrics
+      expect(resource.instance_variable_get(:@session)).to be_nil
+    end
   end
 
   describe "#close_resource_session" do

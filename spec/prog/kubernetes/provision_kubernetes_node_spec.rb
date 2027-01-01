@@ -219,12 +219,14 @@ RSpec.describe Prog::Kubernetes::ProvisionKubernetesNode do
       operator_key = "ssh-ed25519 AAAAoperator operator@ubicloud"
       allow(Config).to receive(:operator_ssh_public_keys).and_return(operator_key)
       sshable = prog.vm.sshable
+      second_login_key = SshKey.new(OpenSSL::PKey::EC.generate("secp384r1"))
+      sshable.update(raw_private_key_2: second_login_key.keypair)
       expect(sshable).to receive(:_cmd).with("sudo tee /etc/nftables.conf > /dev/null", stdin: expected_nft_rules).ordered
       expect(sshable).to receive(:_cmd).with("sudo systemctl enable --now nftables").ordered
       expect(sshable).to receive(:_cmd).with("sudo tee /etc/sysctl.d/99-disable-mptcp.conf > /dev/null", stdin: "net.mptcp.enabled=0\n").ordered
       expect(sshable).to receive(:_cmd).with("sudo sysctl --system").ordered
       expect(sshable).to receive(:_cmd).with("sudo systemctl enable --now kubelet").ordered
-      authorized_keys = "#{sshable.keys.first.public_key}\n#{operator_key}\n"
+      authorized_keys = "#{sshable.keys.first.public_key}\n#{second_login_key.public_key}\n#{operator_key}\n"
       expect(sshable).to receive(:_cmd).with("tee /home/ubi/.ssh/authorized_keys > /dev/null", stdin: authorized_keys).ordered
 
       br_strand_ds = Strand.where(prog: "BootstrapRhizome")

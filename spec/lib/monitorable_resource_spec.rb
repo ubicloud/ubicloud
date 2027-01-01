@@ -461,6 +461,14 @@ RSpec.describe MonitorableResource do
       expect(r_without_event_loop.instance_variable_get(:@session)).to be_nil
     end
 
+    it "drops the session so next cycle reinits on authentication failure" do
+      expect(vm_host).to receive(:check_pulse).and_raise(ex)
+      expect(session[:ssh_session]).to receive(:shutdown!)
+      expect(vm_host).to receive(:init_health_monitor_session).and_raise(Net::SSH::AuthenticationFailed.new("testuser"))
+      expect { r_without_event_loop.check_pulse }.to raise_error(Net::SSH::AuthenticationFailed)
+      expect(r_without_event_loop.instance_variable_get(:@session)).to be_nil
+    end
+
     it "lets non-ssh exceptions propagate without dropping the session" do
       expect(vm_host).to receive(:check_pulse).and_raise(ex)
       expect(session[:ssh_session]).to receive(:shutdown!)
