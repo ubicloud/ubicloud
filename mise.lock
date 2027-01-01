@@ -2,6 +2,19 @@
 
 lockfile_version = 4
 
+[[tools.clickhouse]]
+version = "26.8.74.6-lts"
+backend = "vfox:jdx/vfox-clickhouse"
+specifiers = ["26.8.74.6-lts"]
+
+[tools.clickhouse."platforms.linux-x64"]
+checksum = "sha256:ea0d1aeb333e25dabc7bbfd9a1fe28f1c7235a13e92ae988fde10fd73dc8f389"
+url = "https://github.com/ClickHouse/ClickHouse/releases/download/v26.8.74.6-lts/clickhouse-common-static-26.8.74.6-amd64.tgz"
+
+[tools.clickhouse."platforms.macos-arm64"]
+checksum = "sha256:13cb36b49e31d0ee542233b5ceba4ad755828fa2b139d4e678c8bd9cdbda583b"
+url = "https://github.com/ClickHouse/ClickHouse/releases/download/v26.8.74.6-lts/clickhouse-macos-aarch64"
+
 [[tools.go]]
 version = "1.24.0"
 backend = "core:go"
@@ -47,16 +60,18 @@ checksum = "sha256:b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed
 url = "https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.10.tar.gz"
 
 [[tools.victoria-metrics]]
-version = "v1.148.0"
+version = "v1.157.0"
 backend = "aqua:VictoriaMetrics/VictoriaMetrics/victoria-metrics"
-specifiers = ["v1.148.0"]
+specifiers = ["v1.157.0"]
 
 [tools.victoria-metrics."platforms.linux-x64"]
-checksum = "sha256:805fef95f7114173da531b1dd6187657a0637b74ebd4492dde5d7a522b6462e3"
-url = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.148.0/victoria-metrics-linux-amd64-v1.148.0.tar.gz"
-url_api = "https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases/assets/480386799"
+checksum = "sha256:7b31192da6cf805b8b9244a904b022948e8022a067a822c30cb9f94600d0c387"
+checksum_source = "mise-versions"
+url = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.157.0/victoria-metrics-linux-amd64-v1.157.0.tar.gz"
+url_api = "https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases/assets/773257287"
 
 [tools.victoria-metrics."platforms.macos-arm64"]
-checksum = "sha256:e0c7044bb6724b7a5f06db2a033cd50f7878c4419880bd3faf2c14ff770b299d"
-url = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.148.0/victoria-metrics-darwin-arm64-v1.148.0.tar.gz"
-url_api = "https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases/assets/480386543"
+checksum = "sha256:60668b73d3869ee33973ffa0b22a9266dea4aed5299fe23b569ec68446543987"
+checksum_source = "mise-versions"
+url = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.157.0/victoria-metrics-darwin-arm64-v1.157.0.tar.gz"
+url_api = "https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases/assets/773256402"
