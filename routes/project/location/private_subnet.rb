@@ -42,7 +42,7 @@ class Clover
 
       r.delete true do
         authorize("PrivateSubnet:delete", ps)
-        handle_validation_failure("networking/private_subnet/settings")
+        handle_validation_failure("networking/private_subnet/show") { @page = "settings" }
 
         unless ps.attached_vms.empty?
           fail DependencyError.new("Private subnet '#{ps.name}' has VMs attached, first, delete them.")

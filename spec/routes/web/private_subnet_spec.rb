@@ -477,6 +477,8 @@ RSpec.describe Clover, "private subnet" do
         visit "#{project.path}#{private_subnet.path}/settings"
         click_button "Delete"
         expect(page).to have_flash_error("Private subnet '#{private_subnet.name}' has VMs attached, first, delete them.")
+        expect(page.title).to eq "Ubicloud - #{private_subnet.name}"
+        expect(page.all("#private-subnet-submenu a").map(&:text)).to eq ["Overview", "Virtual Machines", "Networking", "Settings"]
       end
 
       it "can not delete private subnet when it has private link services" do
