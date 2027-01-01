@@ -226,6 +226,7 @@ RSpec.describe Clover, "load-balancer" do
 
       it "updates vms and switches cert enabled off" do
         lb.update(cert_enabled: true)
+        vm.update(ip4_enabled: true)
         patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/load-balancer/#{lb.name}", {
           src_port: "80", dst_port: "8080", health_check_endpoint: "/up", algorithm: "round_robin", vms: [vm.ubid], cert_enabled: false,
         }.to_json
@@ -233,6 +234,35 @@ RSpec.describe Clover, "load-balancer" do
         expect(last_response.status).to eq(200)
         expect(JSON.parse(last_response.body)["vms"].length).to eq(1)
         expect(lb.reload.cert_enabled).to be_falsey
+      end
+
+      it "fails for vm without ip4 when lb has ipv4 enabled" do
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/load-balancer/#{lb.name}", {
+          src_port: "80", dst_port: "8080", health_check_endpoint: "/up", algorithm: "round_robin", vms: [vm.ubid], cert_enabled: false,
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: vms", {"vms" => "You cannot attach a VM to a load balancer with IPv4 enabled if the VM does not have IPv4 enabled"})
+        expect(lb.reload.vms).to be_empty
+      end
+
+      it "success for vm without ip4 when lb is ipv6 only" do
+        lb.update(stack: "ipv6")
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/load-balancer/#{lb.name}", {
+          src_port: "80", dst_port: "8080", health_check_endpoint: "/up", algorithm: "round_robin", vms: [vm.ubid], cert_enabled: false,
+        }.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(lb.reload.vms.map(&:id)).to eq([vm.id])
+      end
+
+      it "fails for vm in different location" do
+        vm.update(ip4_enabled: true, location_id: Location::HETZNER_HEL1_ID)
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/load-balancer/#{lb.name}", {
+          src_port: "80", dst_port: "8080", health_check_endpoint: "/up", algorithm: "round_robin", vms: [vm.ubid], cert_enabled: false,
+        }.to_json
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: vms", {"vms" => "No matching VM found in #{TEST_LOCATION}"})
+        expect(lb.reload.vms).to be_empty
       end
 
       it "detaches vms" do
