@@ -25,6 +25,15 @@ RSpec.describe Option do
     end
   end
 
+  describe ".kubernetes_locations" do
+    it "returns the locations in Config.kubernetes_location_names" do
+      expect(described_class.kubernetes_locations.map(&:name)).to contain_exactly("hetzner-fsn1", "leaseweb-wdc02")
+
+      expect(Config).to receive(:kubernetes_location_names).and_return(["hetzner-hel1"])
+      expect(described_class.kubernetes_locations.map(&:name)).to eq(["hetzner-hel1"])
+    end
+  end
+
   describe ".gcp_instance_type_name" do
     it "appends -lssd for machine types with local SSDs" do
       expect(described_class.gcp_instance_type_name("c4a-standard-lssd", 8, lssd: true)).to eq("c4a-standard-8-lssd")
