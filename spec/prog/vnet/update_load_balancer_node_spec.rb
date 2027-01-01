@@ -379,6 +379,97 @@ LOAD_BALANCER
         expect { nx.update_load_balancer }.to exit({"msg" => "load balancer is updated"})
       end
 
+      it "does not create basic nat rules if the vm has no public ipv4" do
+        vm.assigned_vm_address.destroy
+        lb.update(stack: "ipv6")
+        LoadBalancerVmPort.where(stack: "ipv4").destroy
+        expect(sshable).to receive(:_cmd).with("sudo ip netns exec #{vm.inhost_name} nft --file -", stdin: <<LOAD_BALANCER)
+table ip nat;
+delete table ip nat;
+table inet nat;
+delete table inet nat;
+table inet nat {
+  set neighbor_ips_v4 {
+    type ipv4_addr;
+
+  }
+
+  set neighbor_ips_v6 {
+    type ipv6_addr;
+elements = {fd10:9b0b:6b4b:aaa::2}
+  }
+
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+
+ip6 daddr 2a02:a464:deb2:a000::2 tcp dport 80 meta mark set 0x00B1C100D
+ip6 daddr 2a02:a464:deb2:a000::2 tcp dport 80 ct state established,related,new counter dnat to numgen inc mod 2 map { 0 : 2a02:a464:deb2:a000::2 . 8080, 1 : fd10:9b0b:6b4b:aaa::2 . 80 }
+ip6 daddr fd10:9b0b:6b4b:8fbb::2 tcp dport 80 ct state established,related,new counter dnat to [2a02:a464:deb2:a000::2]:8080
+
+
+    # Basic NAT for public IPv4 to private IPv4
+
+  }
+
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+
+ip6 daddr @neighbor_ips_v6 tcp dport 80 ct state established,related,new counter snat to fd10:9b0b:6b4b:8fbb::2
+
+    # Basic NAT for private IPv4 to public IPv4
+
+  }
+}
+LOAD_BALANCER
+
+        expect { nx.update_load_balancer }.to exit({"msg" => "load balancer is updated"})
+      end
+
+      it "only load balances ipv4 on the private address if the vm has no public ipv4" do
+        vm.assigned_vm_address.destroy
+        expect(sshable).to receive(:_cmd).with("sudo ip netns exec #{vm.inhost_name} nft --file -", stdin: <<LOAD_BALANCER)
+table ip nat;
+delete table ip nat;
+table inet nat;
+delete table inet nat;
+table inet nat {
+  set neighbor_ips_v4 {
+    type ipv4_addr;
+elements = {172.10.1.0}
+  }
+
+  set neighbor_ips_v6 {
+    type ipv6_addr;
+elements = {fd10:9b0b:6b4b:aaa::2}
+  }
+
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+ip daddr 192.168.1.0 tcp dport 80 ct state established,related,new counter dnat to 192.168.1.0:8080
+
+ip6 daddr 2a02:a464:deb2:a000::2 tcp dport 80 meta mark set 0x00B1C100D
+ip6 daddr 2a02:a464:deb2:a000::2 tcp dport 80 ct state established,related,new counter dnat to numgen inc mod 2 map { 0 : 2a02:a464:deb2:a000::2 . 8080, 1 : fd10:9b0b:6b4b:aaa::2 . 80 }
+ip6 daddr fd10:9b0b:6b4b:8fbb::2 tcp dport 80 ct state established,related,new counter dnat to [2a02:a464:deb2:a000::2]:8080
+
+
+    # Basic NAT for public IPv4 to private IPv4
+
+  }
+
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+ip daddr @neighbor_ips_v4 tcp dport 80 ct state established,related,new counter snat to 192.168.1.0
+ip6 daddr @neighbor_ips_v6 tcp dport 80 ct state established,related,new counter snat to fd10:9b0b:6b4b:8fbb::2
+
+    # Basic NAT for private IPv4 to public IPv4
+
+  }
+}
+LOAD_BALANCER
+
+        expect { nx.update_load_balancer }.to exit({"msg" => "load balancer is updated"})
+      end
+
       it "creates load balancing with multiple vms if all active ipv4 only" do
         lb.update(stack: "ipv4")
         LoadBalancerVmPort.where(stack: "ipv6").destroy
@@ -544,6 +635,27 @@ table ip nat {
     type nat hook postrouting priority srcnat; policy accept;
     ip saddr 192.168.1.0 ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } snat to 100.100.100.100
     ip saddr 192.168.1.0 ip daddr 192.168.1.0 snat to 100.100.100.100
+  }
+}
+REMOVE_LOAD_BALANCER
+      expect { nx.remove_load_balancer }.to exit({"msg" => "load balancer is removed"})
+    end
+
+    it "does not create nat rules if the vm has no public ipv4" do
+      vm.assigned_vm_address.destroy
+      expect(sshable).to receive(:_cmd).with("sudo ip netns exec #{vm.inhost_name} nft --file -", stdin: <<REMOVE_LOAD_BALANCER)
+table ip nat;
+delete table ip nat;
+table inet nat;
+delete table inet nat;
+table ip nat {
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+
   }
 }
 REMOVE_LOAD_BALANCER
