@@ -50,6 +50,17 @@ class Prog::Vnet::Gcp::SubnetNexus < Prog::Base
     end
   end
 
+  # These labels call the GCP API, so they run outside a transaction. Their
+  # database writes go in start_transaction.
+  def transaction_around_run?
+    case strand.label
+    when "create_subnet", "wait_create_subnet", "create_tag_resources", "create_subnet_allow_rules"
+      false
+    else
+      true
+    end
+  end
+
   label def start
     register_deadline("wait", 5 * 60, message: "finish setup")
 
@@ -134,7 +145,12 @@ class Prog::Vnet::Gcp::SubnetNexus < Prog::Base
     # not reach each other, so the VPC-wide deny rules stay in force there.
     hop_wait if private_subnet.gcp_github_runner?
 
-    allocate_subnet_firewall_priority unless private_subnet.firewall_priority
+    unless private_subnet.firewall_priority
+      start_transaction do
+        allocate_subnet_firewall_priority
+        nap 0
+      end
+    end
 
     # Allow same-subnet IPv4 egress (overrides the VPC-wide deny-egress)
     ensure_firewall_policy_rule(

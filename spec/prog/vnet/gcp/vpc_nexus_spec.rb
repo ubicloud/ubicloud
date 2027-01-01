@@ -48,6 +48,16 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
     stub_fetch_all_via_list(crm_client)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the GCP API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[create_vpc wait_create_vpc create_firewall_policy wait_firewall_policy_created associate_firewall_policy wait_firewall_policy_associated create_vpc_deny_rules create_management_rules create_iap_dest_group])
+    end
+  end
+
   describe ".assemble" do
     it "creates a GcpVpc and returns its strand" do
       assemble_project = Project.create(name: "test-gcp-vpc-assemble")
@@ -1562,6 +1572,34 @@ RSpec.describe Prog::Vnet::Gcp::VpcNexus do
         layer4_configs: [all_proto],
         target_secure_tags: ["tagValues/123"])
       expect(result).to be(true)
+    end
+  end
+
+  describe "run-through" do
+    it "calls GCP in wait_create_vpc before opening the transaction and writes inside it" do
+      refresh_frame(nx, new_values: {"create_vpc" => {"name" => "op-vpc-123", "scope" => "global"}})
+      st.update(label: "wait_create_vpc")
+      transaction_started = false
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transaction_started = true
+        m.call(**kwargs, &block)
+      end
+      transaction_flags = []
+      expect(global_ops_client).to receive(:get) do
+        transaction_flags << transaction_started
+        Google::Cloud::Compute::V1::Operation.new(status: :DONE)
+      end
+      expect(networks_client).to receive(:get) do
+        transaction_flags << transaction_started
+        Google::Cloud::Compute::V1::Network.new(name: vpc_name, id: 12345)
+      end
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+      expect(transaction_flags).to eq([false, false])
+      expect(transaction_started).to be true
+      expect(gcp_vpc.reload.network_self_link).to include("12345")
+      expect(st.reload.label).to eq("create_firewall_policy")
+      expect(st.stack.first).not_to have_key("create_vpc")
     end
   end
 end

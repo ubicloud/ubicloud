@@ -4,16 +4,29 @@ require "aws-sdk-ec2"
 class Prog::Vnet::Aws::VpcNexus < Prog::Base
   subject_is :private_subnet
 
+  # These labels call the AWS API, so they run outside a transaction. Their
+  # database writes go in start_transaction.
+  def transaction_around_run?
+    case strand.label
+    when "start", "wait_vpc_created", "create_route_table", "create_az_subnets", "associate_az_route_tables", "create_guardduty_endpoint"
+      false
+    else
+      true
+    end
+  end
+
   label def start
-    register_deadline("wait", 10 * 60, message: "finish setup")
     vpc_id = private_subnet_aws_resource.vpc_id || owned_vpc_id || client.create_vpc({
       cidr_block: private_subnet.net4.to_s,
       amazon_provided_ipv_6_cidr_block: true,
       tag_specifications: Util.aws_tag_specifications("vpc", private_subnet.name, owner_tag),
     }).vpc.vpc_id
 
-    private_subnet_aws_resource.update(vpc_id:)
-    hop_wait_vpc_created
+    start_transaction do
+      register_deadline("wait", 10 * 60, message: "finish setup")
+      private_subnet_aws_resource.update(vpc_id:)
+      hop_wait_vpc_created
+    end
   end
 
   label def wait_vpc_created
@@ -39,17 +52,15 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
     end
     mgmt_security_group_id ||= user_security_group_id
 
-    private_subnet_aws_resource.update(user_security_group_id:, mgmt_security_group_id:)
-
     private_subnet.firewalls(eager: :firewall_rules).flat_map(&:firewall_rules).each do |firewall_rule|
       next if firewall_rule.ip6?
-      allow_ingress(private_subnet_aws_resource.user_security_group_id, firewall_rule.port_range.first, firewall_rule.port_range.last - 1, firewall_rule.cidr.to_s)
+      allow_ingress(user_security_group_id, firewall_rule.port_range.first, firewall_rule.port_range.last - 1, firewall_rule.cidr.to_s)
     end
 
     Config.control_plane_outbound_cidrs.each do |cidr|
-      allow_ingress(private_subnet_aws_resource.mgmt_security_group_id, 22, 22, cidr)
+      allow_ingress(mgmt_security_group_id, 22, 22, cidr)
     end
-    allow_ingress(private_subnet_aws_resource.mgmt_security_group_id, 443, 443, private_subnet.net4.to_s) if private_subnet.project.get_ff_aws_cloudwatch_logs
+    allow_ingress(mgmt_security_group_id, 443, 443, private_subnet.net4.to_s) if private_subnet.project.get_ff_aws_cloudwatch_logs
 
     # The VPC's auto-created default security group can't be deleted, so
     # strip its rules to make it inert. It may not be visible yet due to
@@ -58,32 +69,34 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
       {name: "vpc-id", values: [private_subnet_aws_resource.vpc_id]},
       {name: "group-name", values: ["default"]},
     ]}).security_groups.first
-    nap 1 unless default_sg
-    unless default_sg.ip_permissions.empty?
-      client.revoke_security_group_ingress({group_id: default_sg.group_id, ip_permissions: default_sg.ip_permissions.map(&:to_h)})
-    end
-    unless default_sg.ip_permissions_egress.empty?
-      client.revoke_security_group_egress({group_id: default_sg.group_id, ip_permissions: default_sg.ip_permissions_egress.map(&:to_h)})
+    if default_sg
+      unless default_sg.ip_permissions.empty?
+        client.revoke_security_group_ingress({group_id: default_sg.group_id, ip_permissions: default_sg.ip_permissions.map(&:to_h)})
+      end
+      unless default_sg.ip_permissions_egress.empty?
+        client.revoke_security_group_egress({group_id: default_sg.group_id, ip_permissions: default_sg.ip_permissions_egress.map(&:to_h)})
+      end
     end
 
-    hop_create_route_table
+    start_transaction do
+      private_subnet_aws_resource.update(user_security_group_id:, mgmt_security_group_id:)
+      nap 1 unless default_sg
+      hop_create_route_table
+    end
   end
 
   label def create_route_table
     route_table_response = client.describe_route_tables({filters: [{name: "vpc-id", values: [private_subnet_aws_resource.vpc_id]}]})
     route_table_id = route_table_response.route_tables[0].route_table_id
-    private_subnet_aws_resource.update(route_table_id:)
     internet_gateway = owned_internet_gateway
 
     if internet_gateway.nil?
       internet_gateway_id = client.create_internet_gateway({
         tag_specifications: Util.aws_tag_specifications("internet-gateway", private_subnet.name, owner_tag),
       }).internet_gateway.internet_gateway_id
-      private_subnet_aws_resource.update(internet_gateway_id:)
       client.attach_internet_gateway({internet_gateway_id:, vpc_id: private_subnet_aws_resource.vpc_id})
     else
       internet_gateway_id = internet_gateway.internet_gateway_id
-      private_subnet_aws_resource.update(internet_gateway_id:)
       if internet_gateway.attachments.empty?
         client.attach_internet_gateway({internet_gateway_id:, vpc_id: private_subnet_aws_resource.vpc_id})
       end
@@ -104,7 +117,10 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
     rescue Aws::EC2::Errors::RouteAlreadyExists
     end
 
-    hop_create_az_subnets
+    start_transaction do
+      private_subnet_aws_resource.update(route_table_id:, internet_gateway_id:)
+      hop_create_az_subnets
+    end
   end
 
   label def create_az_subnets
@@ -140,14 +156,17 @@ class Prog::Vnet::Aws::VpcNexus < Prog::Base
         end
       end
 
-      aws_subnet.update(subnet_id: subnet.subnet_id, ipv6_cidr: subnet.ipv_6_cidr_block_association_set.first.ipv_6_cidr_block)
+      aws_subnet.set(subnet_id: subnet.subnet_id, ipv6_cidr: subnet.ipv_6_cidr_block_association_set.first.ipv_6_cidr_block)
       client.modify_subnet_attribute({
         subnet_id: subnet.subnet_id,
         assign_ipv_6_address_on_creation: {value: true},
       })
     end
 
-    hop_associate_az_route_tables
+    start_transaction do
+      private_subnet_aws_resource.aws_subnets.each(&:save_changes)
+      hop_associate_az_route_tables
+    end
   end
 
   label def associate_az_route_tables

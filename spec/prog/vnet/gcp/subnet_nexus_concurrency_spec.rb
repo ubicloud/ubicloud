@@ -175,4 +175,32 @@ RSpec.describe Prog::Vnet::Gcp::SubnetNexus, :no_db_transaction do
       t1.join
     end
   end
+
+  it "commits the firewall priority on its own and holds no transaction during the GCP calls" do
+    credential
+    subnet = make_subnet(1)
+    DB[:private_subnet_gcp_vpc].insert(private_subnet_id: subnet.id, gcp_vpc_id: gcp_vpc.id)
+    st = subnet.strand.update(label: "create_subnet_allow_rules", stack: [{"subnet_tag_value_name" => "tagValues/222"}])
+    nfp_client = instance_double(Google::Cloud::Compute::V1::NetworkFirewallPolicies::Rest::Client)
+    allow(Google::Cloud::Compute::V1::NetworkFirewallPolicies::Rest::Client).to receive(:new).and_return(nfp_client)
+
+    nap = st.unsynchronized_run
+    expect(nap).to be_a(Prog::Base::Nap)
+    expect(nap.seconds).to eq(0)
+    expect(subnet.reload.firewall_priority).to eq(1000)
+
+    in_transaction = []
+    expect(nfp_client).to receive(:get_rule).twice do
+      in_transaction << DB.in_transaction?
+      raise Google::Cloud::NotFoundError.new("not found")
+    end
+    expect(nfp_client).to receive(:add_rule).twice do
+      in_transaction << DB.in_transaction?
+      instance_double(Gapic::GenericLRO::Operation, name: "op-rule")
+    end
+
+    expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+    expect(in_transaction).to eq([false, false, false, false])
+    expect(st.reload.label).to eq("wait")
+  end
 end

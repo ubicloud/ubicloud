@@ -35,6 +35,16 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
     allow(Aws::EC2::Client).to receive(:new).with(credentials: anything, region: "us-west-2", retry_limit: 3).and_return(client)
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the AWS API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[create_network_interface assign_ipv6_address wait_network_interface_created allocate_eip attach_eip_network_interface])
+    end
+  end
+
   describe "#start" do
     it "creates a nic aws resource that uses an eip by default" do
       NicAwsResource[nic.id].destroy
@@ -129,6 +139,14 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
       expect(new_ip.netmask.prefix_len).to eq(32)
       expect(NetAddr::IPv4Net.parse(aws_subnet.ipv4_cidr.to_s).contains(new_ip.network)).to be(true)
     end
+
+    it "saves no network interface id when a later AWS call fails" do
+      client.stub_responses(:create_network_interface, network_interface: {network_interface_id: "eni-0123456789abcdefg"})
+      client.stub_responses(:modify_network_interface_attribute, Aws::EC2::Errors::UnauthorizedOperation.new(nil, "denied"))
+
+      expect { nx.create_network_interface }.to raise_error(Aws::EC2::Errors::UnauthorizedOperation)
+      expect(nic.nic_aws_resource.reload.network_interface_id).to be_nil
+    end
   end
 
   describe "#assign_ipv6_address" do
@@ -170,15 +188,17 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
       expect { nx.wait_network_interface_created }.to hop("allocate_eip")
     end
 
-    it "skips elastic ip when the nic has no eip, clearing the EIP deadline" do
+    it "skips elastic ip when the nic has no eip, clearing the EIP deadline and resolving its page" do
       nic.nic_aws_resource.update(use_eip: false)
       refresh_frame(nx, new_values: {"deadline_target" => "attach_eip_network_interface", "deadline_at" => (Time.now + 60).to_s})
       client.stub_responses(:describe_network_interfaces, network_interfaces: [{status: "available"}])
       expect(nic.nic_aws_resource).to receive(:network_interface_id).and_return("eni-0123456789abcdefg").at_least(:once)
+      page = Prog::PageNexus.assemble("deadline", ["Deadline", st.id, st.prog, "attach_eip_network_interface"], st.ubid, resource_id: st.id).subject
 
       expect { nx.wait_network_interface_created }.to hop("wait")
       expect(frame_value(nx, "deadline_target")).to be_nil
       expect(frame_value(nx, "deadline_at")).to be_nil
+      expect(Page[page.id].resolve_set?(cached: false)).to be true
     end
   end
 
@@ -330,6 +350,33 @@ RSpec.describe Prog::Vnet::Aws::NicNexus do
     it "gracefully continues if the nic is not found" do
       expect(nx).to receive(:nic).and_return(nil).at_least(:once)
       expect { nx.destroy_entities }.to exit({"msg" => "nic deleted"})
+    end
+  end
+
+  describe "run-through" do
+    it "calls AWS in allocate_eip before opening the transaction and writes inside it" do
+      nic.nic_aws_resource.update(network_interface_id: "eni-0123456789abcdefg")
+      st.update(label: "allocate_eip")
+      transaction_started = false
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transaction_started = true
+        m.call(**kwargs, &block)
+      end
+      transaction_flags = []
+      stub_and_record = lambda do |operation, response|
+        client.stub_responses(operation, ->(_) {
+          transaction_flags << transaction_started
+          response
+        })
+      end
+      stub_and_record.call(:describe_addresses, {addresses: []})
+      stub_and_record.call(:allocate_address, {allocation_id: "eip-0123456789abcdefg"})
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+      expect(transaction_flags).to eq([false, false])
+      expect(transaction_started).to be true
+      expect(nic.nic_aws_resource.reload.eip_allocation_id).to eq("eip-0123456789abcdefg")
+      expect(st.reload.label).to eq("attach_eip_network_interface")
     end
   end
 end

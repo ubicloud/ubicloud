@@ -50,6 +50,16 @@ RSpec.describe Prog::Vnet::Gcp::SubnetNexus do
     )
   end
 
+  describe "#transaction_around_run?" do
+    it "is false only for the creation labels that call the GCP API" do
+      labels = described_class.labels.map(&:to_s).reject do
+        nx.strand.label = it
+        nx.transaction_around_run?
+      end
+      expect(labels).to eq(%w[create_subnet wait_create_subnet create_tag_resources create_subnet_allow_rules])
+    end
+  end
+
   describe ".assemble_management" do
     let(:service_project) { Project.create(name: "pg-service") }
 
@@ -534,16 +544,22 @@ RSpec.describe Prog::Vnet::Gcp::SubnetNexus do
       expect { nx.create_subnet_allow_rules }.to hop("wait")
     end
 
-    it "allocates firewall_priority when not yet set" do
+    it "allocates firewall_priority and naps, then creates the rules on the next run" do
       nx.private_subnet.update(firewall_priority: nil)
 
-      expect(nfp_client).to receive(:get_rule).twice
-        .and_raise(Google::Cloud::NotFoundError.new("not found"))
+      expect { nx.create_subnet_allow_rules }.to nap(0)
+      expect(ps.reload.firewall_priority).to eq(1000)
+
+      priorities = []
+      expect(nfp_client).to receive(:get_rule).twice do |args|
+        priorities << args[:priority]
+        raise Google::Cloud::NotFoundError.new("not found")
+      end
       expect(nfp_client).to receive(:add_rule).twice
         .and_return(instance_double(Gapic::GenericLRO::Operation, name: "op-rule"))
 
       expect { nx.create_subnet_allow_rules }.to hop("wait")
-      expect(ps.reload.firewall_priority).to eq(1000)
+      expect(priorities).to eq([1000, 1001])
     end
   end
 

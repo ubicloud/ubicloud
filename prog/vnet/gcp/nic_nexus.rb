@@ -7,6 +7,17 @@ class Prog::Vnet::Gcp::NicNexus < Prog::Base
   frame_reader :use_eip
   frame_accessor :gcp_address_name
 
+  # These labels call the GCP API, so they run outside a transaction. Their
+  # database writes go in start_transaction.
+  def transaction_around_run?
+    case strand.label
+    when "allocate_static_ip", "wait_allocate_ip"
+      false
+    else
+      true
+    end
+  end
+
   label def start
     register_deadline("wait", 5 * 60, message: "finish setup")
 
@@ -47,9 +58,7 @@ class Prog::Vnet::Gcp::NicNexus < Prog::Base
         address_resource:,
       )
     rescue Google::Cloud::AlreadyExistsError
-      fetch_and_save_static_ip(address_name)
-      emit_static_ip_created(address_name)
-      hop_wait
+      save_static_ip_and_hop_wait(address_name)
     end
     save_gcp_op("allocate_ip", op_name: op.name, scope: "region", scope_value: gcp_region)
     self.gcp_address_name = address_name
@@ -68,10 +77,7 @@ class Prog::Vnet::Gcp::NicNexus < Prog::Base
         {gcp_lro_recovered: {resource: "static IP #{address_name}", error: op_error_message(op)}})
     end
 
-    fetch_and_save_static_ip(address_name)
-    emit_static_ip_created(address_name)
-
-    hop_wait
+    save_static_ip_and_hop_wait(address_name)
   end
 
   label def wait
@@ -109,9 +115,13 @@ class Prog::Vnet::Gcp::NicNexus < Prog::Base
 
   private
 
-  def fetch_and_save_static_ip(address_name)
-    addr = addresses_client.get(project: gcp_project_id, region: gcp_region, address: address_name)
-    nic.nic_gcp_resource.update(static_ip: addr.address)
+  def save_static_ip_and_hop_wait(address_name)
+    static_ip = addresses_client.get(project: gcp_project_id, region: gcp_region, address: address_name).address
+    start_transaction do
+      nic.nic_gcp_resource.update(static_ip:)
+      emit_static_ip_created(address_name)
+      hop_wait
+    end
   end
 
   # name@region encoding: e2e cleanup grep splits the pair so it can pass
