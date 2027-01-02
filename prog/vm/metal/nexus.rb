@@ -15,6 +15,15 @@ class Prog::Vm::Metal::Nexus < Prog::Base
     :force_host_id, :keep_ip4, :storage_volumes, :ch_version, :vnuma
   frame_accessor :reason_determined
 
+  def transaction_around_run?
+    case strand.label
+    when "prevent_destroy", "destroy", "destroy_units"
+      false
+    else
+      true
+    end
+  end
+
   def vm_name
     @vm_name ||= vm.inhost_name
   end
@@ -574,23 +583,29 @@ class Prog::Vm::Metal::Nexus < Prog::Base
   end
 
   label def prevent_destroy
-    register_deadline("destroy", 24 * 60 * 60, message: "finish destroying")
-    nap 30
+    deadline = 24 * 60 * 60
+    register_deadline("destroy", deadline, message: "finish destroying")
+    nap(deadline + 1)
   end
 
   label def destroy
-    decr_destroy
+    start_transaction do
+      decr_destroy
 
-    when_prevent_destroy_set? do
-      Clog.emit("Destroy prevented by the semaphore")
-      hop_prevent_destroy
+      when_prevent_destroy_set? do
+        Clog.emit("Destroy prevented by the semaphore")
+        hop_prevent_destroy
+      end
+
+      # Finish and reap any in-flight KEK rotation before tearing the VM down.
+      reap(nap: 10, fallthrough: :when_idle)
+
+      vm.update(display_state: "deleting")
+      hop_destroy_units
     end
+  end
 
-    # Finish and reap any in-flight KEK rotation before tearing the VM down.
-    reap(nap: 10, fallthrough: :when_idle)
-
-    vm.update(display_state: "deleting")
-
+  label def destroy_units
     unless host.nil?
       if vm.gpu_partition
         host.sshable.cmd("sudo host/bin/setup-vm :action :vm_name", action: "delete_gpu_partition", vm_name:)
@@ -620,33 +635,35 @@ class Prog::Vm::Metal::Nexus < Prog::Base
       host.sshable.cmd("sudo host/bin/setup-vm :action :vm_name", action:, vm_name:, log: :on_error)
     end
 
-    vm.vm_storage_volumes.each do |vol|
-      vol.storage_device_dataset.update(available_storage_gib: Sequel[:available_storage_gib] + vol.size_gib)
+    start_transaction do
+      vm.vm_storage_volumes.each do |vol|
+        vol.storage_device_dataset.update(available_storage_gib: Sequel[:available_storage_gib] + vol.size_gib)
+      end
+
+      if vm.vm_host_slice
+        # If the vm is running in a slice, the slice deallocation will update cpu and memory on the host
+        # Instead update the slice utilization
+        VmHostSlice.dataset.where(id: vm.vm_host_slice_id).update(
+          used_cpu_percent: Sequel[:used_cpu_percent] - vm.cpu_percent_limit,
+          used_memory_gib: Sequel[:used_memory_gib] - vm.memory_gib,
+        )
+      elsif host
+        fail "BUG: Number of cores cannot be zero when VM is runing without a slice" if vm.cores == 0
+
+        # If there is no slice, we need to update the host utilization directly
+        VmHost.dataset.where(id: vm.vm_host_id).update(
+          used_cores: Sequel[:used_cores] - vm.cores,
+          used_hugepages_1g: Sequel[:used_hugepages_1g] - vm.memory_gib,
+        )
+      end
+
+      vm.pci_devices_dataset.update(vm_id: nil)
+      vm.gpu_partition_dataset.update(vm_id: nil)
+
+      hop_remove_vm_from_load_balancer if vm.load_balancer
+
+      hop_destroy_slice
     end
-
-    if vm.vm_host_slice
-      # If the vm is running in a slice, the slice deallocation will update cpu and memory on the host
-      # Instead update the slice utilization
-      VmHostSlice.dataset.where(id: vm.vm_host_slice_id).update(
-        used_cpu_percent: Sequel[:used_cpu_percent] - vm.cpu_percent_limit,
-        used_memory_gib: Sequel[:used_memory_gib] - vm.memory_gib,
-      )
-    elsif host
-      fail "BUG: Number of cores cannot be zero when VM is runing without a slice" if vm.cores == 0
-
-      # If there is no slice, we need to update the host utilization directly
-      VmHost.dataset.where(id: vm.vm_host_id).update(
-        used_cores: Sequel[:used_cores] - vm.cores,
-        used_hugepages_1g: Sequel[:used_hugepages_1g] - vm.memory_gib,
-      )
-    end
-
-    vm.pci_devices_dataset.update(vm_id: nil)
-    vm.gpu_partition_dataset.update(vm_id: nil)
-
-    hop_remove_vm_from_load_balancer if vm.load_balancer
-
-    hop_destroy_slice
   end
 
   label def remove_vm_from_load_balancer
