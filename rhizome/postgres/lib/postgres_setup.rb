@@ -29,6 +29,10 @@ class PostgresSetup
     end
   end
 
+  # Commit space only root may use under strict overcommit, so that sshd,
+  # systemd and a root shell can still start once Postgres has used the rest.
+  ADMIN_RESERVE_KBYTES = 262144
+
   def configure_memory_overcommit(strict: false, hugepage_percent: 25)
     if strict
       total_mem_kb = File.read("/proc/meminfo").match(/MemTotal:\s+(\d+)/)[1].to_i
@@ -38,7 +42,7 @@ class PostgresSetup
       # total memory margin, so large VMs don't reserve an outsized margin.
       non_hugepage_mem_kb = total_mem_kb * (100 - hugepage_percent) / 100.0
       overcommit_kbytes = [non_hugepage_mem_kb * 0.8 + 2 * 1048576, non_hugepage_mem_kb - (4 * 1048576 + total_mem_kb * 0.02)].max.round
-      safe_write_to_file("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=#{overcommit_kbytes}\n")
+      safe_write_to_file("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=#{overcommit_kbytes}\nvm.admin_reserve_kbytes=#{ADMIN_RESERVE_KBYTES}\n")
     else
       r "sudo rm -f /etc/sysctl.d/99-overcommit.conf"
     end

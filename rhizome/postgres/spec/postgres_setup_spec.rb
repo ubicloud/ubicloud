@@ -13,7 +13,7 @@ RSpec.describe PostgresSetup do
     it "sets strict overcommit settings when strict is true" do
       # 8 GB = 8388608 KB -> kbytes = 8388608 * 0.75 * 0.8 + 2 * 1048576 = 7130317
       allow(File).to receive(:read).with("/proc/meminfo").and_return("MemTotal:        8388608 kB\n")
-      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=7130317\n")
+      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=7130317\nvm.admin_reserve_kbytes=262144\n")
       expect(pg_setup).to receive(:_run_command).with("sudo sysctl --system")
       pg_setup.configure_memory_overcommit(strict: true)
     end
@@ -21,7 +21,7 @@ RSpec.describe PostgresSetup do
     it "reserves more memory for hugepages at a higher hugepage_percent" do
       # 8 GB = 8388608 KB -> non-hugepage = 8388608 * 0.50; kbytes = that * 0.8 + 2 * 1048576 = 5452595
       allow(File).to receive(:read).with("/proc/meminfo").and_return("MemTotal:        8388608 kB\n")
-      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=5452595\n")
+      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=5452595\nvm.admin_reserve_kbytes=262144\n")
       expect(pg_setup).to receive(:_run_command).with("sudo sysctl --system")
       pg_setup.configure_memory_overcommit(strict: true, hugepage_percent: 50)
     end
@@ -30,7 +30,7 @@ RSpec.describe PostgresSetup do
       # 256 GB = 268435456 KB -> non_hugepage = 201326592 KB
       # 201326592 - (4 * 1048576 + 268435456 * 0.02) = 191763579 (vs 0.8 factor: 163158426)
       allow(File).to receive(:read).with("/proc/meminfo").and_return("MemTotal:        268435456 kB\n")
-      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=191763579\n")
+      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=191763579\nvm.admin_reserve_kbytes=262144\n")
       expect(pg_setup).to receive(:_run_command).with("sudo sysctl --system")
       pg_setup.configure_memory_overcommit(strict: true)
     end
@@ -39,7 +39,7 @@ RSpec.describe PostgresSetup do
       # 64 GB = 67108864 KB at 75% hugepages -> non_hugepage = 16777216 KB
       # 16777216 * 0.8 + 2 * 1048576 = 15518925 (vs 4 GiB + 2% margin: 11240735)
       allow(File).to receive(:read).with("/proc/meminfo").and_return("MemTotal:        67108864 kB\n")
-      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=15518925\n")
+      expect(pg_setup).to receive(:safe_write_to_file).with("/etc/sysctl.d/99-overcommit.conf", "vm.overcommit_memory=2\nvm.overcommit_kbytes=15518925\nvm.admin_reserve_kbytes=262144\n")
       expect(pg_setup).to receive(:_run_command).with("sudo sysctl --system")
       pg_setup.configure_memory_overcommit(strict: true, hugepage_percent: 75)
     end
